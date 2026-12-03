@@ -203,6 +203,9 @@ pub struct RememberRequest {
     pub supersedes: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Links the new memory declares, written with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<crate::graph::LinkInput>,
     #[serde(flatten)]
     pub labels: Labels,
 }

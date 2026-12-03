@@ -1,0 +1,346 @@
+//! Declared edges: `link`, `unlink`, and the links a `remember` carries.
+//!
+//! A declared edge starts at a memory and ends on another memory or on a
+//! node. It records who declared it, and it is the only origin `unlink`
+//! removes: derived, model and imported edges belong to what produced
+//! them. Linking the same pair with the same relation again replaces the
+//! note.
+use super::{EDGE_COLUMNS, LinkInput, Sort, StoredEdge, node_not_found, sweep};
+use crate::model::{self, Author, Memory, Status};
+use crate::store::{self, Batch, CONFIRMABLE, NOW, Store, opt_text, text};
+use crate::verbs::{conflict, not_current, not_found, read_memory};
+use crate::{Backend, Error, Labels, Refusal};
+use memoire_api::graph::MAX_LINKS;
+
+/// A link as a verb checked it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Checked {
+    pub sort: Sort,
+    pub dst: String,
+    pub relation: String,
+    pub note: Option<String>,
+}
+
+impl Checked {
+    /// The text this link stores, for the secret guard.
+    pub fn fields(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [
+            ("to", self.dst.as_str()),
+            ("relation", self.relation.as_str()),
+        ]
+        .into_iter()
+        .chain(self.note.iter().map(|n| ("note", n.as_str())))
+    }
+}
+
+/// One link's input, given under `at` (a JSON Pointer without its `/`, as
+/// `links/0`, or empty for a body that is the link).
+pub fn check(at: &str, link: &LinkInput) -> Result<Checked, Refusal> {
+    let field = |name: &str| {
+        if at.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{at}/{name}")
+        }
+    };
+    let (sort, dst) = super::node(&field("to"), &link.to)?;
+    Ok(Checked {
+        sort,
+        dst,
+        relation: super::relation(&field("relation"), &link.relation)?,
+        note: link
+            .note
+            .as_deref()
+            .map(|n| super::note(&field("note"), n))
+            .transpose()?,
+    })
+}
+
+/// The links of a `remember`, checked: at most [`MAX_LINKS`].
+pub fn check_all(links: &[LinkInput]) -> Result<Vec<Checked>, Refusal> {
+    if links.len() > MAX_LINKS {
+        return Err(super::too_many("links", MAX_LINKS, links.len()));
+    }
+    links
+        .iter()
+        .enumerate()
+        .map(|(i, link)| check(&format!("links/{i}"), link))
+        .collect()
+}
+
+/// Selects what the store holds of `link`'s far end: a memory's status, or
+/// a node's id.
+fn select_end(batch: &mut Batch, link: &Checked) -> usize {
+    let table = match link.sort {
+        Sort::Memory => "SELECT status AS found FROM memoire_memory_memories WHERE id = ?1",
+        _ => "SELECT id AS found FROM memoire_memory_nodes WHERE id = ?1",
+    };
+    batch.push(table, vec![text(&link.dst)])
+}
+
+/// Refuses links whose far end the store does not hold: a memory must be
+/// there and not forgotten, a node of an imported graph must be there.
+/// Tags, evidence and entities are made by the link that names them.
+pub async fn require_ends<B: Backend>(
+    backend: &B,
+    links: &[Checked],
+) -> Result<(), Error<B::Error>> {
+    let needed: Vec<&Checked> = links
+        .iter()
+        .filter(|l| matches!(l.sort, Sort::Memory | Sort::Graph))
+        .collect();
+    if needed.is_empty() {
+        return Ok(());
+    }
+    let mut batch = Batch::new();
+    let indexes: Vec<usize> = needed.iter().map(|l| select_end(&mut batch, l)).collect();
+    let results = Store { backend }.read(batch).await?;
+    for (link, index) in needed.into_iter().zip(indexes) {
+        let found = store::rows(&results[index])
+            .next()
+            .map(|row| row.text("found"))
+            .transpose()?;
+        match (link.sort, found.as_deref()) {
+            (Sort::Memory, None | Some("forgotten")) => {
+                return Err(not_found(&link.dst, None).into());
+            }
+            (_, None) => return Err(node_not_found(&link.dst).into()),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Writes the declared edges `links` from memory `src`, with their nodes.
+/// An edge that exists takes the new note and writer.
+pub fn insert(batch: &mut Batch, src: &str, links: &[Checked], author: &Author) {
+    for link in links {
+        if matches!(link.sort, Sort::Tag | Sort::Ref | Sort::Entity) {
+            batch.push(
+                format!(
+                    "INSERT OR IGNORE INTO memoire_memory_nodes (id, sort, label, created_at) \
+                     VALUES (?1, ?2, ?3, {NOW})"
+                ),
+                vec![
+                    text(&link.dst),
+                    text(link.sort.as_str()),
+                    text(super::own_label(&link.dst)),
+                ],
+            );
+        }
+        batch.push(
+            format!(
+                "INSERT INTO memoire_memory_edges \
+                 (src, dst, relation, origin, score, note, principal, agent, session, created_at) \
+                 VALUES (?1, ?2, ?3, 'declared', 1.0, ?4, ?5, ?6, ?7, {NOW}) \
+                 ON CONFLICT (src, dst, relation, origin) DO UPDATE SET \
+                 note = excluded.note, principal = excluded.principal, agent = excluded.agent, \
+                 session = excluded.session, created_at = excluded.created_at"
+            ),
+            vec![
+                text(src),
+                text(&link.dst),
+                text(&link.relation),
+                opt_text(link.note.as_deref()),
+                text(&author.principal),
+                text(&author.agent),
+                text(&author.session),
+            ],
+        );
+    }
+}
+
+/// What a `link` event says.
+fn summary(link: &Checked) -> String {
+    match &link.note {
+        Some(note) => format!("{} {}: {note}", link.relation, link.dst),
+        None => format!("{} {}", link.relation, link.dst),
+    }
+}
+
+async fn current<B: Backend>(backend: &B, id: &str) -> Result<Memory, Error<B::Error>> {
+    let memory = read_memory(backend, id).await?;
+    if !memory.status.is_current() {
+        return Err(not_current(&memory).into());
+    }
+    Ok(memory)
+}
+
+/// The error for a link whose guard failed: what the memory is now.
+async fn moved<B: Backend>(backend: &B, id: &str) -> Error<B::Error> {
+    match read_memory(backend, id).await {
+        Ok(memory) if !memory.status.is_current() => not_current(&memory).into(),
+        Ok(_) => conflict(backend, id).await,
+        Err(e) => e,
+    }
+}
+
+/// `link`: declares an edge from memory `id`; the edge as stored.
+pub async fn link<B: Backend>(
+    backend: &B,
+    labels: &Labels,
+    id: &str,
+    input: &LinkInput,
+) -> Result<StoredEdge, Error<B::Error>> {
+    labels.check()?;
+    let id = model::memory_id("id", id)?;
+    let link = check("", input)?;
+    if link.dst == id {
+        return Err(model::invalid_field("/to", "invalid").into());
+    }
+    model::guard_secrets(link.fields().chain(labels.fields()))?;
+    current(backend, &id).await?;
+    require_ends(backend, std::slice::from_ref(&link)).await?;
+    let author = labels.actor(backend).await?;
+    let mut batch = Batch::new();
+    let guarded = store::append_guarded_event(
+        &mut batch,
+        &id,
+        "link",
+        &author,
+        &summary(&link),
+        CONFIRMABLE,
+    );
+    insert(&mut batch, &id, std::slice::from_ref(&link), &author);
+    batch.push(
+        format!(
+            "SELECT {EDGE_COLUMNS} FROM memoire_memory_edges e \
+             WHERE e.src = ?1 AND e.dst = ?2 AND e.relation = ?3 AND e.origin = 'declared'"
+        ),
+        vec![text(&id), text(&link.dst), text(&link.relation)],
+    );
+    let results = match (Store { backend }).write(batch).await {
+        Ok(results) => results,
+        Err(e) if store::guard_failed(&e, guarded) => return Err(moved(backend, &id).await),
+        Err(e) => return Err(e),
+    };
+    results
+        .last()
+        .and_then(|result| store::rows(result).next())
+        .map(|row| row.stored_edge())
+        .transpose()?
+        .ok_or_else(|| store::invalid_response("the written edge").into())
+}
+
+/// `unlink`: removes the declared edges from memory `id` to `to`, of
+/// `relation` when given; how many went. None to remove is no error and
+/// writes nothing.
+pub async fn unlink<B: Backend>(
+    backend: &B,
+    labels: &Labels,
+    id: &str,
+    to: &str,
+    relation: Option<&str>,
+) -> Result<i64, Error<B::Error>> {
+    labels.check()?;
+    let id = model::memory_id("id", id)?;
+    let (_, dst) = super::node("to", to)?;
+    let relation = relation
+        .map(|r| super::relation("relation", r))
+        .transpose()?;
+    model::guard_secrets(labels.fields())?;
+    let memory = read_memory(backend, &id).await?;
+    if memory.status == Status::Forgotten {
+        return Err(not_current(&memory).into());
+    }
+    let matching =
+        "src = ?1 AND dst = ?2 AND origin = 'declared' AND (?3 IS NULL OR relation = ?3)";
+    let params = || vec![text(&id), text(&dst), opt_text(relation.as_deref())];
+    let mut batch = Batch::new();
+    let count = batch.push(
+        format!("SELECT count(*) AS edges FROM memoire_memory_edges WHERE {matching}"),
+        params(),
+    );
+    let results = Store { backend }.read(batch).await?;
+    let held = store::rows(&results[count])
+        .next()
+        .map(|row| row.int("edges"))
+        .transpose()?
+        .unwrap_or(0);
+    if held == 0 {
+        return Ok(0);
+    }
+    let author = labels.actor(backend).await?;
+    let mut batch = Batch::new();
+    let what = match &relation {
+        Some(relation) => format!("{relation} {dst}"),
+        None => dst.clone(),
+    };
+    let guarded = store::append_guarded_event(&mut batch, &id, "unlink", &author, &what, "1");
+    let deleted = batch.push(
+        format!("DELETE FROM memoire_memory_edges WHERE {matching}"),
+        params(),
+    );
+    sweep(&mut batch);
+    match (Store { backend }).write(batch).await {
+        Ok(results) => Ok(i64::try_from(results[deleted].rows_affected).unwrap_or(i64::MAX)),
+        Err(e) if store::guard_failed(&e, guarded) => Err(moved(backend, &id).await),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ID: &str = "mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8";
+
+    fn link(to: &str, relation: &str, note: Option<&str>) -> LinkInput {
+        LinkInput {
+            to: to.into(),
+            relation: relation.into(),
+            note: note.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_link_is_checked_field_by_field() {
+        let checked = check("", &link(&ID.to_lowercase(), "depends_on", Some(" why "))).unwrap();
+        assert_eq!(
+            checked,
+            Checked {
+                sort: Sort::Memory,
+                dst: ID.into(),
+                relation: "depends_on".into(),
+                note: Some("why".into()),
+            }
+        );
+        assert_eq!(summary(&checked), format!("depends_on {ID}: why"));
+        let at = |link: &LinkInput, base: &str| check(base, link).unwrap_err().detail().unwrap();
+        assert_eq!(at(&link("nope", "r", None), ""), ("/to".into(), "invalid"));
+        assert_eq!(
+            at(&link("tag:x", "Bad", None), "links/2"),
+            ("/links/2/relation".into(), "invalid")
+        );
+        assert_eq!(
+            at(&link("tag:x", "r", Some(" ")), "links/0"),
+            ("/links/0/note".into(), "invalid")
+        );
+    }
+
+    #[test]
+    fn a_remember_declares_a_bounded_number_of_links() {
+        let many = vec![link("tag:x", "about", None); MAX_LINKS + 1];
+        assert_eq!(check_all(&many).unwrap_err().code(), "memory_too_large");
+        assert_eq!(check_all(&many[..MAX_LINKS]).unwrap().len(), MAX_LINKS);
+    }
+
+    #[test]
+    fn nodes_of_the_store_are_written_with_the_edge() {
+        let author = Author {
+            principal: "key_a".into(),
+            agent: String::new(),
+            session: String::new(),
+        };
+        let links = check_all(&[
+            link("ent:gateway", "about", None),
+            link(ID, "depends_on", None),
+            link("g:app:purge", "about", None),
+        ])
+        .unwrap();
+        let mut batch = Batch::new();
+        insert(&mut batch, "mem_src", &links, &author);
+        // A node and an edge for the entity; an edge alone for the others.
+        assert_eq!(batch.len(), 4);
+    }
+}

@@ -14,6 +14,7 @@
 //! return values, and the caller prints them. Each verb checks every input
 //! it is given, so a caller without the CLI's parser cannot store text of
 //! the wrong form.
+pub mod graph;
 pub mod history;
 pub mod model;
 mod refusal;

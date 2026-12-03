@@ -22,7 +22,7 @@ use memoire_api::StatementResult;
 /// gone (reported as not found) or no longer as it was read (reported by
 /// `still_there`, from the memory as it is now, in the order the guard's
 /// conditions are documented).
-async fn write_guarded<B: Backend>(
+pub(crate) async fn write_guarded<B: Backend>(
     backend: &B,
     id: &str,
     batch: Batch,
@@ -41,7 +41,7 @@ async fn write_guarded<B: Backend>(
 
 /// The rev whose text a confirm or dispute is about: `--rev`, else the rev
 /// just read. Refused when the text changed after it.
-fn text_read_at(memory: &Memory, rev: Option<i64>) -> Result<i64, Refusal> {
+pub(crate) fn text_read_at(memory: &Memory, rev: Option<i64>) -> Result<i64, Refusal> {
     let read = rev.unwrap_or(memory.rev);
     if read > memory.rev {
         return Err(Refusal::InvalidArgument(Invalid::RevPastCurrent {
@@ -57,7 +57,7 @@ fn text_read_at(memory: &Memory, rev: Option<i64>) -> Result<i64, Refusal> {
 }
 
 /// A `--rev` is a revision number, 1 or more.
-fn check_rev(rev: Option<i64>) -> Result<(), Refusal> {
+pub(crate) fn check_rev(rev: Option<i64>) -> Result<(), Refusal> {
     match rev {
         Some(rev) if rev < 1 => Err(model::invalid_field("/rev", "out_of_range")),
         _ => Ok(()),

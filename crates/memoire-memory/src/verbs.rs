@@ -5,6 +5,7 @@
 //! made stale fails its guard and is refused with `memory_conflict`; the
 //! agent re-reads and retries. The engine itself takes no lock and never
 //! retries.
+use crate::graph::{LinkInput, derive, links};
 use crate::model::{self, Confirmation, Dispute, Memory, Revision, Status};
 use crate::search::{self, Filter};
 use crate::store::{self, Batch, Lacks, NewRevision, RevisionStatus, Store};
@@ -80,6 +81,8 @@ pub struct Remember {
     pub supersedes: Option<String>,
     /// Why it replaces `supersedes`.
     pub reason: Option<String>,
+    /// Links the memory declares, written with it.
+    pub links: Vec<LinkInput>,
 }
 
 /// `remember`. With `supersedes`, the new memory also replaces a current
@@ -120,6 +123,7 @@ pub async fn remember<B: Backend>(
     let tags = model::tags(input.tags)?;
     let evidence = model::evidence(input.evidence)?;
     let reason = input.reason.as_deref().map(model::reason).transpose()?;
+    let declared = links::check_all(&input.links)?;
     let scan = |kind: Option<&str>, scope: Option<&str>, tags: &[String]| {
         model::guard_secrets(
             [("title", title.as_str()), ("body", body.as_str())]
@@ -129,6 +133,7 @@ pub async fn remember<B: Backend>(
                 .chain(tags.iter().map(|t| ("tags", t.as_str())))
                 .chain(evidence.iter().map(|e| ("evidence", e.as_str())))
                 .chain(reason.iter().map(|r| ("reason", r.as_str())))
+                .chain(declared.iter().flat_map(links::Checked::fields))
                 .chain(labels.fields()),
         )
     };
@@ -166,6 +171,7 @@ pub async fn remember<B: Backend>(
         input.force,
     )
     .await?;
+    links::require_ends(backend, &declared).await?;
 
     let author = labels.actor(backend).await?;
     let id = model::new_memory_id().map_err(Error::NoRandomness)?;
@@ -210,6 +216,16 @@ pub async fn remember<B: Backend>(
     );
     store::insert_memory(&mut batch, &id);
     store::insert_search(&mut batch, &id);
+    derive::write(
+        &mut batch,
+        &[derive::Source {
+            id: &id,
+            rev: None,
+            references: derive::references(&id, &body, &evidence, &tags),
+        }],
+        false,
+    );
+    links::insert(&mut batch, &id, &declared, &author);
     if let Some((old, _)) = replace {
         store::update_memory(&mut batch, &old.id, old.rev, false);
         store::update_status(&mut batch, &old.id);
@@ -475,6 +491,15 @@ pub async fn revise<B: Backend>(
     store::update_memory(&mut batch, id, current.rev, text_changed);
     store::update_status(&mut batch, id);
     store::sync_search(&mut batch, id);
+    derive::write(
+        &mut batch,
+        &[derive::Source {
+            id,
+            rev: None,
+            references: derive::references(id, &next.body, &next.evidence, &next.tags),
+        }],
+        true,
+    );
     store::append_event(&mut batch, id, "revise", &author, &reason);
     store::select_memory(&mut batch, id);
     let results = match (Store { backend }).write(batch).await {

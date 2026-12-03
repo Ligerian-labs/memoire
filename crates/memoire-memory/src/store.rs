@@ -705,6 +705,24 @@ pub fn purge(batch: &mut Batch, id: &str, actor: &Author) -> usize {
         vec![text(id)],
     );
     batch.push(STATUS_UNLINKED_SQL, vec![]);
+    // Its place in the graph: every edge from or to it, a model's reading
+    // of it, and what other memories' link events say of it, which a note
+    // may quote. The sweep then removes the tags, evidence and entities
+    // only it linked to, whose labels are its text.
+    batch.push(
+        "DELETE FROM memoire_memory_edges WHERE src = ?1 OR dst = ?1",
+        vec![text(id)],
+    );
+    batch.push(
+        "DELETE FROM memoire_memory_extractions WHERE memory_id = ?1",
+        vec![text(id)],
+    );
+    batch.push(
+        "UPDATE memoire_memory_events SET summary = NULL \
+         WHERE verb IN ('link', 'unlink') AND memory_id <> ?1 AND instr(summary, ?1) > 0",
+        vec![text(id)],
+    );
+    crate::graph::sweep(batch);
     batch.push(
         "DELETE FROM memoire_memory_memories WHERE id = ?1",
         vec![text(id)],

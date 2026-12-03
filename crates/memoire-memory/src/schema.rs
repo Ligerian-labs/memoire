@@ -62,10 +62,43 @@ pub const MIGRATIONS: &[&[&str]] = &[&[
     "CREATE VIRTUAL TABLE memoire_memory_fts USING fts5(
   title, body, tags, scope, tokenize = 'porter unicode61 remove_diacritics 2'
 )",
+], &[
+    // Version 2, the graph: what memories link to besides each other, and
+    // the links. A memory is a node by its id and has no row here.
+    "CREATE TABLE memoire_memory_nodes (
+  seq INTEGER PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  sort TEXT NOT NULL CHECK (sort IN ('tag','ref','entity','graph')),
+  label TEXT NOT NULL,
+  graph TEXT, file_type TEXT, source_file TEXT, source_location TEXT, community INTEGER,
+  anchor INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+)",
+    "CREATE INDEX memoire_memory_nodes_graph ON memoire_memory_nodes (graph)",
+    "CREATE INDEX memoire_memory_nodes_anchor ON memoire_memory_nodes (source_file) WHERE anchor = 1",
+    "CREATE TABLE memoire_memory_edges (
+  seq INTEGER PRIMARY KEY,
+  src TEXT NOT NULL, dst TEXT NOT NULL, relation TEXT NOT NULL,
+  origin TEXT NOT NULL CHECK (origin IN ('declared','derived','model','imported')),
+  score REAL NOT NULL, confidence TEXT, graph TEXT, note TEXT,
+  principal TEXT, agent TEXT, session TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (src, dst, relation, origin)
+)",
+    "CREATE INDEX memoire_memory_edges_dst ON memoire_memory_edges (dst)",
+    "CREATE INDEX memoire_memory_edges_graph ON memoire_memory_edges (graph)",
+    "CREATE TABLE memoire_memory_extractions (
+  memory_id TEXT PRIMARY KEY, rev INTEGER NOT NULL,
+  principal TEXT NOT NULL, agent TEXT NOT NULL, session TEXT NOT NULL,
+  created_at TEXT NOT NULL
+) WITHOUT ROWID",
 ]];
 
 /// The version this engine reads and writes.
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
+
+/// The version that brought the graph's tables.
+pub const GRAPH_VERSION: i64 = 2;
 
 /// Statement 0 of every verb's first read.
 pub const VERSION_SQL: &str = "SELECT value FROM memoire_memory_meta WHERE key = 'schema_version'";
@@ -170,6 +203,11 @@ pub async fn migrate<B: Backend>(backend: &B) -> Result<i64, Error<B::Error>> {
             }
         }
     }
+    // A store that had memories before it had a graph: the edges their
+    // own fields give. `graph rebuild` runs the same pass again.
+    if (1..GRAPH_VERSION).contains(&from) {
+        crate::graph::derive::rebuild_all(backend).await?;
+    }
     Ok(from)
 }
 
@@ -188,7 +226,7 @@ mod tests {
 
     #[test]
     fn the_version_is_the_number_of_migrations() {
-        assert_eq!(SCHEMA_VERSION, 1);
+        assert_eq!(SCHEMA_VERSION, 2);
         assert_eq!(usize::try_from(SCHEMA_VERSION).unwrap(), MIGRATIONS.len());
         assert!(MIGRATIONS[0][0].starts_with("CREATE TABLE memoire_memory_meta "));
         for migration in MIGRATIONS {

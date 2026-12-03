@@ -51,6 +51,8 @@ pub enum Refusal {
         id: String,
         purged_at: Option<String>,
     },
+    /// `memory_node_not_found`: the graph has no node `node`.
+    NodeNotFound { node: String },
     /// `memory_self_confirm`: the confirmer wrote the text, in the same
     /// session; `without_session` when that session is the empty one.
     SelfConfirm { id: String, without_session: bool },
@@ -138,6 +140,7 @@ impl Refusal {
             Self::NoOpenDispute { .. } => "memory_no_open_dispute",
             Self::Cycle { .. } => "memory_cycle",
             Self::NotFound { .. } => "memory_not_found",
+            Self::NodeNotFound { .. } => "memory_node_not_found",
             Self::SelfConfirm { .. } => "memory_self_confirm",
             Self::SecretDetected { .. } => "memory_secret_detected",
             Self::TooLarge { .. } => "memory_too_large",
@@ -149,7 +152,7 @@ impl Refusal {
 
     pub fn class(&self) -> RefusalClass {
         match self {
-            Self::NotFound { .. } => RefusalClass::NotFound,
+            Self::NotFound { .. } | Self::NodeNotFound { .. } => RefusalClass::NotFound,
             Self::NotInitialized
             | Self::SchemaOlder { .. }
             | Self::SchemaNewer { .. }
@@ -204,6 +207,7 @@ impl Refusal {
                 ("superseded_by", json!(superseded_by)),
             ],
             Self::NotFound { id, .. } => vec![("id", json!(id))],
+            Self::NodeNotFound { node } => vec![("node", json!(node))],
             Self::SecretDetected { pattern, field } => {
                 vec![("pattern", json!(pattern)), ("field", json!(field))]
             }
@@ -365,6 +369,9 @@ impl Refusal {
                 id: text("id")?,
                 purged_at: opt_text("purged_at")?,
             },
+            "memory_node_not_found" => Self::NodeNotFound {
+                node: text("node")?,
+            },
             "memory_self_confirm" => Self::SelfConfirm {
                 id: text("id")?,
                 without_session: data.get("without_session")?.as_bool()?,
@@ -474,6 +481,7 @@ impl Refusal {
                 id,
                 purged_at: None,
             } => format!("no memory {id} in this store"),
+            Self::NodeNotFound { node } => format!("no node {node} in this store's graph"),
             Self::SelfConfirm {
                 id,
                 without_session: true,
