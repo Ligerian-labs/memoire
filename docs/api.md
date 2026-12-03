@@ -626,7 +626,8 @@ versions it lacks; safe to repeat. Answers `200`:
 current version when there was nothing to do. A store that comes from
 version 1 gets the graph's tables and, before the route answers, the derived
 edges of the memories it holds (see
-[Memory graph routes](#memory-graph-routes)). Errors:
+[Memory graph routes](#memory-graph-routes)). When that pass stops part
+way, the next `init` finishes it. Errors:
 `memory_schema_newer`.
 
 ### `POST {name}/memory/memories`
@@ -660,7 +661,8 @@ Answers `201` with the memory object. Errors: `memory_duplicate`,
 `memory_secret_detected`, `memory_too_large`; with `supersedes`, also
 `memory_not_found`, `memory_not_current` and `memory_conflict`; with
 `links`, also `memory_not_found` and `memory_node_not_found` for a `to` the
-store does not hold, in which case nothing is written.
+store does not hold, or one that went away before the write, in which case
+nothing is written.
 
 ### `GET {name}/memory/memories`
 
@@ -744,7 +746,8 @@ Errors: `memory_cycle`, `memory_not_current`, `memory_conflict`,
 ### `POST {name}/memory/memories/{id}/forget`
 
 Write. `reason` (required) and `purge` (default `false`). Without `purge`,
-a tombstone: answers `200` with the memory object. With `purge: true`,
+a tombstone: answers `200` with the memory object. The same write removes
+the graph edges the memory is the source of and a model's reading of it. With `purge: true`,
 erases the memory (the reason is checked, not stored) and answers `200
 {"id": "mem_…", "purged": true}`. Errors: `memory_not_current` (already
 forgotten, without `purge`), `memory_conflict`, `memory_not_found`,
@@ -846,9 +849,13 @@ Write. Declares an edge from memory `{id}`.
 
 `to` (required) is a node id other than `{id}`. A memory must be in the
 store and not forgotten, and a `g:` node must be in the store. A `tag:`,
-`ref:` or `ent:` node is created when it is missing. `relation` is
-required. `note` is optional: one line, trimmed, 1 to 240 characters. The
-same `{id}`, `to` and `relation` again replace the note and the writer.
+`ref:` or `ent:` node is created when it is missing, labelled by its id
+without the prefix, and a `ref:` node gets its `locates` edges in the same
+write. `relation` is required. `note` is optional: one line, trimmed, 1 to
+240 characters. The same `{id}`, `to` and `relation` again replace the note
+and the writer. The write checks the far end again: a memory or an imported
+node that went away after the route read it answers `memory_not_found` or
+`memory_node_not_found`, and nothing is written.
 Answers `201` with the edge as stored:
 
 ```json
@@ -888,7 +895,9 @@ reading of it.
 
 `rev` (required, a positive integer) is the revision whose text the model
 read. `entities` holds at most 12 names, each one line of at most 80
-characters with a letter or a digit. `links` holds at most 12 links to
+characters with a letter or a digit. Each becomes the node `ent:<slug>`,
+labelled by its slug; the name as given is not stored. `links` holds at
+most 12 links to
 other memories, each with `to` (a memory id other than `{id}`), `relation`
 and an optional `score` from 0 to 1, default 0.7. A link whose `to` the
 store does not hold, or has forgotten, is dropped without an error. Both
@@ -902,7 +911,8 @@ Answers `200`:
 `rev` is the revision recorded and `edges` the number of model edges the
 memory has now. Errors: `memory_conflict` with `since_rev` (the title, body
 or kind changed after `rev`), `memory_not_current` (superseded or
-forgotten), `memory_not_found`, `memory_secret_detected` (`entities`),
+forgotten), `memory_not_found`, `memory_secret_detected` (`entities`, or
+`links` for a relation),
 `memory_too_large` (`entities`, `links`). A `rev` past the current one
 fails `validation_failed` at `/rev` with `data`, as for confirm.
 
@@ -931,7 +941,13 @@ Read. Query: `query` (required, plain words as for recall), `scope`
 (1 to 4, default 2) and `budget` (1 to 50 000 estimated tokens, default
 2 000). The seeds are the best `seeds` memories recall ranks for the words
 in the scopes, then half as many nodes, at least one, whose labels hold the
-most of the words. Answers `200` with what the traversal reached:
+most of the words. A tag, evidence or entity node is such a seed only while
+an `inferred`, `confirmed` or `disputed` memory of the scopes links to it;
+an imported node always may be. A label that is the text itself, whatever
+its case, comes before one that only holds its words. The traversal follows
+no `imported` edge: an imported node is reached through a `locates` edge or
+a declared link, or is a seed, and what it links to inside its graph is for
+explain. Answers `200` with what the traversal reached:
 
 ```json
 {"seeds": ["mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8"],
@@ -959,7 +975,7 @@ most of the words. Answers `200` with what the traversal reached:
 | `edges[].src`, `dst`, `relation` | The edge, in its stored direction |
 | `edges[].origin`, `score` | `declared`, `derived`, `model` or `imported`, and how sure the edge is, 0 to 1 |
 | `edges[].note` | A declared edge's note; absent without one |
-| `truncated` | Whether the budget or a cap left reachable nodes out |
+| `truncated` | Whether the budget or a cap left reachable nodes out, the budget running out with nodes still to expand included |
 
 The seeds come first in `nodes`, then the nodes of each hop. No node
 carries a body. Words that find nothing answer `200` with empty lists. A
@@ -970,9 +986,12 @@ carries a body. Words that find nothing answer `200` with empty lists. A
 
 Read. Query: `node` (required), `depth` (1 to 4, default 1) and `budget`
 (as for query). `node` is a node id, or words, which name the tag,
-evidence, entity or imported node whose label holds the most of them. A
+evidence, entity or imported node whose label holds the most of them, a
+tag, evidence or entity node counting only while a memory that recall finds
+links to it. A label that is the text itself comes first. A
 memory id of any status but forgotten is taken. The traversal reaches
-memories of every scope. Answers `200` with the same object as query, the
+memories of every scope, and follows `imported` edges on the hop that
+leaves the node and on no later hop. Answers `200` with the same object as query, the
 node as its only seed. Errors: `memory_not_found`,
 `memory_node_not_found`.
 
@@ -980,7 +999,8 @@ node as its only seed. Errors: `memory_not_found`,
 
 Read. Query: `from` and `to` (both required, each as `node` of explain) and
 `max_depth` (1 to 8, default 6). The fewest hops from one to the other,
-without `tagged` edges. Answers `200`:
+without `tagged` edges unless `from` or `to` is the tag itself. Answers
+`200`:
 
 ```json
 {"found": true,
@@ -996,8 +1016,11 @@ without `tagged` edges. Answers `200`:
 `nodes` go from `from` to `to`, `depth` counting the hops, and `edges`
 holds the edge of each hop in order, each in its stored direction. Without
 a path within `max_depth`, the route still answers `200`, with `found`
-`false` and both lists empty. `from` equal to `to` is found, with one node
-and no edge. Errors: `memory_not_found`, `memory_node_not_found`.
+`false` and both lists empty. A search that read 200 000 edges or visited
+20 000 nodes without arriving gives up and adds `"exhausted": true` to that
+answer: a path may exist that it did not find. The member is absent when
+`false`. `from` equal to `to` is found, with one node and no edge. Errors:
+`memory_not_found`, `memory_node_not_found`.
 
 ### `POST {name}/memory/graph/import`
 
@@ -1019,16 +1042,17 @@ these requests.
 | Field | Holds |
 | --- | --- |
 | `graph` | Required. The graph's name in the store, with the syntax of a tag. Its nodes are stored as `g:<graph>:<id>`. |
-| `reset` | Default `false`. Removes first what the store holds under the name: its nodes, its edges and the `locates` edges into them. |
-| `nodes` | At most 2 000. `id` and `label` are required, 1 to 200 characters each. `file_type` (32 characters), `source_file` (500), `source_location` (64) and `community` (an integer) are optional. No control character anywhere. |
-| `edges` | At most 5 000. `source` and `target` (node ids of the graph, without the prefix) and `relation` are required. `confidence` is `EXTRACTED`, `INFERRED` or `AMBIGUOUS`. `score` is 0 to 1; without it the edge gets 1.0, 0.6 or 0.3 for those three words, and 1.0 without a `confidence`. |
-| `done` | Default `false`. The graph is whole: writes the `locates` edges from the files memories cite to the graph's file nodes, and records when the import finished and who sent it. |
+| `reset` | Default `false`. Removes first what the store holds under the name: its nodes, its edges, the `locates` edges into them and the record of its import. |
+| `nodes` | At most 1 000. `id` and `label` are required, 1 to 200 characters each. `file_type` (32 characters), `source_file` (500), `source_location` (64) and `community` (an integer) are optional. No control character anywhere. |
+| `edges` | At most 2 000. `source` and `target` (node ids of the graph, without the prefix) and `relation` are required. `confidence` is `EXTRACTED`, `INFERRED` or `AMBIGUOUS`. `score` is 0 to 1; without it the edge gets 1.0, 0.6 or 0.3 for those three words, and 1.0 without a `confidence`. |
+| `done` | Default `false`. The graph is whole. Removes the graph's edges whose `source` or `target` the graph does not hold, and the edges of memories that end on a `g:<graph>:…` node the graph no longer holds. Then writes the `locates` edges from the files memories cite to the graph's file nodes, and records when the import finished and who sent it, provided the graph holds a node. |
 
 A graph larger than one request travels as several, the first with
 `reset`, the last with `done`. A part must also fit the 1 MiB body limit
 (`413 body_limit`). Each request is one transaction. A node or an edge sent
-again replaces the one stored. `{"graph": "widgets", "reset": true}` alone
-removes the graph. Answers `200` with what the store holds of the graph
+again replaces the one stored. `{"graph": "widgets", "reset": true,
+"done": true}` without nodes removes the graph, the links of memories to
+its nodes included, and leaves no record of it. Answers `200` with what the store holds of the graph
 after this part:
 
 ```json
@@ -1036,8 +1060,10 @@ after this part:
 ```
 
 `located` counts the `locates` edges into the graph, `0` before `done`.
-Errors: `memory_secret_detected` (field `nodes`: an id, a label or a source
-file looks like a secret), `memory_too_large` (`nodes`, `edges`).
+Errors: `memory_secret_detected` (field `graph`, `nodes` or `edges`: the
+name, or a node's `id`, `label`, `file_type`, `source_file` or
+`source_location`, or an edge's `source`, `target` or `relation` looks like
+a secret), `memory_too_large` (`nodes`, `edges`).
 
 ### `GET {name}/memory/graph/nodes`
 
@@ -1077,18 +1103,19 @@ draws the graph filters on the memories it exported.
 ### `POST {name}/memory/graph/rebuild`
 
 Write. No body, or `{"after": 0}`. Computes again the derived edges of one
-page of at most 200 memories, in creation order after `after`, forgotten
+page of at most 50 memories, in creation order after `after`, forgotten
 memories excepted. A memory revised while the page runs is left to its own
 revision, which wrote its edges. Answers `200`:
 
 ```json
-{"memories": 200, "next_after": 214}
+{"memories": 50, "next_after": 57}
 ```
 
 `memories` is how many the page held. Call again with `next_after` as
 `after` until it is `null`. `init` runs every page itself when it brings a
-store from version 1 to 2, so a client calls this route only to compute the
-edges again. It records no event.
+store from version 1 to 2, and a later `init` finishes a pass that stopped
+part way, so a client calls this route only to compute the edges again. It
+records no event.
 
 ### `GET {name}/memory/graph/pending`
 
@@ -1118,13 +1145,13 @@ title best. This is the one graph route that returns bodies.
 | `note` | one line, 1 to 240 characters | `memory_too_large`; empty or several lines `invalid` |
 | `links` of remember, `entities` and `links` of annotate | 12 each | `memory_too_large` |
 | an entity name | 80 characters | `validation_failed`, `invalid` |
-| `nodes` and `edges` of one import request | 2 000 and 5 000 | `memory_too_large` |
+| `nodes` and `edges` of one import request | 1 000 and 2 000 | `memory_too_large` |
 | `limit` of nodes and edges | 1 000 | `validation_failed`, `out_of_range` |
 | `limit` of pending | 50 | `validation_failed`, `out_of_range` |
 | `seeds`, `depth`, `budget`, `max_depth` | 20, 4, 50 000, 8 | `validation_failed`, `out_of_range` |
-| edges read by one hop of query and explain | 2 000, the surest | `truncated: true` |
-| edges followed from a node reached on the way | 12, the surest | `truncated: true` |
-| a path search | 10 000 edges read per hop, 5 000 nodes visited | `found: false` |
+| edges read by one hop of query and explain | 200 per node in each direction and 2 000 in all, the surest | `truncated: true` when the hop read 2 000, or 200 of one node in one direction |
+| edges followed from a node reached on the way | 12, the surest of those whose far end may be reached | `truncated: true` |
+| a path search | 200 000 edges read, 20 000 nodes visited | `found: false` with `exhausted: true` |
 
 A traversal is several reads, two per hop, each a transaction of its own,
 so it is not one snapshot of the store. An import is one transaction per

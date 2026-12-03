@@ -47,7 +47,7 @@ memoire memory show ID --json                    # the full text, only of the me
 3 -cites-> 2
 ```
 
-A memory's line is its id, kind, status, scope and title, and `*` marks a best match. Read this first, then `show` the memories that matter. `memoire memory recall "deploy staging vpn" --json` returns the matching memories whole instead: use it when you need their text at once, or its filters.
+A memory's line is its id, kind, status, scope and title, and `*` marks a best match. When every memory is of one scope, a first line `Memories of SCOPE:` says so and the lines leave the scope out. Read this first, then `show` the memories that matter. `memoire memory recall "deploy staging vpn" --json` returns the matching memories whole instead: use it when you need their text at once, or its filters.
 
 If a command exits 5 `database_not_found` or 6 `memory_not_initialized`, nobody has created the store yet. Run `memoire memory init --json` once and carry on. It creates a persistent database and the store's tables, is safe to repeat, and any agent with a write key may run it. A memory-only key can create the store in a database that exists, not the database itself: if `init` exits 5 with such a key, ask the user to run `memoire memory init` once with a member's key.
 
@@ -113,13 +113,13 @@ Prefer improving an existing memory over adding a near-duplicate.
 - `memoire memory remember --supersedes OLD --reason R --title "…" --evidence "…" --json` when the meaning changed. It retires OLD and writes the new memory in one step, and OLD leaves recall. The new memory keeps OLD's scope, kind and tags unless you pass `--scope`, `--kind` or `--tag`. OLD's body and evidence are not copied, so pass the new memory's own. The duplicate check skips only OLD, so a title close to OLD's needs no `--force`. You need not dispute OLD first; if it has an open dispute that this settles, `resolve` it afterwards. Use `memoire memory supersede OLD --by NEW --reason R --json` only to link two memories that both exist already.
 - `memoire memory resolve ID --reason R --json` once the dispute is settled. It closes every open dispute of the memory.
 - `memoire memory link ID TO --relation R --note "why" --json` when you find two memories related and nothing says so. `TO` is a memory id or a node id. `memoire memory unlink ID TO --relation R --json` takes back a link that is wrong; it removes only links that agents declared. A memory written with `--supersedes` does not inherit OLD's links, so pass the ones that still hold with `--link`.
-- `memoire memory forget ID --reason R --json` when it is wrong and harmful. Recall hides it; its history stays.
+- `memoire memory forget ID --reason R --json` when it is wrong and harmful. Recall hides it and its own links are removed; its history stays.
 - `memoire memory forget ID --reason R --purge --json` only for text that must not be stored, such as a leaked secret (a `revise` keeps the old text in the history). It erases the memory and its history. Rotate the secret too, because backups and earlier exports may still hold it.
 
 ## Maintain the graph
 
-- When the repository has a graphify graph, run `memoire memory graph import graphify-out/graph.json --json` each time you rebuild it. It replaces the earlier import of the same name (the repository's name, or `--as NAME`) and links the memories that cite a file to that file's code.
-- When `memoire memory graph status --json` shows a backlog under `pending`, run `memoire memory graph extract --exec "claude -p --model haiku" --limit 20 --json` with a cheap model's command line (`codex exec` works too, and `MEMOIRE_EXTRACT_CMD` sets a default). It has that model name what each pending memory is about and relate it to others. memoire itself calls no model. It exits 1 `extract_failed` when some memories failed; run it again later for those.
+- When the repository has a graphify graph, run `memoire memory graph import graphify-out/graph.json --json` each time you rebuild it. It replaces the earlier import of the same name (the repository's name, or `--as NAME`) and links the memories that cite a file to that file's code. Links you declared to code the new graph no longer holds are removed.
+- When `memoire memory graph status --json` shows a backlog under `pending`, run `memoire memory graph extract --exec "claude -p --model haiku" --limit 20 --json` with a cheap model's command line (`codex exec` works too, and `MEMOIRE_EXTRACT_CMD` sets a default). It has that model name what each pending memory is about and relate it to others. memoire itself calls no model and sets no time limit on that command. It exits 1 `extract_failed` when some memories failed; run it again later for those.
 
 ## Share
 

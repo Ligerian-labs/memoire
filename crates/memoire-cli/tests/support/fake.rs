@@ -314,6 +314,11 @@ async fn handle(
         content_type: header("content-type"),
         body: body.to_vec(),
     };
+    // Every route but the SQLite import takes 1 MiB at most.
+    if method != Method::PUT && body.len() > memoire_api::limits::MAX_REQUEST_BYTES {
+        shared.lock().unwrap().requests.push(seen);
+        return fail(413, "body_limit");
+    }
     let write_query = method == Method::POST
         && uri.path().ends_with("/query")
         && serde_json::from_slice::<Value>(&body).is_ok_and(|b| b["mode"] == "write");
@@ -1149,12 +1154,22 @@ mod memory {
         http::{Method, Uri},
         response::Response,
     };
+    use memoire_api::graph::{
+        AnnotateRequest, DEFAULT_BUDGET, DEFAULT_EXPLAIN_DEPTH, DEFAULT_PATH_DEPTH,
+        DEFAULT_PENDING_LIMIT, DEFAULT_QUERY_DEPTH, DEFAULT_SEEDS, EdgesResponse, ImportRequest,
+        LinkInput, LinkRequest, MAX_GRAPH_PAGE, MAX_REBUILD_PAGE, NodesResponse, PendingResponse,
+        RebuildRequest, UnlinkRequest, Unlinked,
+    };
     use memoire_api::memory::{
         ConfirmRequest, DisputeRequest, EventsResponse, ExportResponse, ForgetRequest, Initialized,
         Labels as WireLabels, Purged, RecallResponse, Recalled, RememberRequest, ResolveRequest,
         ReviseRequest, ShowResponse, Status, StoreInfo, SupersedeRequest, SupersedeResponse,
     };
     use memoire_api::{DatabaseState, QueryMode, QueryRequest, StatementResult};
+    use memoire_memory::graph::extract::{self, Annotate};
+    use memoire_memory::graph::import::{self, Import};
+    use memoire_memory::graph::walk::{self, Explain, Query as GraphQuery};
+    use memoire_memory::graph::{derive, links};
     use memoire_memory::store::{After, Batch, Cursor};
     use memoire_memory::{
         Backend, Labels, Refusal, RefusalClass, history, model, retire, schema, trust, verbs,
@@ -1325,6 +1340,12 @@ mod memory {
         fn scopes(&self) -> Option<Vec<String>> {
             Some(self.all("scope")).filter(|s| !s.is_empty())
         }
+
+        /// A parameter the route cannot do without.
+        fn required(&self, key: &str) -> Result<&str, Response> {
+            self.last(key)
+                .ok_or_else(|| invalid(&format!("/{key}"), "required"))
+        }
     }
 
     /// `[name, "memory", rest…]` of the path.
@@ -1376,7 +1397,16 @@ mod memory {
         };
         let write = match (method.as_str(), rest) {
             ("GET", [] | ["memories"] | ["memories", _] | ["events"] | ["export"]) => false,
+            (
+                "GET",
+                ["graph"]
+                | [
+                    "graph",
+                    "query" | "explain" | "path" | "nodes" | "edges" | "pending",
+                ],
+            ) => false,
             ("POST", ["init"] | ["memories"] | ["memories", _, _]) => true,
+            ("POST", ["graph", "import" | "rebuild"]) => true,
             _ => return Err(fail(404, "not_found")),
         };
         let (principal, reads) = {
@@ -1414,6 +1444,11 @@ mod memory {
                 "first_look",
             ],
             ["export"] => &["scope", "after", "limit"],
+            ["graph", "query"] => &["query", "scope", "seeds", "depth", "budget"],
+            ["graph", "explain"] => &["node", "depth", "budget"],
+            ["graph", "path"] => &["from", "to", "max_depth"],
+            ["graph", "nodes" | "edges"] => &["after", "limit"],
+            ["graph", "pending"] => &["scope", "limit"],
             _ => &[],
         };
         if let Some((name, _)) = params.0.iter().find(|(k, _)| !known.contains(&k.as_str())) {
@@ -1457,6 +1492,7 @@ mod memory {
                         force: input.force,
                         supersedes: input.supersedes,
                         reason: input.reason,
+                        links: input.links,
                     },
                     || None,
                 ));
@@ -1590,6 +1626,123 @@ mod memory {
                     &id,
                     &input.reason,
                 )))?)
+            }
+            ("POST", ["memories", text, "link"]) => {
+                let input: LinkRequest = body(seen)?;
+                let edge = engine(ready(links::link(
+                    &plane,
+                    &labels(input.labels),
+                    &id(text)?,
+                    &LinkInput {
+                        to: input.to,
+                        relation: input.relation,
+                        note: input.note,
+                    },
+                )))?;
+                Ok(reply(201, &serde_json::to_value(edge).unwrap()))
+            }
+            ("POST", ["memories", text, "unlink"]) => {
+                let input: UnlinkRequest = body(seen)?;
+                let removed = engine(ready(links::unlink(
+                    &plane,
+                    &labels(input.labels),
+                    &id(text)?,
+                    &input.to,
+                    input.relation.as_deref(),
+                )))?;
+                to(&Unlinked { removed })
+            }
+            ("POST", ["memories", text, "annotate"]) => {
+                let input: AnnotateRequest = body(seen)?;
+                to(&engine(ready(extract::annotate(
+                    &plane,
+                    &labels(input.labels),
+                    Annotate {
+                        id: id(text)?,
+                        rev: input.rev,
+                        entities: input.entities,
+                        links: input.links,
+                    },
+                )))?)
+            }
+            ("GET", ["graph"]) => to(&engine(ready(import::status(&plane)))?),
+            ("GET", ["graph", "query"]) => {
+                let scopes = params.scopes();
+                to(&engine(ready(walk::query(
+                    &plane,
+                    GraphQuery {
+                        query: params.required("query")?,
+                        scopes: scopes.as_deref(),
+                        seeds: params.int("seeds", DEFAULT_SEEDS)?,
+                        depth: params.int("depth", DEFAULT_QUERY_DEPTH)?,
+                        budget: params.int("budget", DEFAULT_BUDGET)?,
+                    },
+                )))?)
+            }
+            ("GET", ["graph", "explain"]) => to(&engine(ready(walk::explain(
+                &plane,
+                Explain {
+                    node: params.required("node")?,
+                    depth: params.int("depth", DEFAULT_EXPLAIN_DEPTH)?,
+                    budget: params.int("budget", DEFAULT_BUDGET)?,
+                },
+            )))?),
+            ("GET", ["graph", "path"]) => to(&engine(ready(walk::path(
+                &plane,
+                params.required("from")?,
+                params.required("to")?,
+                params.int("max_depth", DEFAULT_PATH_DEPTH)?,
+            )))?),
+            ("POST", ["graph", "import"]) => {
+                let input: ImportRequest = body(seen)?;
+                to(&engine(ready(import::import(
+                    &plane,
+                    &labels(input.labels),
+                    Import {
+                        graph: input.graph,
+                        reset: input.reset,
+                        nodes: input.nodes,
+                        edges: input.edges,
+                        done: input.done,
+                    },
+                )))?)
+            }
+            ("GET", ["graph", "nodes"]) => {
+                let (nodes, next_after) = engine(ready(import::nodes_page(
+                    &plane,
+                    params.int("after", 0)?,
+                    params.int("limit", MAX_GRAPH_PAGE)?,
+                )))?;
+                to(&NodesResponse { nodes, next_after })
+            }
+            ("GET", ["graph", "edges"]) => {
+                let (edges, next_after) = engine(ready(import::edges_page(
+                    &plane,
+                    params.int("after", 0)?,
+                    params.int("limit", MAX_GRAPH_PAGE)?,
+                )))?;
+                to(&EdgesResponse { edges, next_after })
+            }
+            ("POST", ["graph", "rebuild"]) => {
+                let input: RebuildRequest = if seen.body.is_empty() {
+                    RebuildRequest::default()
+                } else {
+                    body(seen)?
+                };
+                to(&engine(ready(derive::rebuild(
+                    &plane,
+                    input.after.unwrap_or(0),
+                    MAX_REBUILD_PAGE,
+                )))?)
+            }
+            ("GET", ["graph", "pending"]) => {
+                let scopes = params.scopes();
+                let memories = engine(ready(extract::pending(
+                    &plane,
+                    scopes.as_deref(),
+                    params.int("limit", DEFAULT_PENDING_LIMIT)?,
+                )))?;
+                to(&PendingResponse { memories })
             }
             ("GET", ["events"]) => {
                 let since_seconds = params

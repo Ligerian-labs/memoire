@@ -132,7 +132,7 @@ fn init_creates_a_persistent_store_once() {
     assert_eq!(first["created"], true);
     assert_eq!(first["database"]["name"], "memory");
     assert_eq!(first["database"]["kind"], "persistent");
-    assert_eq!(first["schema_version"], 1);
+    assert_eq!(first["schema_version"], 2);
     assert_eq!(first["migrated_from"], 0);
     let store_id = first["store_id"].as_str().unwrap();
     assert!(
@@ -152,7 +152,7 @@ fn init_creates_a_persistent_store_once() {
 
     let again = ok(&a, &["memory", "init"]);
     assert_eq!(again["created"], false);
-    assert_eq!(again["migrated_from"], 1);
+    assert_eq!(again["migrated_from"], 2);
     assert_eq!(again["store_id"], store_id);
     let tables = count(
         &fake,
@@ -200,7 +200,7 @@ fn init_creates_a_persistent_store_once() {
 
     let run = a.run(&["memory", "init"], "").ok();
     assert!(
-        run.stdout.contains("memory store     schema 1, up to date"),
+        run.stdout.contains("memory store     schema 2, up to date"),
         "{}",
         run.stdout
     );
@@ -214,7 +214,12 @@ fn verbs_need_a_database_and_a_store() {
     let other = "mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S9";
     let output = dir.path().join("out.jsonl");
     let output = output.to_str().unwrap();
-    let verbs: [&[&str]; 12] = [
+    let graph = dir.path().join("graph.json");
+    std::fs::write(&graph, r#"{"nodes": [{"id": "a"}], "links": []}"#).unwrap();
+    let graph = graph.to_str().unwrap();
+    let graph_output = dir.path().join("out.json");
+    let graph_output = graph_output.to_str().unwrap();
+    let verbs: [&[&str]; 26] = [
         &["memory", "recall", "vpn"],
         &["memory", "show", id],
         &["memory", "remember", "--title", "A title"],
@@ -235,6 +240,29 @@ fn verbs_need_a_database_and_a_store() {
         &["memory", "forget", id, "--reason", "leak", "--purge"],
         &["memory", "log", "--unseen"],
         &["memory", "export", "-o", output],
+        &["memory", "link", id, other, "--relation", "depends_on"],
+        &["memory", "unlink", id, other],
+        &["memory", "graph", "status"],
+        &["memory", "graph", "query", "vpn"],
+        &["memory", "graph", "explain", id],
+        &["memory", "graph", "path", id, other],
+        &["memory", "graph", "import", graph, "--as", "app"],
+        &["memory", "graph", "remove", "app"],
+        &["memory", "graph", "export", "-o", graph_output],
+        &["memory", "graph", "rebuild"],
+        &["memory", "graph", "pending"],
+        &[
+            "memory", "graph", "annotate", id, "--rev", "1", "--entity", "VPN",
+        ],
+        &["memory", "graph", "extract", "--exec", "echo '{}'"],
+        &[
+            "memory",
+            "remember",
+            "--title",
+            "A title",
+            "--link",
+            "about=tag:vpn",
+        ],
     ];
     for verb in verbs {
         let error = refused(&a, verb, 5);
@@ -267,6 +295,7 @@ fn verbs_need_a_database_and_a_store() {
     }
     // A refused export leaves no file.
     assert!(!dir.path().join("out.jsonl").exists());
+    assert!(!dir.path().join("out.json").exists());
     // init adopts the plain database.
     assert_eq!(ok(&a, &["memory", "init"])["created"], false);
     ok(&a, &["memory", "recall"]);
@@ -297,7 +326,7 @@ fn a_store_of_another_version_is_refused() {
         let error = refused(&a, verb, 6);
         assert_eq!(error["code"], "memory_schema_newer");
         assert_eq!(error["store_version"], 99);
-        assert_eq!(error["supported_version"], 1);
+        assert_eq!(error["supported_version"], 2);
     }
     set("0");
     let error = refused(&a, &["memory", "remember", "--title", "x"], 6);

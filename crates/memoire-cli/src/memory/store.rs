@@ -6,7 +6,15 @@
 use super::api::{Api, Path, Verb, no_route};
 use super::backend::{Gateway, block_on};
 use crate::error::Result;
+use memoire_api::graph::{MAX_GRAPH_PAGE, MAX_REBUILD_PAGE};
 use memoire_api::{QueryMode, StatementResult};
+use memoire_memory::graph::extract::{self, Annotate};
+use memoire_memory::graph::import::{self, Import};
+use memoire_memory::graph::walk::{self, Explain, Query};
+use memoire_memory::graph::{
+    Annotated, GraphPath, GraphStatus, Imported, LinkInput, Pending, Rebuilt, StoredEdge,
+    StoredNode, Subgraph, derive, links,
+};
 use memoire_memory::history::{self, ExportPage, Unseen};
 use memoire_memory::model::{Event, Memory};
 use memoire_memory::store::{Batch, Cursor};
@@ -261,6 +269,130 @@ impl Store {
                 api.export_page(scopes, after)
             },
             || history::export_page(&self.gateway, scopes, after),
+        )
+    }
+
+    pub fn link(&self, labels: &Labels, id: &str, input: &LinkInput) -> Result<StoredEdge> {
+        self.either(
+            |api| {
+                local(links::link(&Local, labels, id, input))?;
+                api.link(labels, id, input)
+            },
+            || links::link(&self.gateway, labels, id, input),
+        )
+    }
+
+    /// `unlink`: how many declared links went.
+    pub fn unlink(
+        &self,
+        labels: &Labels,
+        id: &str,
+        to: &str,
+        relation: Option<&str>,
+    ) -> Result<i64> {
+        self.either(
+            |api| {
+                local(links::unlink(&Local, labels, id, to, relation))?;
+                api.unlink(labels, id, to, relation)
+            },
+            || links::unlink(&self.gateway, labels, id, to, relation),
+        )
+    }
+
+    pub fn annotate(&self, labels: &Labels, args: Annotate) -> Result<Annotated> {
+        self.either(
+            |api| {
+                local(extract::annotate(&Local, labels, args.clone()))?;
+                api.annotate(labels, args.clone())
+            },
+            || extract::annotate(&self.gateway, labels, args.clone()),
+        )
+    }
+
+    pub fn pending(&self, scopes: Option<&[String]>, limit: i64) -> Result<Vec<Pending>> {
+        self.either(
+            |api| {
+                local(extract::pending(&Local, scopes, limit))?;
+                api.pending(scopes, limit)
+            },
+            || extract::pending(&self.gateway, scopes, limit),
+        )
+    }
+
+    pub fn graph_status(&self) -> Result<GraphStatus> {
+        self.either(|api| api.graph_status(), || import::status(&self.gateway))
+    }
+
+    pub fn graph_query(&self, args: Query<'_>) -> Result<Subgraph> {
+        self.either(
+            |api| {
+                local(walk::query(&Local, args))?;
+                api.graph_query(args)
+            },
+            || walk::query(&self.gateway, args),
+        )
+    }
+
+    pub fn graph_explain(&self, args: Explain<'_>) -> Result<Subgraph> {
+        self.either(
+            |api| {
+                local(walk::explain(&Local, args))?;
+                api.graph_explain(args)
+            },
+            || walk::explain(&self.gateway, args),
+        )
+    }
+
+    pub fn graph_path(&self, from: &str, to: &str, max_depth: i64) -> Result<GraphPath> {
+        self.either(
+            |api| {
+                local(walk::path(&Local, from, to, max_depth))?;
+                api.graph_path(from, to, max_depth)
+            },
+            || walk::path(&self.gateway, from, to, max_depth),
+        )
+    }
+
+    /// What the engine refuses in one part of an import before it reaches
+    /// the store, on either path: a caller checks every part of a graph
+    /// before it sends the first, which removes the graph's earlier
+    /// import.
+    pub fn check_import(&self, labels: &Labels, part: &Import) -> Result<()> {
+        local(import::import(&Local, labels, part.clone())).map_err(|e| self.gateway.error(e))
+    }
+
+    /// Stores one part of an imported graph, which [`Store::check_import`]
+    /// passed.
+    pub fn graph_import(&self, labels: &Labels, part: &Import) -> Result<Imported> {
+        self.either(
+            |api| api.graph_import(labels, part.clone()),
+            || import::import(&self.gateway, labels, part.clone()),
+        )
+    }
+
+    /// One page of the stored nodes after `after`, and where the next
+    /// starts when there may be one.
+    pub fn nodes_page(&self, after: i64) -> Result<(Vec<StoredNode>, Option<i64>)> {
+        self.either(
+            |api| api.nodes_page(after, MAX_GRAPH_PAGE),
+            || import::nodes_page(&self.gateway, after, MAX_GRAPH_PAGE),
+        )
+    }
+
+    /// One page of the stored edges after `after`.
+    pub fn edges_page(&self, after: i64) -> Result<(Vec<StoredEdge>, Option<i64>)> {
+        self.either(
+            |api| api.edges_page(after, MAX_GRAPH_PAGE),
+            || import::edges_page(&self.gateway, after, MAX_GRAPH_PAGE),
+        )
+    }
+
+    /// Computes again the derived edges of one page of memories after
+    /// `after`.
+    pub fn rebuild_page(&self, after: i64) -> Result<Rebuilt> {
+        self.either(
+            |api| api.rebuild(after),
+            || derive::rebuild(&self.gateway, after, MAX_REBUILD_PAGE),
         )
     }
 }

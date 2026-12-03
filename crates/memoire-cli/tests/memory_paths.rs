@@ -106,6 +106,71 @@ fn a_gateway_without_the_memory_api_gets_the_sql_convention() {
 }
 
 #[test]
+fn a_gateway_without_the_graph_routes_gets_the_graph_over_sql() {
+    let fake = Fake::start_without_memory();
+    let dir = tempfile::tempdir().unwrap();
+    let a = agent(&fake, dir.path(), MEMBER_KEY, "agent-a");
+    ok(&a, &["memory", "init"]);
+    let memory = ok(
+        &a,
+        &[
+            "memory",
+            "remember",
+            "--title",
+            "Old gateways keep a graph too",
+            "--tag",
+            "gateway",
+            "--link",
+            "about=ent:gateway",
+        ],
+    );
+    let id = memory["id"].as_str().unwrap();
+
+    // A read asks the API once, finds no route, and reads over SQL.
+    let queries = count(&fake, "POST", "/query");
+    let status = ok(&a, &["memory", "graph", "status"]);
+    assert_eq!(
+        (
+            &status["memories"],
+            &status["tags"],
+            &status["entities"],
+            &status["declared"]
+        ),
+        (&json!(1), &json!(1), &json!(1), &json!(1))
+    );
+    assert_eq!(count(&fake, "GET", "/memory/graph"), 1);
+    assert!(count(&fake, "POST", "/query") > queries);
+    let around = ok(&a, &["memory", "graph", "explain", id]);
+    assert_eq!(around["nodes"].as_array().unwrap().len(), 3);
+    assert_eq!(count(&fake, "GET", "/memory/graph/explain"), 1);
+
+    // A write too, once, as the principal whoami names.
+    let writes = write_queries(&fake);
+    let edge = ok(
+        &a,
+        &["memory", "link", id, "tag:legacy", "--relation", "about"],
+    );
+    assert_eq!(edge["dst"], "tag:legacy");
+    assert_eq!(count(&fake, "POST", &format!("/memories/{id}/link")), 1);
+    assert_eq!(write_queries(&fake), writes + 1);
+    let principal: String = rusqlite::Connection::open(fake.database_path("memory"))
+        .unwrap()
+        .query_row(
+            "SELECT principal FROM memoire_memory_edges WHERE dst = 'tag:legacy'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(principal, "key_fake_member");
+
+    // MEMOIRE_MEMORY_SQL=0 pins the API: the missing route is reported.
+    let pinned = agent(&fake, dir.path(), MEMBER_KEY, "agent-p").env("MEMOIRE_MEMORY_SQL", "0");
+    let run = json_run(&pinned, &["memory", "graph", "status"]);
+    assert_eq!(run.code, 5, "{}", run.stderr);
+    assert_eq!(run.error()["error"]["code"], "not_found");
+}
+
+#[test]
 fn a_memory_only_key_uses_the_api_and_nothing_else() {
     let fake = Fake::start();
     let dir = tempfile::tempdir().unwrap();
@@ -195,7 +260,7 @@ fn a_memory_only_key_initialises_a_store_in_a_database_that_exists() {
     let run = a.run(&["memory", "init"], "").ok();
     assert!(
         run.stdout
-            .starts_with("memory store     schema 1, up to date")
+            .starts_with("memory store     schema 2, up to date")
             && !run.stdout.contains("database"),
         "{}",
         run.stdout
@@ -218,7 +283,7 @@ fn a_memory_only_key_initialises_a_store_in_a_database_that_exists() {
             &full["created"],
             &full["migrated_from"]
         ),
-        (&json!("memory"), &json!(false), &json!(1))
+        (&json!("memory"), &json!(false), &json!(2))
     );
 
     // A missing database needs a key that may create one.
@@ -418,7 +483,7 @@ fn init_on_a_current_store_writes_nothing_so_a_reader_may_run_it() {
             &again["migrated_from"],
             &again["store_id"]
         ),
-        (&json!(false), &json!(1), &first["store_id"])
+        (&json!(false), &json!(2), &first["store_id"])
     );
     assert_eq!(count(&fake, "POST", ""), posts, "nothing was written");
     assert_eq!(count(&fake, "GET", "/databases/memory/memory"), 2);
@@ -553,24 +618,24 @@ fn init_reports_the_version_the_gateway_keeps_the_store_at() {
         "GET",
         "/v1/memoire/databases/memory/memory",
         200,
-        json!({"schema_version": 2, "supported_version": 2,
+        json!({"schema_version": 3, "supported_version": 3,
                "store_id": "mst_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8"}),
     );
     let init = ok(&a, &["memory", "init"]);
     assert_eq!(
         (&init["schema_version"], &init["migrated_from"]),
-        (&json!(2), &json!(2))
+        (&json!(3), &json!(3))
     );
     fake.answer_once(
         "GET",
         "/v1/memoire/databases/memory/memory",
         200,
-        json!({"schema_version": 2, "supported_version": 2,
+        json!({"schema_version": 3, "supported_version": 3,
                "store_id": "mst_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8"}),
     );
     let run = a.run(&["memory", "init"], "").ok();
     assert!(
-        run.stdout.contains("schema 2, up to date"),
+        run.stdout.contains("schema 3, up to date"),
         "{}",
         run.stdout
     );

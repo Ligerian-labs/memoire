@@ -7,6 +7,11 @@
 //! question for the price of a few lines and then `show`s only the
 //! memories it needs.
 //!
+//! An imported graph is where memories meet the code they are about, and
+//! its own shape is graphify's to walk: `explain` follows its edges one
+//! hop from the node it is given, `query` reaches its nodes and follows
+//! none of its edges, and `path` follows them all.
+//!
 //! Each hop is two reads (the edges of the frontier, then what their far
 //! ends are), each a transaction of its own: a traversal is not one
 //! snapshot of the store. Memories recall hides (superseded, forgotten),
@@ -46,13 +51,20 @@ fn json_ids<'a>(ids: impl IntoIterator<Item = &'a String>) -> SqlValue {
 
 /// Selects the edges of one hop from `frontier`: of each node, in each
 /// direction, its [`NODE_ROWS`] surest, and of those the [`HOP_ROWS`]
-/// surest.
-fn select_hop(batch: &mut Batch, frontier: &[String]) -> usize {
+/// surest, `imported` ones only when `imported` says so: an imported
+/// graph is where memories meet the code, and a traversal that reached a
+/// file does not go on to list what the file holds.
+fn select_hop(batch: &mut Batch, frontier: &[String], imported: bool) -> usize {
+    let within = if imported {
+        ""
+    } else {
+        " WHERE e.origin <> 'imported'"
+    };
     let arm = |end: &str| {
         format!(
             "SELECT {EDGE_COLUMNS} FROM (SELECT {EDGE_COLUMNS}, row_number() OVER \
                (PARTITION BY f.value ORDER BY e.score DESC, e.seq) AS nth \
-             FROM json_each(?1) f JOIN memoire_memory_edges e ON e.{end} = f.value) e \
+             FROM json_each(?1) f JOIN memoire_memory_edges e ON e.{end} = f.value{within}) e \
              WHERE e.nth <= ?3"
         )
     };
@@ -67,13 +79,15 @@ fn select_hop(batch: &mut Batch, frontier: &[String]) -> usize {
 }
 
 /// Selects one page, in `seq` order after `after`, of the edges with an
-/// end among `frontier`, `tagged` ones left out.
-fn select_path_page(batch: &mut Batch, frontier: &SqlValue, after: i64) -> usize {
+/// end among `frontier`. `tagged` edges are left out, but for those of
+/// the path's own `ends`: a path may start or end at a tag, not pass
+/// through one.
+fn select_path_page(batch: &mut Batch, frontier: &SqlValue, after: i64, ends: [&str; 2]) -> usize {
     let arm = |end: &str| {
         format!(
             "SELECT {EDGE_COLUMNS} FROM json_each(?1) f \
              JOIN memoire_memory_edges e ON e.{end} = f.value \
-             WHERE e.relation <> '{}' AND e.seq > ?2",
+             WHERE (e.relation <> '{}' OR e.dst IN (?4, ?5)) AND e.seq > ?2",
             super::TAGGED
         )
     };
@@ -83,7 +97,13 @@ fn select_path_page(batch: &mut Batch, frontier: &SqlValue, after: i64) -> usize
             arm("src"),
             arm("dst")
         ),
-        vec![frontier.clone(), int(after), int(PATH_PAGE)],
+        vec![
+            frontier.clone(),
+            int(after),
+            int(PATH_PAGE),
+            store::text(ends[0]),
+            store::text(ends[1]),
+        ],
     )
 }
 
@@ -188,13 +208,16 @@ pub fn edge_cost(edge: &StoredEdge) -> i64 {
         as i64
 }
 
-/// The traversal from `seeds`, `depth` hops out, within `budget`.
+/// The traversal from `seeds`, `depth` hops out, within `budget`. With
+/// `into_imported`, the hop that leaves the seeds follows `imported`
+/// edges; no later hop does.
 async fn walk<B: Backend>(
     backend: &B,
     seeds: Vec<Node>,
     depth: i64,
     budget: i64,
     visible: Visible<'_>,
+    into_imported: bool,
 ) -> Result<Subgraph, Error<B::Error>> {
     let mut graph = Subgraph {
         seeds: seeds.iter().map(|n| n.id.clone()).collect(),
@@ -222,10 +245,10 @@ async fn walk<B: Backend>(
             break;
         }
         let mut batch = Batch::new();
-        let index = select_hop(&mut batch, &frontier);
+        let index = select_hop(&mut batch, &frontier, into_imported && hop == 1);
         let results = Store { backend }.read(batch).await?;
         let mut edges = store::all(&results[index], |row| row.stored_edge())?;
-        if edges.len() as i64 == HOP_ROWS {
+        if edges.len() as i64 == HOP_ROWS || reads_a_capped_node(&edges, &frontier) {
             graph.truncated = true;
         }
         edges.retain(|edge| !seen_edges.contains(&edge.seq));
@@ -286,6 +309,25 @@ async fn walk<B: Backend>(
     Ok(graph)
 }
 
+/// Whether a node of `frontier` gave as many edges in one direction as a
+/// hop reads of one node: it may have more.
+fn reads_a_capped_node(edges: &[StoredEdge], frontier: &[String]) -> bool {
+    let from: HashSet<&str> = frontier.iter().map(String::as_str).collect();
+    let mut read: HashMap<(&str, bool), i64> = HashMap::new();
+    for edge in edges {
+        for (end, outward) in [(edge.src.as_str(), true), (edge.dst.as_str(), false)] {
+            if from.contains(end) {
+                let count = read.entry((end, outward)).or_insert(0);
+                *count += 1;
+                if *count == NODE_ROWS {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// A node as typed: some text, of a length an id or a label can have.
 fn check_named(field: &str, text_: &str) -> Result<(), Refusal> {
     let text_ = text_.trim();
@@ -338,7 +380,7 @@ async fn resolve<B: Backend>(
         return Err(node_not_found(text_).into());
     }
     let mut batch = Batch::new();
-    let index = select_labelled(&mut batch, &tokens, None, 1);
+    let index = select_labelled(&mut batch, text_, &tokens, None, 1);
     let results = Store { backend }.read(batch).await?;
     let Some(row) = store::rows(&results[index]).next() else {
         return Err(node_not_found(text_).into());
@@ -359,13 +401,15 @@ fn label_tokens(text_: &str) -> Vec<String> {
         .collect()
 }
 
-/// Selects the ids of the nodes whose label holds the most of `tokens`,
-/// shortest label first among equals. A tag, a citation or an entity
+/// Selects the ids of the nodes whose label is `exact`, whatever its
+/// case, then of those whose label holds the most of `tokens`, shortest
+/// label first among equals. A tag, a citation or an entity
 /// counts only while a memory recall finds, of `scopes` when given, links
 /// to it: what only a retired memory, or one of another scope, said is
 /// not found by its words.
 fn select_labelled(
     batch: &mut Batch,
+    exact: &str,
     tokens: &[String],
     scopes: Option<&[String]>,
     limit: i64,
@@ -379,11 +423,13 @@ fn select_labelled(
              JOIN memoire_memory_memories m ON m.id = e.src \
              WHERE e.dst = n.id AND m.status IN ('inferred', 'confirmed', 'disputed') \
                AND (?3 IS NULL OR m.scope IN (SELECT value FROM json_each(?3))))) \
-         WHERE hits > 0 ORDER BY hits DESC, length(label), id LIMIT ?2",
+         WHERE hits > 0 \
+         ORDER BY lower(label) = ?4 DESC, hits DESC, length(label), id LIMIT ?2",
         vec![
             json_ids(tokens),
             int(limit),
             scopes.map_or(SqlValue::Null, store::json_list),
+            store::text(&exact.trim().to_lowercase()),
         ],
     )
 }
@@ -411,6 +457,7 @@ pub async fn explain<B: Backend>(
         args.depth,
         args.budget,
         Visible { scopes: None },
+        true,
     )
     .await
 }
@@ -428,7 +475,8 @@ pub struct Query<'a> {
 }
 
 /// `graph query`: the memories and nodes a question's words find, and
-/// what they link to. No seed is no error: the answer is empty.
+/// what they link to, the edges of imported graphs left out. No seed is
+/// no error: the answer is empty.
 pub async fn query<B: Backend>(backend: &B, args: Query<'_>) -> Result<Subgraph, Error<B::Error>> {
     model::check_items("scope", args.scopes.unwrap_or_default(), model::parse_scope)?;
     within("seeds", args.seeds, 1, MAX_SEEDS)?;
@@ -451,8 +499,15 @@ pub async fn query<B: Backend>(backend: &B, args: Query<'_>) -> Result<Subgraph,
             limit: args.seeds,
         },
     );
-    let labelled = (!tokens.is_empty())
-        .then(|| select_labelled(&mut batch, &tokens, args.scopes, (args.seeds / 2).max(1)));
+    let labelled = (!tokens.is_empty()).then(|| {
+        select_labelled(
+            &mut batch,
+            args.query,
+            &tokens,
+            args.scopes,
+            (args.seeds / 2).max(1),
+        )
+    });
     let results = Store { backend }.read(batch).await?;
     let mut seeds = Vec::new();
     for row in store::rows(&results[ranked]) {
@@ -479,12 +534,12 @@ pub async fn query<B: Backend>(backend: &B, args: Query<'_>) -> Result<Subgraph,
         let mut found = describe(backend, &ids, visible, 0).await?;
         seeds.extend(ids.iter().filter_map(|id| found.remove(id)));
     }
-    walk(backend, seeds, args.depth, args.budget, visible).await
+    walk(backend, seeds, args.depth, args.budget, visible, false).await
 }
 
 /// `graph path`: the fewest hops from one node to another, at most
-/// `max_depth`. A shared tag is not a path: `tagged` edges are left out.
-/// A search that reads [`PATH_EDGES`] edges or visits [`PATH_VISITS`]
+/// `max_depth`. A shared tag is not a path: `tagged` edges are left out,
+/// unless the path starts or ends at the tag itself. A search that reads [`PATH_EDGES`] edges or visits [`PATH_VISITS`]
 /// nodes without arriving gives up, and says so with `exhausted`: there
 /// may be a path it did not find.
 pub async fn path<B: Backend>(
@@ -533,7 +588,7 @@ pub async fn path<B: Backend>(
         let mut after = 0;
         loop {
             let mut batch = Batch::new();
-            let index = select_path_page(&mut batch, &ids, after);
+            let index = select_path_page(&mut batch, &ids, after, [&from.id, &target]);
             let results = Store { backend }.read(batch).await?;
             let page = store::all(&results[index], |row| row.stored_edge())?;
             let full = page.len() as i64 == PATH_PAGE;

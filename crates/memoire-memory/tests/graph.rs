@@ -759,6 +759,10 @@ fn path_finds_the_fewest_hops_and_ignores_shared_tags() {
     assert_eq!(depths, [0, 1, 2, 3]);
 
     assert!(!ready(walk::path(&db, &a, &c, 2)).unwrap().found);
+    // A tag is reached as an end, never passed through.
+    let to_tag = ready(walk::path(&db, &a, "tag:backup", 6)).unwrap();
+    assert!(to_tag.found && to_tag.edges.len() == 1);
+    assert_eq!(to_tag.edges[0].relation, "tagged");
     let same = ready(walk::path(&db, &a, &a, 6)).unwrap();
     assert!(same.found && same.edges.is_empty() && same.nodes.len() == 1);
     let lonely = db.remember("Nothing links here", Remember::default());
@@ -839,6 +843,24 @@ fn an_imported_graph_meets_the_memories_that_cite_its_files() {
         path.nodes[3].source_file.as_deref(),
         Some("crates/gateway/src/snapshot.rs")
     );
+    // A traversal reaches the file, and does not go on into the graph:
+    // what the file holds is one more `explain` away.
+    let around = explain(&db, &a, 3, 2_000);
+    assert!(ids(&around).contains(&"g:app:snapshot_rs"));
+    assert!(!ids(&around).contains(&"g:app:snapshot_restore"));
+    assert_eq!(
+        ids(&explain(&db, "g:app:snapshot_rs", 1, 2_000))[1..].len(),
+        2
+    );
+    // A label given whole wins over one that only holds its words.
+    ready(links::link(
+        &db,
+        &labels(),
+        &a,
+        &link("tag:restore", "about", None),
+    ))
+    .unwrap();
+    assert_eq!(explain(&db, "restore", 1, 2_000).seeds, ["tag:restore"]);
     // And the code is found by its label.
     assert_eq!(
         explain(&db, "restore()", 1, 2_000).seeds,
@@ -869,7 +891,7 @@ fn an_imported_graph_meets_the_memories_that_cite_its_files() {
 
     let status = ready(import::status(&db)).unwrap();
     assert_eq!((status.memories, status.pending), (5, 5));
-    assert_eq!((status.imported, status.declared), (1, 1));
+    assert_eq!((status.imported, status.declared), (1, 2));
     assert_eq!(status.graphs.len(), 1);
     assert_eq!(
         (status.graphs[0].name.as_str(), status.graphs[0].nodes),

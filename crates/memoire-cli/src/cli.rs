@@ -2,7 +2,12 @@
 //! that reaches the network is well formed.
 use crate::duration::parse_seconds;
 use clap::{Args, Parser, Subcommand};
-use memoire_memory::model;
+use memoire_api::graph::{
+    DEFAULT_BUDGET, DEFAULT_EXPLAIN_DEPTH, DEFAULT_PATH_DEPTH, DEFAULT_PENDING_LIMIT,
+    DEFAULT_QUERY_DEPTH, DEFAULT_SEEDS, LinkInput, MAX_BUDGET, MAX_DEPTH, MAX_PATH_DEPTH,
+    MAX_PENDING_LIMIT, MAX_SEEDS, ModelLink,
+};
+use memoire_memory::{graph, model};
 use std::path::PathBuf;
 
 /// Create, query and share SQLite databases through a memoire gateway.
@@ -296,6 +301,181 @@ pub enum MemoryCommand {
         #[arg(short, long, value_name = "FILE")]
         output: PathBuf,
     },
+    /// Declare a link from a memory to another memory or to a node of the
+    /// graph. Linking the same pair with the same relation again replaces
+    /// the note.
+    Link {
+        /// The memory the link starts from.
+        #[arg(value_parser = model::parse_memory_id)]
+        id: String,
+        /// A memory id, or a node: `tag:…`, `ref:…`, `ent:…` or
+        /// `g:<graph>:…`.
+        #[arg(value_parser = node_id)]
+        to: String,
+        /// How they relate, such as depends_on: a lowercase letter, then
+        /// lowercase letters, digits, `_` or `-`, at most 48 characters.
+        #[arg(long, value_name = "RELATION", value_parser = graph::parse_relation)]
+        relation: String,
+        /// Why, in one line of at most 240 characters.
+        #[arg(long, value_name = "TEXT")]
+        note: Option<String>,
+    },
+    /// Remove the links declared from a memory to TO. Links a memory's own
+    /// fields, a model or an import made stay.
+    Unlink {
+        /// The memory the links start from.
+        #[arg(value_parser = model::parse_memory_id)]
+        id: String,
+        /// A memory id or a node id.
+        #[arg(value_parser = node_id)]
+        to: String,
+        /// Only the link of this relation; default: every declared link to
+        /// TO.
+        #[arg(long, value_name = "RELATION", value_parser = graph::parse_relation)]
+        relation: Option<String>,
+    },
+    /// Read and feed the graph of what the memories link to: each other,
+    /// their tags, what they cite, what they are about, and graphs
+    /// imported from graphify.
+    #[command(subcommand)]
+    Graph(GraphCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum GraphCommand {
+    /// What the graph holds: memories, nodes, edges by origin and the
+    /// imported graphs.
+    Status,
+    /// Find the memories and nodes the words of QUERY match, then read
+    /// what they link to: ids and titles within a token budget, never a
+    /// body.
+    Query(GraphQueryArgs),
+    /// Read one node and what it links to.
+    Explain {
+        /// A memory id, a node id, or words of a node's label.
+        node: String,
+        /// Hops out from the node, 1 to 4.
+        #[arg(long, value_name = "N", default_value_t = DEFAULT_EXPLAIN_DEPTH, value_parser = clap::value_parser!(i64).range(1..=MAX_DEPTH))]
+        depth: i64,
+        /// Estimated tokens the answer may cost, at most 50000.
+        #[arg(long, value_name = "N", default_value_t = DEFAULT_BUDGET, value_parser = clap::value_parser!(i64).range(1..=MAX_BUDGET))]
+        budget: i64,
+    },
+    /// The fewest hops from one node to another. A shared tag is not a
+    /// path.
+    Path {
+        /// A memory id, a node id, or words of a node's label.
+        from: String,
+        /// A memory id, a node id, or words of a node's label.
+        to: String,
+        /// Hops to look through, 1 to 8.
+        #[arg(long, value_name = "N", default_value_t = DEFAULT_PATH_DEPTH, value_parser = clap::value_parser!(i64).range(1..=MAX_PATH_DEPTH))]
+        max_depth: i64,
+    },
+    /// Load a graphify `graph.json` beside the memories, in place of the
+    /// graph of that name. Memories that cite a file of the graph get
+    /// linked to it.
+    Import {
+        /// The `graph.json` graphify wrote.
+        file: PathBuf,
+        /// The graph's name in the store. Default: the repository's name,
+        /// from the git checkout's project scope.
+        #[arg(long = "as", value_name = "NAME", value_parser = graph::parse_graph)]
+        name: Option<String>,
+    },
+    /// Remove an imported graph and the links to it.
+    Remove {
+        /// The graph's name, as `graph status` lists it.
+        #[arg(value_parser = graph::parse_graph)]
+        name: String,
+    },
+    /// Write the memories and the graph as a graphify `graph.json`.
+    Export {
+        /// Only the memories of this scope; repeatable.
+        #[arg(long = "scope", value_name = "SCOPE", value_parser = model::parse_scope)]
+        scopes: Vec<String>,
+        /// Where to write it; a file that is there is replaced.
+        #[arg(short, long, value_name = "FILE")]
+        output: PathBuf,
+    },
+    /// Compute again the links every memory's own fields give: the ids
+    /// its text names, its evidence, its tags.
+    Rebuild,
+    /// List the memories no model has read at their current text, oldest
+    /// first, each with candidate memories to relate it to.
+    Pending {
+        /// Only this scope; repeatable. Default: every scope.
+        #[arg(long = "scope", value_name = "SCOPE", value_parser = model::parse_scope)]
+        scopes: Vec<String>,
+        /// At most this many, 1 to 50.
+        #[arg(long, value_name = "N", default_value_t = DEFAULT_PENDING_LIMIT, value_parser = clap::value_parser!(i64).range(1..=MAX_PENDING_LIMIT))]
+        limit: i64,
+    },
+    /// Record what a model that read a memory says it is about, in place
+    /// of any earlier reading.
+    Annotate(AnnotateArgs),
+    /// Run a command on each pending memory and record its answer: the
+    /// command reads a prompt on standard input and prints one JSON
+    /// object.
+    Extract(ExtractArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct GraphQueryArgs {
+    /// Words to search for, as for recall.
+    pub query: String,
+    /// Search this scope; repeatable. Default: the project's and `global`.
+    #[arg(long = "scope", value_name = "SCOPE", value_parser = model::parse_scope, conflicts_with = "all_scopes")]
+    pub scopes: Vec<String>,
+    /// Search every scope.
+    #[arg(long)]
+    pub all_scopes: bool,
+    /// Memories to start from, 1 to 20.
+    #[arg(long, value_name = "N", default_value_t = DEFAULT_SEEDS, value_parser = clap::value_parser!(i64).range(1..=MAX_SEEDS))]
+    pub seeds: i64,
+    /// Hops out from them, 1 to 4.
+    #[arg(long, value_name = "N", default_value_t = DEFAULT_QUERY_DEPTH, value_parser = clap::value_parser!(i64).range(1..=MAX_DEPTH))]
+    pub depth: i64,
+    /// Estimated tokens the answer may cost, at most 50000.
+    #[arg(long, value_name = "N", default_value_t = DEFAULT_BUDGET, value_parser = clap::value_parser!(i64).range(1..=MAX_BUDGET))]
+    pub budget: i64,
+}
+
+#[derive(Debug, Args)]
+pub struct AnnotateArgs {
+    /// The memory that was read.
+    #[arg(value_parser = model::parse_memory_id)]
+    pub id: String,
+    /// The revision the model read (pending prints `rev`). Refused when
+    /// the text changed after it.
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(i64).range(1..))]
+    pub rev: i64,
+    /// Something the memory is about, by name. Repeatable; at most 12.
+    #[arg(long = "entity", value_name = "NAME")]
+    pub entities: Vec<String>,
+    /// A link to another memory, with how sure it is from 0 to 1 (0.7
+    /// when left out). Repeatable; at most 12.
+    #[arg(long = "link", value_name = "RELATION=MEM_ID[@SCORE]", value_parser = model_link)]
+    pub links: Vec<ModelLink>,
+    /// Read the entities and links from FILE instead, one JSON object
+    /// `{"entities": ["…"], "links": [{"to": "mem_…", "relation": "…",
+    /// "score": 0.8}]}`; `-` reads standard input.
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["entities", "links"])]
+    pub file: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct ExtractArgs {
+    /// The command that runs the model, through `sh -c`. It gets the
+    /// prompt, with the memory, on standard input, never in an argument.
+    #[arg(long = "exec", value_name = "CMD", env = "MEMOIRE_EXTRACT_CMD", hide_env_values = true, value_parser = command_line)]
+    pub exec: String,
+    /// At most this many memories, 1 to 50.
+    #[arg(long, value_name = "N", default_value_t = DEFAULT_PENDING_LIMIT, value_parser = clap::value_parser!(i64).range(1..=MAX_PENDING_LIMIT))]
+    pub limit: i64,
+    /// Only this scope; repeatable. Default: every scope.
+    #[arg(long = "scope", value_name = "SCOPE", value_parser = model::parse_scope)]
+    pub scopes: Vec<String>,
 }
 
 #[derive(Debug, Args)]
@@ -392,6 +572,11 @@ pub struct RememberArgs {
     /// Why the new memory replaces the old one, for both histories.
     #[arg(long, requires = "supersedes")]
     pub reason: Option<String>,
+    /// Declare a link from the new memory, written with it: TO is a memory
+    /// id or a node (`tag:…`, `ref:…`, `ent:…`, `g:<graph>:…`). Repeatable;
+    /// at most 12.
+    #[arg(long = "link", value_name = "RELATION=TO", value_parser = remember_link)]
+    pub links: Vec<LinkInput>,
 }
 
 #[derive(Debug, Args)]
@@ -474,6 +659,61 @@ pub fn reader_name(text: &str) -> Result<Option<String>, String> {
     model::parse_tag(text).map(Some).map_err(|_| {
         "a reader is 1-48 characters: a lowercase letter or digit, then lowercase letters, digits or . _ -".into()
     })
+}
+
+/// A memory id or a node id, normalised.
+fn node_id(text: &str) -> Result<String, String> {
+    graph::parse_node(text).map(|(_, id)| id)
+}
+
+/// The two sides of `RELATION=…`, the relation checked.
+fn relation_and_rest<'a>(text: &'a str, form: &str) -> Result<(String, &'a str), String> {
+    let (relation, rest) = text
+        .split_once('=')
+        .ok_or_else(|| format!("a link is {form}"))?;
+    Ok((graph::parse_relation(relation)?, rest))
+}
+
+/// `remember --link RELATION=TO`.
+fn remember_link(text: &str) -> Result<LinkInput, String> {
+    let (relation, to) = relation_and_rest(text, "RELATION=TO, such as depends_on=mem_…")?;
+    Ok(LinkInput {
+        to: node_id(to)?,
+        relation,
+        note: None,
+    })
+}
+
+/// `graph annotate --link RELATION=MEM_ID[@SCORE]`.
+fn model_link(text: &str) -> Result<ModelLink, String> {
+    let (relation, rest) = relation_and_rest(
+        text,
+        "RELATION=MEM_ID[@SCORE], such as elaborates=mem_…@0.8",
+    )?;
+    let (to, score) = match rest.rsplit_once('@') {
+        Some((to, score)) => {
+            let score = score
+                .parse::<f64>()
+                .ok()
+                .filter(|s| (0.0..=1.0).contains(s))
+                .ok_or("a score is a number from 0 to 1")?;
+            (to, Some(score))
+        }
+        None => (rest, None),
+    };
+    Ok(ModelLink {
+        to: model::parse_memory_id(to)?,
+        relation,
+        score,
+    })
+}
+
+/// `--exec` / `MEMOIRE_EXTRACT_CMD`: a command line that says something.
+fn command_line(text: &str) -> Result<String, String> {
+    if text.trim().is_empty() {
+        return Err("the command is empty".into());
+    }
+    Ok(text.to_owned())
 }
 
 /// The statuses as clap parses `--status`: [`model::Status`] is the
@@ -938,6 +1178,274 @@ mod tests {
         assert_eq!(output, PathBuf::from("out.jsonl"));
         assert_eq!(scopes, ["run:1"]);
         assert!(memory(&["export"]).is_err());
+    }
+
+    #[test]
+    fn remember_takes_links_as_relation_and_end() {
+        let lower = format!("mem_{}", ID[4..].to_ascii_lowercase());
+        let MemoryCommand::Remember(args) = memory(&[
+            "remember",
+            "--title",
+            "t",
+            "--link",
+            &format!("depends_on={lower}"),
+            "--link",
+            "about=ref:docs/a=b.md",
+        ])
+        .unwrap()
+        .command
+        else {
+            panic!("remember");
+        };
+        // The id is normalised; only the first `=` separates.
+        assert_eq!(
+            args.links,
+            [
+                LinkInput {
+                    to: ID.into(),
+                    relation: "depends_on".into(),
+                    note: None,
+                },
+                LinkInput {
+                    to: "ref:docs/a=b.md".into(),
+                    relation: "about".into(),
+                    note: None,
+                },
+            ]
+        );
+        for bad in [
+            "about",
+            "=tag:x",
+            "About=tag:x",
+            "about=",
+            "about=x",
+            "about=mem_x",
+        ] {
+            assert!(
+                memory(&["remember", "--title", "t", "--link", bad]).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn link_and_unlink_take_a_memory_and_a_node() {
+        let MemoryCommand::Link {
+            id,
+            to,
+            relation,
+            note,
+        } = memory(&["link", ID, "tag:deploy", "--relation", "about"])
+            .unwrap()
+            .command
+        else {
+            panic!("link");
+        };
+        assert_eq!(
+            (id.as_str(), to.as_str(), relation.as_str(), note),
+            (ID, "tag:deploy", "about", None)
+        );
+        let lower = format!("mem_{}", ID[4..].to_ascii_lowercase());
+        let MemoryCommand::Unlink { to, relation, .. } =
+            memory(&["unlink", ID, &lower]).unwrap().command
+        else {
+            panic!("unlink");
+        };
+        assert_eq!((to.as_str(), relation), (ID, None));
+        assert!(memory(&["unlink", ID, "g:app:purge", "--relation", "calls"]).is_ok());
+        for bad in [
+            &["link", ID, "tag:deploy"][..],
+            &["link", ID, "deploy", "--relation", "about"],
+            &["link", ID, "tag:deploy", "--relation", "Is About"],
+            &["link", "mem_x", "tag:deploy", "--relation", "about"],
+            &["unlink", ID],
+            &["unlink", ID, "tag:Deploy"],
+        ] {
+            assert!(memory(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    fn graph(args: &[&str]) -> Result<GraphCommand, clap::Error> {
+        let mut all = vec!["graph"];
+        all.extend_from_slice(args);
+        match memory(&all)?.command {
+            MemoryCommand::Graph(command) => Ok(command),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn graph_reads_default_to_the_contract_and_stay_within_it() {
+        let GraphCommand::Query(args) = graph(&["query", "what restores"]).unwrap() else {
+            panic!("query");
+        };
+        assert_eq!(args.query, "what restores");
+        assert_eq!(
+            (args.seeds, args.depth, args.budget),
+            (DEFAULT_SEEDS, DEFAULT_QUERY_DEPTH, DEFAULT_BUDGET)
+        );
+        assert!(args.scopes.is_empty() && !args.all_scopes);
+        let GraphCommand::Explain {
+            node,
+            depth,
+            budget,
+        } = graph(&["explain", "the snapshot file"]).unwrap()
+        else {
+            panic!("explain");
+        };
+        assert_eq!(
+            (node.as_str(), depth, budget),
+            ("the snapshot file", DEFAULT_EXPLAIN_DEPTH, DEFAULT_BUDGET)
+        );
+        let GraphCommand::Path { max_depth, .. } = graph(&["path", ID, "tag:deploy"]).unwrap()
+        else {
+            panic!("path");
+        };
+        assert_eq!(max_depth, DEFAULT_PATH_DEPTH);
+        let GraphCommand::Pending { scopes, limit } = graph(&["pending"]).unwrap() else {
+            panic!("pending");
+        };
+        assert_eq!((scopes.len(), limit), (0, DEFAULT_PENDING_LIMIT));
+        assert!(
+            graph(&[
+                "query", "x", "--seeds", "20", "--depth", "4", "--budget", "50000"
+            ])
+            .is_ok()
+        );
+        assert!(graph(&["path", ID, ID, "--max-depth", "8"]).is_ok());
+        assert!(graph(&["pending", "--limit", "50", "--scope", "run:1"]).is_ok());
+        for bad in [
+            &["query"][..],
+            &["query", "x", "--seeds", "21"],
+            &["query", "x", "--depth", "5"],
+            &["query", "x", "--budget", "0"],
+            &["query", "x", "--budget", "50001"],
+            &["query", "x", "--all-scopes", "--scope", "global"],
+            &["explain"],
+            &["explain", "x", "--depth", "0"],
+            &["path", ID],
+            &["path", ID, ID, "--max-depth", "9"],
+            &["pending", "--limit", "51"],
+            &["pending", "--scope", "Bad:Scope"],
+            &["status", "extra"],
+        ] {
+            assert!(graph(bad).is_err(), "{bad:?}");
+        }
+        assert!(matches!(graph(&["status"]).unwrap(), GraphCommand::Status));
+        assert!(matches!(
+            graph(&["rebuild"]).unwrap(),
+            GraphCommand::Rebuild
+        ));
+    }
+
+    #[test]
+    fn graph_import_remove_and_export_name_graphs_and_files() {
+        let GraphCommand::Import { file, name } =
+            graph(&["import", "graphify-out/graph.json"]).unwrap()
+        else {
+            panic!("import");
+        };
+        assert_eq!(
+            (file, name),
+            (PathBuf::from("graphify-out/graph.json"), None)
+        );
+        let GraphCommand::Import { name, .. } =
+            graph(&["import", "graph.json", "--as", "app.v2"]).unwrap()
+        else {
+            panic!("import");
+        };
+        assert_eq!(name.as_deref(), Some("app.v2"));
+        let GraphCommand::Export { scopes, output } =
+            graph(&["export", "-o", "out.json", "--scope", "global"]).unwrap()
+        else {
+            panic!("export");
+        };
+        assert_eq!((scopes.len(), output), (1, PathBuf::from("out.json")));
+        assert!(graph(&["remove", "app"]).is_ok());
+        for bad in [
+            &["import"][..],
+            &["import", "graph.json", "--as", "My App"],
+            &["remove"],
+            &["remove", "App"],
+            &["export"],
+        ] {
+            assert!(graph(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn annotate_takes_flags_or_a_file_and_extract_a_command() {
+        let lower = format!("mem_{}", ID[4..].to_ascii_lowercase());
+        let GraphCommand::Annotate(args) = graph(&[
+            "annotate",
+            ID,
+            "--rev",
+            "2",
+            "--entity",
+            "Rate Limiter",
+            "--link",
+            &format!("elaborates={lower}@0.25"),
+            "--link",
+            &format!("same_topic={ID}"),
+        ])
+        .unwrap() else {
+            panic!("annotate");
+        };
+        assert_eq!((args.rev, args.file), (2, None));
+        assert_eq!(args.entities, ["Rate Limiter"]);
+        assert_eq!(
+            args.links,
+            [
+                ModelLink {
+                    to: ID.into(),
+                    relation: "elaborates".into(),
+                    score: Some(0.25),
+                },
+                ModelLink {
+                    to: ID.into(),
+                    relation: "same_topic".into(),
+                    score: None,
+                },
+            ]
+        );
+        let GraphCommand::Annotate(args) =
+            graph(&["annotate", ID, "--rev", "1", "--file", "-"]).unwrap()
+        else {
+            panic!("annotate");
+        };
+        assert_eq!(args.file, Some(PathBuf::from("-")));
+        let link = format!("elaborates={ID}");
+        for bad in [
+            &["annotate", ID][..],
+            &["annotate", ID, "--rev", "0"],
+            &["annotate", ID, "--rev", "1", "--file", "-", "--entity", "x"],
+            &["annotate", ID, "--rev", "1", "--file", "-", "--link", &link],
+            &["annotate", ID, "--rev", "1", "--link", "elaborates=tag:x"],
+            &["annotate", ID, "--rev", "1", "--link", &format!("{link}@2")],
+            &[
+                "annotate",
+                ID,
+                "--rev",
+                "1",
+                "--link",
+                &format!("{link}@sure"),
+            ],
+            &["annotate", ID, "--rev", "1", "--link", ID],
+        ] {
+            assert!(graph(bad).is_err(), "{bad:?}");
+        }
+
+        let GraphCommand::Extract(args) =
+            graph(&["extract", "--exec", "llm -m small", "--scope", "global"]).unwrap()
+        else {
+            panic!("extract");
+        };
+        assert_eq!(
+            (args.exec.as_str(), args.limit, args.scopes.len()),
+            ("llm -m small", DEFAULT_PENDING_LIMIT, 1)
+        );
+        assert!(graph(&["extract", "--exec", " "]).is_err());
+        assert!(graph(&["extract", "--exec", "true", "--limit", "0"]).is_err());
     }
 
     #[test]
