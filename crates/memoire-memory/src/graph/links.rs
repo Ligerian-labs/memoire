@@ -201,9 +201,6 @@ pub fn insert(
         if held.is_some() {
             guards.push((index, i));
         }
-        if link.sort == Sort::Ref {
-            derive::locate(batch, derive::Located::Memories(&derive::memory_json(src)));
-        }
     }
     guards
 }
@@ -278,6 +275,13 @@ pub async fn link<B: Backend>(
         CONFIRMABLE,
     );
     let guards = insert(&mut batch, &id, std::slice::from_ref(&link), &author);
+    if link.sort == Sort::Ref {
+        // The code the cited text names, once its link is in.
+        derive::locate(
+            &mut batch,
+            derive::Located::Memories(&derive::memory_json(&id)),
+        );
+    }
     batch.push(
         format!(
             "SELECT {EDGE_COLUMNS} FROM memoire_memory_edges e \
@@ -459,10 +463,11 @@ mod tests {
         // each guarded on its far end.
         assert_eq!(batch.len(), 4);
         assert_eq!(guards, [(2, 1), (3, 2)]);
-        // A cited text is also connected to the imported file it names.
+        // A cited text: its node and its edge; the caller connects the
+        // memory to the code once, after every link is in.
         let cited = check_all(&[link("ref:src/a.rs", "cites", None)]).unwrap();
         let mut batch = Batch::new();
         assert!(insert(&mut batch, "mem_src", &cited, &author).is_empty());
-        assert_eq!(batch.len(), 3);
+        assert_eq!(batch.len(), 2);
     }
 }

@@ -361,7 +361,8 @@ pub struct Imported {
     pub generation: Option<String>,
     pub nodes: i64,
     pub edges: i64,
-    /// Edges from cited files to the graph's file nodes, once `done`.
+    /// Edges from the memories that cite the graph's files to the nodes
+    /// that stand for those files, once `done`: one per memory and file.
     pub located: i64,
 }
 

@@ -782,27 +782,33 @@ pub async fn path<B: Backend>(
             // its note.
             let named: Vec<serde_json::Value> = hops
                 .iter()
+                // Only a declared edge has a note.
+                .filter(|edge| edge.origin == super::Origin::Declared)
                 .map(|edge| {
                     serde_json::json!({"seq": edge.seq, "src": edge.src, "dst": edge.dst,
                         "relation": edge.relation, "origin": edge.origin.as_str()})
                 })
                 .collect();
             let mut batch = Batch::new();
-            let index = batch.push(
-                "SELECT e.seq, e.note FROM json_each(?1) j \
+            let index = (!named.is_empty()).then(|| {
+                batch.push(
+                    "SELECT e.seq, e.note FROM json_each(?1) j \
                  JOIN memoire_memory_edges e ON e.seq = json_extract(j.value, '$.seq') \
                    AND e.src = json_extract(j.value, '$.src') \
                    AND e.dst = json_extract(j.value, '$.dst') \
                    AND e.relation = json_extract(j.value, '$.relation') \
                    AND e.origin = json_extract(j.value, '$.origin') \
                  WHERE e.note IS NOT NULL",
-                vec![SqlValue::Text(serde_json::Value::Array(named).to_string())],
-            );
-            let results = Store { backend }.read(batch).await?;
-            for row in store::rows(&results[index]) {
-                let (seq, note) = (row.int("seq")?, row.opt_text("note")?);
-                for edge in hops.iter_mut().filter(|edge| edge.seq == seq) {
-                    edge.note.clone_from(&note);
+                    vec![SqlValue::Text(serde_json::Value::Array(named).to_string())],
+                )
+            });
+            if let Some(index) = index {
+                let results = Store { backend }.read(batch).await?;
+                for row in store::rows(&results[index]) {
+                    let (seq, note) = (row.int("seq")?, row.opt_text("note")?);
+                    for edge in hops.iter_mut().filter(|edge| edge.seq == seq) {
+                        edge.note.clone_from(&note);
+                    }
                 }
             }
             return Ok(GraphPath {

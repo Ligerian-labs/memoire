@@ -50,7 +50,7 @@ pub const MENTIONS: &str = "mentions";
 pub const CITES: &str = "cites";
 /// From a memory to a tag it carries.
 pub const TAGGED: &str = "tagged";
-/// From a cited file to the imported node that stands for it.
+/// From a memory to the imported node that stands for a file it cites.
 pub const LOCATES: &str = "locates";
 /// From a memory to an entity a model found in it.
 pub const ABOUT: &str = "about";
