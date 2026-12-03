@@ -1702,6 +1702,7 @@ mod memory {
                     Import {
                         graph: input.graph,
                         reset: input.reset,
+                        scope: input.scope,
                         generation: input.generation,
                         nodes: input.nodes,
                         edges: input.edges,

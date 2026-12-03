@@ -1467,7 +1467,7 @@ fn the_memory_graph_works_against_a_real_gateway() {
     );
     assert_eq!(
         json_of(&m, &["memory", "graph", "import", graph, "--as", "app"]),
-        json!({"graph": "app", "nodes": 2, "edges": 1, "located": 1,
+        json!({"graph": "app", "nodes": 2, "edges": 1, "located": 2,
                "skipped_nodes": 1, "skipped_edges": 1})
     );
     let many: Vec<Value> = (0..1_001)
@@ -1504,7 +1504,6 @@ fn the_memory_graph_works_against_a_real_gateway() {
         path,
         format!(
             "{first} pitfall inferred [global] A restore replaces the database file\n  \
-             -cites-> {cited}\n  \
              -locates-> g:app:snapshot_rs snapshot.rs ({file} L1)\n  \
              -contains-> g:app:snapshot_restore restore() ({file} L59)\n"
         )
@@ -1694,12 +1693,43 @@ fn the_memory_graph_works_against_a_real_gateway() {
     };
     assert_eq!(export(&a_sql, "sql.json"), export(&m, "api.json"));
 
+    // A graph imported for a scope is linked to that scope's memories
+    // only: here none, since both that cite the file are global.
+    let scoped = json_of(
+        &m,
+        &[
+            "memory",
+            "graph",
+            "import",
+            graph,
+            "--as",
+            "scoped",
+            "--scope",
+            "client:acme",
+        ],
+    );
+    assert_eq!(
+        (&scoped["located"], &scoped["scope"]),
+        (&json!(0), &json!("client:acme"))
+    );
+    for path in [&m, &a_sql] {
+        let status = json_of(path, &["memory", "graph", "status"]);
+        let scopes: Vec<&Value> = status["graphs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| &g["scope"])
+            .collect();
+        assert_eq!(scopes, [&Value::Null, &Value::Null, &json!("client:acme")]);
+    }
+
     // Removing the graphs takes the links to them.
     assert_eq!(
         json_of(&m, &["memory", "graph", "remove", "app"]),
         json!({"graph": "app", "removed": true})
     );
     json_of(&a_sql, &["memory", "graph", "remove", "big"]);
+    json_of(&m, &["memory", "graph", "remove", "scoped"]);
     let status = json_of(&m, &["memory", "graph", "status"]);
     assert_eq!(
         (&status["graphs"], &status["imported"]),

@@ -1,22 +1,19 @@
-//! graphify's `graph.json` (networkx node-link JSON): read for `graph
-//! import`, written by `graph export`.
+//! graphify's `graph.json` (networkx node-link JSON), read for `graph
+//! import`. `graph export` writes one with [`super::graph_json`].
 //!
 //! A file from elsewhere is read leniently: what the store would refuse
 //! in one node or edge is repaired when that changes no meaning (a label
 //! cut, a relation made a slug) and skipped otherwise, and the caller
 //! counts what was skipped. The engine checks every part again.
-use memoire_api::graph::{
-    ImportEdge, ImportNode, MAX_IMPORT_EDGES, MAX_IMPORT_NODES, Origin, Sort, StoredEdge,
-    StoredNode,
-};
+use memoire_api::graph::{ImportEdge, ImportNode, MAX_IMPORT_EDGES, MAX_IMPORT_NODES};
 use memoire_memory::graph::import::{CONFIDENCES, Import};
 use memoire_memory::graph::{
     LABEL_MAX_CHARS, NODE_ID_MAX_CHARS, RELATION_MAX_CHARS, derive, graph_node_id,
 };
-use memoire_memory::model::{EVIDENCE_MAX_CHARS, Memory};
-use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use memoire_memory::model::EVIDENCE_MAX_CHARS;
+use serde_json::Value;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 /// Most bytes of nodes and edges in one import request, which also holds
 /// [`MAX_IMPORT_NODES`] and [`MAX_IMPORT_EDGES`] at most. They are counted
@@ -35,6 +32,12 @@ const NODE_MEMBERS_BYTES: usize = 150;
 const EDGE_MEMBERS_BYTES: usize = 60;
 /// Source files looked for to find the directory graphify dropped.
 const SAMPLED_FILES: usize = 20;
+/// How far below the graph's directory they are looked for, and in how
+/// many directories at most.
+const SEARCH_DEPTH: usize = 6;
+const SEARCHED_DIRECTORIES: usize = 20_000;
+/// Directories that hold no source of the repository's own.
+const NOT_SEARCHED: [&str; 4] = [".git", "node_modules", "target", "graphify-out"];
 /// Longest `file_type` and `source_location` the store takes.
 const FILE_TYPE_MAX_CHARS: usize = 32;
 const LOCATION_MAX_CHARS: usize = 64;
@@ -263,14 +266,29 @@ pub fn base(file: &Path) -> Option<&Path> {
     }
 }
 
+/// What looking around a graph for the files it names found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Dropped {
+    /// The directory, from the base, under which every sampled file is:
+    /// what graphify dropped from the front of each `source_file`. Empty
+    /// when the files are in the base as written.
+    Under(String),
+    /// The files are under no directory, or under several: nothing can be
+    /// said.
+    NotFound,
+    /// The graph names no file to look for.
+    NoFiles,
+}
+
 /// The directory, within `base`, that graphify dropped from the front of
 /// every `source_file`: graphify writes paths from the directory all the
 /// files share, where memories cite them from the repository's root. Up
-/// to [`SAMPLED_FILES`] of the nodes' files are looked for: when each is
-/// in `base` as written, nothing was dropped (`""`); when each is in one
-/// and only one directory of `base`, that one. `None` when the files are
-/// not found, so nothing can be said.
-pub fn dropped_directory(base: &Path, nodes: &[ImportNode]) -> Option<String> {
+/// to [`SAMPLED_FILES`] of the nodes' files are looked for, in `base` as
+/// written, then under every directory below it down to
+/// [`SEARCH_DEPTH`], breadth first, but those no source lives in
+/// ([`NOT_SEARCHED`]). The directory counts when it is the only one that
+/// holds them all.
+pub fn dropped_directory(base: &Path, nodes: &[ImportNode]) -> Dropped {
     let mut files: Vec<&str> = Vec::new();
     for file in nodes.iter().filter_map(|n| n.source_file.as_deref()) {
         if !files.contains(&file) {
@@ -281,19 +299,45 @@ pub fn dropped_directory(base: &Path, nodes: &[ImportNode]) -> Option<String> {
         }
     }
     if files.is_empty() || files.iter().any(|file| Path::new(file).is_absolute()) {
-        return None;
+        return Dropped::NoFiles;
     }
     let all_in = |dir: &Path| files.iter().all(|file| dir.join(file).exists());
     if all_in(base) {
-        return Some(String::new());
+        return Dropped::Under(String::new());
     }
-    let mut holding = std::fs::read_dir(base)
-        .ok()?
-        .filter_map(|entry| entry.ok())
-        .filter(|entry| entry.path().is_dir() && all_in(&entry.path()))
-        .filter_map(|entry| entry.file_name().into_string().ok());
-    let only = holding.next()?;
-    holding.next().is_none().then_some(only)
+    let mut holding: Option<PathBuf> = None;
+    let mut level = vec![PathBuf::new()];
+    let mut visited = 0;
+    for _ in 0..SEARCH_DEPTH {
+        let mut below = Vec::new();
+        for parent in &level {
+            let Ok(entries) = std::fs::read_dir(base.join(parent)) else {
+                continue;
+            };
+            for entry in entries.filter_map(|entry| entry.ok()) {
+                let name = entry.file_name();
+                // A directory itself, not a link to one: no loop.
+                let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+                if !is_dir || NOT_SEARCHED.iter().any(|skipped| name == *skipped) {
+                    continue;
+                }
+                visited += 1;
+                if visited > SEARCHED_DIRECTORIES {
+                    return Dropped::NotFound;
+                }
+                let directory = parent.join(name);
+                if all_in(&base.join(&directory)) && holding.replace(directory.clone()).is_some() {
+                    return Dropped::NotFound;
+                }
+                below.push(directory);
+            }
+        }
+        level = below;
+    }
+    match holding.and_then(|directory| directory.into_os_string().into_string().ok()) {
+        Some(directory) => Dropped::Under(directory),
+        None => Dropped::NotFound,
+    }
 }
 
 /// The name a graph gets from a project scope: the repository's, the last
@@ -317,130 +361,11 @@ pub fn default_name(project_scope: &str) -> Option<String> {
     memoire_memory::graph::parse_graph(&name).ok()
 }
 
-/// The words graphify has for what a node is.
-pub const FILE_TYPES: [&str; 6] = ["code", "document", "paper", "image", "rationale", "concept"];
-
-/// A memory as a graphify node: a rationale, from the store.
-pub fn memory_node(memory: &Memory) -> Value {
-    json!({
-        "id": memory.id, "label": memory.title, "file_type": "rationale",
-        "source_file": format!("memoire:{}", memory.scope),
-        "kind": memory.kind, "status": memory.status, "scope": memory.scope,
-    })
-}
-
-/// A stored node as a graphify node. One the store made is a concept (a
-/// tag, an entity) or a document (what memories cite).
-pub fn stored_node(node: &StoredNode) -> Value {
-    let file_type = node.file_type.as_deref().unwrap_or(match node.sort {
-        Sort::Ref => "document",
-        _ => "concept",
-    });
-    let mut value = json!({
-        "id": node.id, "label": node.label, "file_type": file_type,
-        "source_file": node.source_file.as_deref().unwrap_or_default(),
-    });
-    if let Some(location) = &node.source_location {
-        value["source_location"] = json!(location);
-    }
-    if let Some(community) = node.community {
-        value["community"] = json!(community);
-    }
-    value
-}
-
-/// A stored edge as a graphify link. An edge without graphify's word for
-/// how sure it is gets `INFERRED` when a model said it, else `EXTRACTED`.
-pub fn link(edge: &StoredEdge) -> Value {
-    let confidence = edge.confidence.as_deref().unwrap_or(match edge.origin {
-        Origin::Model => "INFERRED",
-        _ => "EXTRACTED",
-    });
-    json!({
-        "source": edge.src, "target": edge.dst, "relation": edge.relation,
-        "confidence": confidence, "confidence_score": edge.score, "weight": 1.0,
-        "source_file": "", "origin": edge.origin,
-    })
-}
-
-/// Which of two origins a file keeps when it can keep one edge: what an
-/// agent declared, then what a model said, then what the fields give,
-/// then what was imported.
-fn rank(origin: Origin) -> u8 {
-    match origin {
-        Origin::Declared => 0,
-        Origin::Model => 1,
-        Origin::Derived => 2,
-        Origin::Imported => 3,
-    }
-}
-
-/// The `graph.json` of a store: `memories`, the stored `nodes` and the
-/// stored `edges` between what is written.
-///
-/// Every node of an imported graph is written. A tag, something cited or
-/// an entity is written with every memory; with the memories of some
-/// scopes only (`scoped`), when one of them links to it, so the file says
-/// nothing of what the other scopes' memories cite.
-///
-/// The file is no multigraph: of the edges between two nodes, whatever
-/// their direction, it holds one, the surest, then by [`rank`], then the
-/// first stored.
-pub fn document(
-    memories: &[Memory],
-    nodes: &[StoredNode],
-    edges: &[StoredEdge],
-    scoped: bool,
-) -> Value {
-    let from_memories: HashSet<&str> = memories.iter().map(|m| m.id.as_str()).collect();
-    let linked: HashSet<&str> = edges
-        .iter()
-        .filter(|e| scoped && from_memories.contains(e.src.as_str()))
-        .map(|e| e.dst.as_str())
-        .collect();
-    let nodes: Vec<&StoredNode> = nodes
-        .iter()
-        .filter(|n| !scoped || n.sort == Sort::Graph || linked.contains(n.id.as_str()))
-        .collect();
-    let mut written = from_memories;
-    written.extend(nodes.iter().map(|n| n.id.as_str()));
-
-    let mut links: Vec<&StoredEdge> = Vec::new();
-    let mut between: HashMap<(&str, &str), usize> = HashMap::new();
-    for edge in edges {
-        let (src, dst) = (edge.src.as_str(), edge.dst.as_str());
-        if !written.contains(src) || !written.contains(dst) {
-            continue;
-        }
-        let pair = if src <= dst { (src, dst) } else { (dst, src) };
-        let held = *between.entry(pair).or_insert(links.len());
-        match links.get(held) {
-            None => links.push(edge),
-            Some(kept) => {
-                let surer = edge.score > kept.score
-                    || (edge.score == kept.score && rank(edge.origin) < rank(kept.origin));
-                if surer {
-                    links[held] = edge;
-                }
-            }
-        }
-    }
-    let nodes: Vec<Value> = nodes
-        .into_iter()
-        .map(stored_node)
-        .chain(memories.iter().map(memory_node))
-        .collect();
-    let links: Vec<Value> = links.into_iter().map(link).collect();
-    json!({
-        "directed": false, "multigraph": false, "graph": {},
-        "nodes": nodes, "links": links, "hyperedges": [],
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use memoire_api::graph::ImportRequest;
+    use serde_json::json;
 
     #[test]
     fn a_graph_json_is_read_with_links_or_edges() {
@@ -811,22 +736,33 @@ mod tests {
         assert_eq!(base(&graph), Some(root));
         assert_eq!(base(&root.join("graph.json")), Some(root));
 
+        let under = |directory: &str| Dropped::Under(directory.to_owned());
         // As written: nothing was dropped.
         let whole = files(&["src/a.rs", "top.rs"]);
-        assert_eq!(dropped_directory(root, &whole).as_deref(), Some(""));
+        assert_eq!(dropped_directory(root, &whole), under(""));
         // In one directory only.
         let dropped = files(&["a.rs", "deep/b.rs", "a.rs"]);
-        assert_eq!(dropped_directory(root, &dropped).as_deref(), Some("src"));
-        // In two directories, in none, or nowhere said: not known.
-        assert_eq!(dropped_directory(root, &files(&["a.rs"])), None);
-        assert_eq!(dropped_directory(root, &files(&["a.rs", "gone.rs"])), None);
-        assert_eq!(dropped_directory(root, &[node(1, 1)]), None);
+        assert_eq!(dropped_directory(root, &dropped), under("src"));
+        // In two directories, or in none: not known.
+        assert_eq!(
+            dropped_directory(root, &files(&["a.rs"])),
+            Dropped::NotFound
+        );
+        assert_eq!(
+            dropped_directory(root, &files(&["a.rs", "gone.rs"])),
+            Dropped::NotFound
+        );
+        assert_eq!(
+            dropped_directory(&root.join("absent"), &dropped),
+            Dropped::NotFound
+        );
+        // No file to look for.
+        assert_eq!(dropped_directory(root, &[node(1, 1)]), Dropped::NoFiles);
         let absolute = root.join("top.rs");
         assert_eq!(
             dropped_directory(root, &files(&[absolute.to_str().unwrap()])),
-            None
+            Dropped::NoFiles
         );
-        assert_eq!(dropped_directory(&root.join("absent"), &dropped), None);
         // Only the first files are looked for.
         let mut many: Vec<String> = (0..SAMPLED_FILES).map(|i| format!("f{i}.rs")).collect();
         for file in &many {
@@ -835,11 +771,72 @@ mod tests {
         many.push("gone.rs".into());
         let named =
             |files_: &[String]| files(&files_.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(dropped_directory(root, &named(&many)), under("src"));
         assert_eq!(
-            dropped_directory(root, &named(&many)).as_deref(),
-            Some("src")
+            dropped_directory(root, &named(&many[1..])),
+            Dropped::NotFound
         );
-        assert_eq!(dropped_directory(root, &named(&many[1..])), None);
+    }
+
+    #[test]
+    fn the_dropped_directory_is_looked_for_below_the_first_level() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let put = |file: &str| {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        };
+        // A workspace: the code of one crate, three directories down.
+        put("crates/memoire-memory/src/retire.rs");
+        put("crates/memoire-memory/src/graph/walk.rs");
+        put("crates/memoire-cli/src/main.rs");
+        let graph = files(&["retire.rs", "graph/walk.rs"]);
+        assert_eq!(
+            dropped_directory(root, &graph),
+            Dropped::Under("crates/memoire-memory/src".into())
+        );
+        // Copies where no source of the repository lives do not count.
+        for copy in [
+            "target/package",
+            ".git/x",
+            "node_modules/m",
+            "graphify-out/cache",
+        ] {
+            put(&format!("{copy}/retire.rs"));
+            put(&format!("{copy}/graph/walk.rs"));
+        }
+        assert_eq!(
+            dropped_directory(root, &graph),
+            Dropped::Under("crates/memoire-memory/src".into())
+        );
+        // A second place that holds them all: not known.
+        put("vendor/old/retire.rs");
+        put("vendor/old/graph/walk.rs");
+        assert_eq!(dropped_directory(root, &graph), Dropped::NotFound);
+        // Six directories down is found, seven is not.
+        let deep = tempfile::tempdir().unwrap();
+        let root = deep.path();
+        std::fs::create_dir_all(root.join("1/2/3/4/5/6/7")).unwrap();
+        std::fs::write(root.join("1/2/3/4/5/6/six.rs"), "").unwrap();
+        std::fs::write(root.join("1/2/3/4/5/6/7/seven.rs"), "").unwrap();
+        assert_eq!(
+            dropped_directory(root, &files(&["six.rs"])),
+            Dropped::Under("1/2/3/4/5/6".into())
+        );
+        assert_eq!(
+            dropped_directory(root, &files(&["seven.rs"])),
+            Dropped::NotFound
+        );
+        // A link to a directory is not followed.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("1"), root.join("again")).unwrap();
+            assert_eq!(
+                dropped_directory(root, &files(&["six.rs"])),
+                Dropped::Under("1/2/3/4/5/6".into())
+            );
+        }
     }
 
     #[test]
@@ -858,291 +855,5 @@ mod tests {
         }
         let long = default_name(&format!("project:h/o/{}", "r".repeat(80))).unwrap();
         assert_eq!(long.len(), 48);
-    }
-
-    fn memory(id: &str, scope: &str) -> Memory {
-        Memory {
-            seq: 1,
-            id: id.into(),
-            rev: 1,
-            content_rev: 1,
-            content_principal: "key_a".into(),
-            content_session: String::new(),
-            kind: "fact".into(),
-            scope: scope.into(),
-            title: format!("The title of {id}"),
-            body: String::new(),
-            tags: Vec::new(),
-            evidence: Vec::new(),
-            status: memoire_memory::model::Status::Inferred,
-            supersedes: None,
-            superseded_by: None,
-            author: memoire_memory::model::Author {
-                principal: "key_a".into(),
-                agent: String::new(),
-                session: String::new(),
-            },
-            confirmers: 0,
-            open_disputes: 0,
-            created_at: "2026-11-19T10:00:00.000Z".into(),
-            updated_at: "2026-11-19T10:00:00.000Z".into(),
-        }
-    }
-
-    fn stored(id: &str, sort: Sort) -> StoredNode {
-        StoredNode {
-            seq: 1,
-            id: id.into(),
-            sort,
-            label: memoire_memory::graph::own_label(id).into(),
-            graph: (sort == Sort::Graph).then(|| "app".into()),
-            file_type: None,
-            source_file: None,
-            source_location: None,
-            community: None,
-        }
-    }
-
-    fn held(src: &str, relation: &str, dst: &str, origin: Origin, score: f64) -> StoredEdge {
-        StoredEdge {
-            seq: 1,
-            src: src.into(),
-            dst: dst.into(),
-            relation: relation.into(),
-            origin,
-            score,
-            confidence: None,
-            graph: None,
-            note: None,
-        }
-    }
-
-    /// The links of a document as `source relation target`.
-    fn written(document: &Value) -> Vec<String> {
-        document["links"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|l| {
-                let field = |name: &str| l[name].as_str().unwrap();
-                format!(
-                    "{} {} {}",
-                    field("source"),
-                    field("relation"),
-                    field("target")
-                )
-            })
-            .collect()
-    }
-
-    fn ids(document: &Value) -> Vec<&str> {
-        document["nodes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|n| n["id"].as_str().unwrap())
-            .collect()
-    }
-
-    #[test]
-    fn a_document_holds_one_link_between_two_nodes() {
-        let memories = [memory("mem_a", "global"), memory("mem_b", "global")];
-        let nodes = [stored("tag:x", Sort::Tag)];
-        let edges = [
-            // The surest of a pair, whatever the direction.
-            held("mem_a", "mentions", "mem_b", Origin::Derived, 0.7),
-            held("mem_b", "elaborates", "mem_a", Origin::Model, 0.9),
-            held("mem_a", "same_topic", "mem_b", Origin::Model, 0.8),
-            // As sure: what was declared, then the first stored.
-            held("mem_a", "tagged", "tag:x", Origin::Derived, 1.0),
-            held("mem_a", "about", "tag:x", Origin::Declared, 1.0),
-            held("mem_a", "covers", "tag:x", Origin::Declared, 1.0),
-            held("mem_b", "tagged", "tag:x", Origin::Derived, 0.3),
-            // An end that is not written.
-            held("mem_b", "mentions", "mem_gone", Origin::Derived, 1.0),
-        ];
-        let document = document(&memories, &nodes, &edges, false);
-        assert_eq!(
-            written(&document),
-            [
-                "mem_b elaborates mem_a",
-                "mem_a about tag:x",
-                "mem_b tagged tag:x"
-            ]
-        );
-        assert_eq!(ids(&document), ["tag:x", "mem_a", "mem_b"]);
-        assert_eq!(
-            (&document["directed"], &document["multigraph"]),
-            (&json!(false), &json!(false))
-        );
-        assert_eq!(
-            (&document["graph"], &document["hyperedges"]),
-            (&json!({}), &json!([]))
-        );
-        // The ranks, one against the next.
-        for (kept, lost) in [
-            (Origin::Declared, Origin::Model),
-            (Origin::Model, Origin::Derived),
-            (Origin::Derived, Origin::Imported),
-        ] {
-            let edges = [
-                held("mem_a", "lost", "mem_b", lost, 0.5),
-                held("mem_b", "kept", "mem_a", kept, 0.5),
-            ];
-            assert_eq!(
-                written(&super::document(&memories, &[], &edges, false)),
-                ["mem_b kept mem_a"]
-            );
-        }
-    }
-
-    #[test]
-    fn a_scoped_document_holds_only_what_its_memories_link_to() {
-        let memories = [memory("mem_a", "client:acme")];
-        let nodes = [
-            stored("tag:shared", Sort::Tag),
-            stored("ref:acme/contract.md", Sort::Ref),
-            stored("ref:other/secret-plan.md", Sort::Ref),
-            stored("ent:other-thing", Sort::Entity),
-            stored("g:app:file", Sort::Graph),
-            stored("g:app:function", Sort::Graph),
-        ];
-        let edges = [
-            held("mem_a", "tagged", "tag:shared", Origin::Derived, 0.3),
-            held(
-                "mem_a",
-                "cites",
-                "ref:acme/contract.md",
-                Origin::Derived,
-                0.7,
-            ),
-            held("mem_other", "tagged", "tag:shared", Origin::Derived, 0.3),
-            held(
-                "mem_other",
-                "cites",
-                "ref:other/secret-plan.md",
-                Origin::Derived,
-                0.7,
-            ),
-            held("mem_other", "about", "ent:other-thing", Origin::Model, 0.8),
-            held(
-                "ref:other/secret-plan.md",
-                "locates",
-                "g:app:file",
-                Origin::Derived,
-                0.9,
-            ),
-            held(
-                "ref:acme/contract.md",
-                "locates",
-                "g:app:file",
-                Origin::Derived,
-                0.9,
-            ),
-            held(
-                "g:app:file",
-                "contains",
-                "g:app:function",
-                Origin::Imported,
-                1.0,
-            ),
-        ];
-        let scoped = document(&memories, &nodes, &edges, true);
-        assert_eq!(
-            ids(&scoped),
-            [
-                "tag:shared",
-                "ref:acme/contract.md",
-                "g:app:file",
-                "g:app:function",
-                "mem_a"
-            ]
-        );
-        assert_eq!(
-            written(&scoped),
-            [
-                "mem_a tagged tag:shared",
-                "mem_a cites ref:acme/contract.md",
-                "ref:acme/contract.md locates g:app:file",
-                "g:app:file contains g:app:function"
-            ]
-        );
-        assert!(!scoped.to_string().contains("secret-plan"));
-        // Every scope: every node, and the links between those written.
-        let whole = document(&memories, &nodes, &edges, false);
-        assert_eq!(ids(&whole).len(), 7);
-        assert_eq!(written(&whole).len(), 5);
-    }
-
-    #[test]
-    fn exported_nodes_and_links_use_graphify_words() {
-        let tag = StoredNode {
-            seq: 1,
-            id: "tag:deploy".into(),
-            sort: Sort::Tag,
-            label: "deploy".into(),
-            graph: None,
-            file_type: None,
-            source_file: None,
-            source_location: None,
-            community: None,
-        };
-        assert_eq!(
-            stored_node(&tag),
-            json!({"id": "tag:deploy", "label": "deploy", "file_type": "concept",
-                   "source_file": ""})
-        );
-        let cited = StoredNode {
-            id: "ref:docs/deploy.md".into(),
-            sort: Sort::Ref,
-            ..tag.clone()
-        };
-        assert_eq!(stored_node(&cited)["file_type"], "document");
-        let imported = StoredNode {
-            id: "g:app:restore".into(),
-            sort: Sort::Graph,
-            label: "restore()".into(),
-            graph: Some("app".into()),
-            file_type: Some("code".into()),
-            source_file: Some("src/snapshot.rs".into()),
-            source_location: Some("L59".into()),
-            community: Some(2),
-            ..tag.clone()
-        };
-        assert_eq!(
-            stored_node(&imported),
-            json!({"id": "g:app:restore", "label": "restore()", "file_type": "code",
-                   "source_file": "src/snapshot.rs", "source_location": "L59", "community": 2})
-        );
-        for node in [&tag, &cited, &imported] {
-            let value = stored_node(node);
-            assert!(FILE_TYPES.contains(&value["file_type"].as_str().unwrap()));
-        }
-        let edge = |origin, confidence: Option<&str>| StoredEdge {
-            seq: 1,
-            src: "mem_a".into(),
-            dst: "tag:deploy".into(),
-            relation: "tagged".into(),
-            origin,
-            score: 0.3,
-            confidence: confidence.map(str::to_owned),
-            graph: None,
-            note: None,
-        };
-        assert_eq!(
-            link(&edge(Origin::Derived, None)),
-            json!({"source": "mem_a", "target": "tag:deploy", "relation": "tagged",
-                   "confidence": "EXTRACTED", "confidence_score": 0.3, "weight": 1.0,
-                   "source_file": "", "origin": "derived"})
-        );
-        assert_eq!(link(&edge(Origin::Model, None))["confidence"], "INFERRED");
-        assert_eq!(
-            link(&edge(Origin::Declared, None))["confidence"],
-            "EXTRACTED"
-        );
-        assert_eq!(
-            link(&edge(Origin::Imported, Some("AMBIGUOUS")))["confidence"],
-            "AMBIGUOUS"
-        );
     }
 }

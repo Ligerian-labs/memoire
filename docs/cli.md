@@ -77,7 +77,7 @@ as well.
 | `memory graph query QUERY [--scope SCOPE... \| --all-scopes] [--seeds 5] [--depth 2] [--budget 2000]` | Read what surrounds the memories and nodes that match `QUERY`: ids and titles within a token budget, never a body |
 | `memory graph explain NODE [--depth 1] [--budget 2000]` | Read one node and what it links to |
 | `memory graph path FROM TO [--max-depth 6]` | Find the fewest hops from one node to another |
-| `memory graph import FILE [--as NAME] [--prefix PATH]` | Load a graphify `graph.json` beside the memories, in place of the graph of that name; `--prefix` puts a directory before every file of the graph |
+| `memory graph import FILE [--as NAME] [--prefix PATH] [--scope SCOPE \| --any-scope]` | Load a graphify `graph.json` beside the memories, in place of the graph of that name, for the memories of the checkout's project scope, of `SCOPE` or of every scope; `--prefix` puts a directory before every file of the graph |
 | `memory graph remove NAME` | Remove an imported graph and the links to it |
 | `memory graph export [--scope SCOPE]... -o FILE` | Write the memories and the graph as a graphify `graph.json` |
 | `memory graph rebuild` | Compute again the edges that every memory's own fields give |
@@ -188,7 +188,8 @@ memoire memory graph import graphify-out/graph.json
 with a prompt on standard input, and stores the JSON object the command
 prints. `MEMOIRE_EXTRACT_CMD` gives the command when `--exec` is absent.
 memoire calls no model and holds no model key. A command that has not
-answered after `--timeout` seconds, 120 by default, is killed. A memory
+answered after `--timeout` seconds, 120 by default, is ended with its
+whole process group. A memory
 that fails is reported and the run goes on; the command then exits 1 with
 `extract_failed`.
 

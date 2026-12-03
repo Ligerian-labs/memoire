@@ -77,16 +77,44 @@ impl Store {
 
     /// `init` on a database that exists: the store's version (through the
     /// API the gateway's engine's, else this CLI's), the version it had and
-    /// its id.
-    pub fn init(&self) -> Result<(i64, i64, String)> {
+    /// its id. A key that may not write is told the store as it is when
+    /// only the last step of an earlier init is left, with `pending`.
+    pub fn init(&self) -> Result<Initialized> {
         self.either(
             |api| api.init(),
             || async {
-                let from = schema::migrate(&self.gateway).await?;
-                let store_id = schema::store_id(&self.gateway).await?;
-                Ok((schema::SCHEMA_VERSION, from, store_id))
+                let from = match schema::migrate(&self.gateway).await {
+                    Ok(from) => from,
+                    Err(memoire_memory::Error::Backend(e)) if may_not_write(&e) => {
+                        return self.as_it_is(e).await;
+                    }
+                    Err(e) => return Err(e),
+                };
+                Ok(Initialized {
+                    version: schema::SCHEMA_VERSION,
+                    from,
+                    store_id: schema::store_id(&self.gateway).await?,
+                    pending: false,
+                })
             },
         )
+    }
+
+    /// The store a refused `init` leaves, over SQL: at this version with
+    /// its last step pending, which is no failure of a key that only
+    /// reads; else `refusal`, the failure it is.
+    async fn as_it_is(&self, refusal: crate::error::Error) -> Verb<Initialized> {
+        let backend = &self.gateway;
+        let version = memoire_memory::store::Store { backend }.version().await?;
+        if version != schema::SCHEMA_VERSION || !schema::init_pending(backend).await? {
+            return Err(memoire_memory::Error::Backend(refusal));
+        }
+        Ok(Initialized {
+            version,
+            from: version,
+            store_id: schema::store_id(backend).await?,
+            pending: true,
+        })
     }
 
     /// `remember`; `default_scope` is asked only when the memory gets no
@@ -401,6 +429,25 @@ impl Store {
             || derive::rebuild(&self.gateway, after, MAX_REBUILD_PAGE),
         )
     }
+}
+
+/// What `init` found or made of a store.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Initialized {
+    /// The store's version now.
+    pub version: i64,
+    /// The version it had.
+    pub from: i64,
+    pub store_id: String,
+    /// Whether the derived edges of the memories written before the graph
+    /// are still to compute, by an `init` with a key that may write.
+    pub pending: bool,
+}
+
+/// Whether the gateway refused `error`'s request for lack of a
+/// permission.
+pub fn may_not_write(error: &crate::error::Error) -> bool {
+    error.code() == "unauthorized"
 }
 
 /// A backend that stops a verb at its first read: running a verb on it

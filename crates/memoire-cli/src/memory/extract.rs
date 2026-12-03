@@ -13,14 +13,15 @@
 use super::Context;
 use crate::cli::ExtractArgs;
 use crate::error::{Error, Result, exit};
-use memoire_api::graph::{MAX_ENTITIES, MAX_LINKS};
+use memoire_api::graph::{MAX_ENTITIES, MAX_LINKS, MODEL_RELATIONS};
 use memoire_memory::graph::extract::{Annotate, ENTITY_NAME_MAX_CHARS, grounded};
-use memoire_memory::graph::{ModelLink, Pending, entity_slug, parse_relation};
+use memoire_memory::graph::{ModelLink, Pending, entity_slug};
 use memoire_memory::model::parse_memory_id;
+use memoire_memory::secrets;
 use serde::Deserialize;
 use serde_json::json;
 use std::io::Write as _;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -43,6 +44,14 @@ Candidates:
 
 /// How often a running command is looked at.
 const POLL: Duration = Duration::from_millis(10);
+/// How long the last words of a command that failed are waited for, when
+/// a process it started still holds the pipe.
+const LINGER: Duration = Duration::from_millis(500);
+/// Most bytes of an answer: an annotation is a few hundred.
+const ANSWER_MAX_BYTES: usize = 1024 * 1024;
+/// Most bytes kept of what a command says on standard error, of which the
+/// last line is quoted when it fails.
+const SAID_MAX_BYTES: usize = 64 * 1024;
 
 /// What a model answers, and what `graph annotate --file` reads: the
 /// entities and links of one annotation.
@@ -90,33 +99,95 @@ fn prompt(memory: &Pending) -> String {
 /// what to say of it.
 type Stopped = (&'static str, String);
 
-/// Everything `pipe` gives, read on a thread of its own. The thread ends
-/// with the pipe, which a process the command left behind may hold open
-/// after the command is gone: nothing waits for it then.
-fn drain(mut pipe: impl std::io::Read + Send + 'static) -> mpsc::Receiver<Vec<u8>> {
+/// What a pipe of the command gave.
+enum Output {
+    /// All of it, or the end of it when `keep_end` cut its beginning.
+    Whole(Vec<u8>),
+    /// More than the reader takes: it stopped reading.
+    TooLarge,
+}
+
+/// What `pipe` gives, read on a thread of its own, `limit` bytes at most.
+/// Past the limit the reader stops, unless `keep_end`: it then reads on
+/// and keeps the last `limit` bytes, so a command that says much is never
+/// held up. The thread ends with the pipe, which a process the command
+/// left behind may hold open after the command is gone: nothing waits for
+/// it then.
+fn drain(
+    mut pipe: impl std::io::Read + Send + 'static,
+    limit: usize,
+    keep_end: bool,
+) -> mpsc::Receiver<Output> {
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
         let mut bytes = Vec::new();
-        let _ = pipe.read_to_end(&mut bytes);
-        let _ = sender.send(bytes);
+        let mut chunk = [0; 8 * 1024];
+        loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => bytes.extend_from_slice(&chunk[..read]),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+            if bytes.len() > limit {
+                if !keep_end {
+                    let _ = sender.send(Output::TooLarge);
+                    return;
+                }
+                bytes.drain(..bytes.len() - limit);
+            }
+        }
+        let _ = sender.send(Output::Whole(bytes));
     });
     receiver
 }
 
+/// Kills the process group the command `leader` was started as: the
+/// command and every process it started, so the signal reaches a model
+/// behind a pipeline or a wrapper script, and nothing else. Only called
+/// while the group is known to live: before its leader is waited for, or
+/// while one of its processes holds a pipe of the command.
+fn kill_group(leader: u32) {
+    #[cfg(unix)]
+    {
+        let _ = Command::new("kill")
+            .args(["-KILL", "--", &format!("-{leader}")])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(not(unix))]
+    let _ = leader;
+}
+
+/// Ends a command that still runs, with every process it started.
+fn end(child: &mut Child) {
+    kill_group(child.id());
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 /// Runs `command` through `sh -c` with `input` on its standard input;
-/// what it printed. A command still running after `timeout` is killed.
+/// what it printed. A command still running after `timeout`, or that
+/// prints more than [`ANSWER_MAX_BYTES`], is ended with what it started.
 fn run_command(
     command: &str,
     input: String,
     timeout: Duration,
 ) -> std::result::Result<String, Stopped> {
     let failed = |why: String| ("extract_command_failed", why);
-    let mut child = Command::new("sh")
+    let mut shell = Command::new("sh");
+    shell
         .arg("-c")
         .arg(command)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    // A group of its own, so that all of it can be ended at once.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut shell, 0);
+    let mut child = shell
         .spawn()
         .map_err(|e| failed(format!("sh did not start: {e}")))?;
     let mut pipe = child.stdin.take().expect("standard input is piped");
@@ -125,8 +196,10 @@ fn run_command(
     std::thread::spawn(move || {
         let _ = pipe.write_all(input.as_bytes());
     });
-    let printed = drain(child.stdout.take().expect("standard output is piped"));
-    let said = drain(child.stderr.take().expect("standard error is piped"));
+    let stdout = child.stdout.take().expect("standard output is piped");
+    let stderr = child.stderr.take().expect("standard error is piped");
+    let printed = drain(stdout, ANSWER_MAX_BYTES, false);
+    let said = drain(stderr, SAID_MAX_BYTES, true);
     let deadline = Instant::now() + timeout;
     let timed_out = || {
         (
@@ -137,26 +210,50 @@ fn run_command(
             ),
         )
     };
+    let too_large = || {
+        (
+            "extract_invalid_answer",
+            format!(
+                "the command printed more than {} KiB, which is no annotation",
+                ANSWER_MAX_BYTES / 1024
+            ),
+        )
+    };
+    let mut answer = None;
     let status = loop {
+        match printed.try_recv() {
+            Ok(Output::Whole(bytes)) => answer = Some(bytes),
+            Ok(Output::TooLarge) => {
+                end(&mut child);
+                return Err(too_large());
+            }
+            Err(_) => {}
+        }
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(POLL),
             Ok(None) => {
-                // The child this function started, and nothing else.
-                let _ = child.kill();
-                let _ = child.wait();
+                end(&mut child);
                 return Err(timed_out());
             }
-            Err(e) => return Err(failed(format!("the command did not finish: {e}"))),
+            Err(e) => {
+                end(&mut child);
+                return Err(failed(format!("the command did not finish: {e}")));
+            }
         }
     };
     // The command is gone; its output ends unless a process it started
     // still holds the pipe, which the same deadline bounds.
-    let rest = |pipe: &mpsc::Receiver<Vec<u8>>| {
-        pipe.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-    };
+    let left = || deadline.saturating_duration_since(Instant::now());
     if !status.success() {
-        let said = rest(&said).unwrap_or_default();
+        let said = match said.recv_timeout(left().min(LINGER)) {
+            Ok(Output::Whole(bytes)) => bytes,
+            Ok(Output::TooLarge) => Vec::new(),
+            Err(_) => {
+                kill_group(child.id());
+                Vec::new()
+            }
+        };
         let said = String::from_utf8_lossy(&said);
         let last = said.lines().rev().find(|line| !line.trim().is_empty());
         return Err(failed(match last {
@@ -167,8 +264,18 @@ fn run_command(
             None => format!("the command failed ({status})"),
         }));
     }
-    let printed = rest(&printed).map_err(|_| timed_out())?;
-    Ok(String::from_utf8_lossy(&printed).into_owned())
+    let answer = match answer {
+        Some(bytes) => bytes,
+        None => match printed.recv_timeout(left()) {
+            Ok(Output::Whole(bytes)) => bytes,
+            Ok(Output::TooLarge) => return Err(too_large()),
+            Err(_) => {
+                kill_group(child.id());
+                return Err(timed_out());
+            }
+        },
+    };
+    Ok(String::from_utf8_lossy(&answer).into_owned())
 }
 
 /// The JSON object in what a model printed: from the first `{` to the
@@ -197,8 +304,9 @@ struct Reading {
 
 /// What of `answer` the store takes for `memory`. An entity stays when it
 /// is one line of at most [`ENTITY_NAME_MAX_CHARS`] characters with a
-/// letter or a digit, and the memory's title and body name it; a link,
-/// when it goes to a candidate of the memory, by a relation, with a score
+/// letter or a digit, the memory's title or body names it, and nothing
+/// the store keeps of it looks like a secret; a link, when it goes to a
+/// candidate of the memory, by one of [`MODEL_RELATIONS`], with a score
 /// from 0 to 1 or none. A name said twice is said once, and counts as
 /// nothing dropped. At most [`MAX_ENTITIES`] and [`MAX_LINKS`] stay.
 fn clean(memory: &Pending, answer: Answer) -> Reading {
@@ -206,10 +314,14 @@ fn clean(memory: &Pending, answer: Answer) -> Reading {
     let mut slugs: Vec<String> = Vec::new();
     for name in &answer.entities {
         let name = name.trim();
-        let slug = entity_slug(name).filter(|_| {
+        let slug = entity_slug(name).filter(|slug| {
             name.chars().count() <= ENTITY_NAME_MAX_CHARS
                 && !name.chars().any(char::is_control)
                 && grounded(name, &memory.title, &memory.body)
+                // As the store keeps it: the name, its lowercase, its slug.
+                && [name, name.to_lowercase().as_str(), slug.as_str()]
+                    .into_iter()
+                    .all(|kept| secrets::scan(kept).is_none())
         });
         match slug {
             Some(slug) if slugs.contains(&slug) => {}
@@ -226,7 +338,7 @@ fn clean(memory: &Pending, answer: Answer) -> Reading {
         let sure = link.score.is_none_or(|score| (0.0..=1.0).contains(&score));
         if to_candidate
             && sure
-            && parse_relation(&link.relation).is_ok()
+            && MODEL_RELATIONS.contains(&link.relation.as_str())
             && reading.links.len() < MAX_LINKS
         {
             reading.links.push(link);
@@ -425,6 +537,8 @@ mod tests {
 
     #[test]
     fn what_the_store_would_refuse_of_an_answer_is_left_out() {
+        // Put together here, so this file holds nothing like a credential.
+        let secret = format!("{}{}", ["mz", "k_"].concat(), "q7Rx".repeat(6));
         let lower = B.to_lowercase();
         let lower = format!("mem_{}", &lower[4..]);
         let answer = Answer {
@@ -438,20 +552,29 @@ mod tests {
                 "---".into(),
                 "the\nVPN".into(),
                 format!("VPN {}", "deploy ".repeat(12)),
+                // In the body, and the secret guard's to refuse.
+                secret.clone(),
             ],
             links: vec![
                 link(&lower, "same_topic", Some(0.9)),
                 link(B, "elaborates", None),
-                // Itself, no memory, no candidate, no relation, no score.
+                // Itself, no memory, no candidate, no relation a model
+                // may give, no score.
                 link(A, "same_topic", None),
                 link("mem_x", "same_topic", None),
                 link("tag:vpn", "same_topic", None),
                 link(B, "Same Topic", None),
+                link(B, "refines", None),
                 link(B, "caused_by", Some(1.5)),
                 link(B, "caused_by", Some(f64::NAN)),
             ],
         };
-        let reading = clean(&pending(), answer);
+        let memory = Pending {
+            body: format!("Connect with {secret} first."),
+            ..pending()
+        };
+        assert!(grounded(&secret, &memory.title, &memory.body));
+        let reading = clean(&memory, answer);
         assert_eq!(reading.entities, ["VPN", "Deploys"]);
         assert_eq!(
             reading.links,
@@ -460,7 +583,7 @@ mod tests {
                 link(B, "elaborates", None)
             ]
         );
-        assert_eq!((reading.dropped_entities, reading.dropped_links), (5, 6));
+        assert_eq!((reading.dropped_entities, reading.dropped_links), (6, 7));
         assert_eq!(clean(&pending(), Answer::default()), Reading::default());
     }
 
@@ -525,5 +648,47 @@ mod tests {
         let (code, _) = run_command("sleep 20 & echo early", String::new(), short).unwrap_err();
         assert_eq!(code, "extract_command_timeout");
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_a_command_started_ends_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("late");
+        // A process of the command's, behind a pipeline, that would write
+        // a file one second on.
+        let command = format!("(sleep 1; touch '{}') | cat & sleep 20", marker.display());
+        let (code, _) =
+            run_command(&command, String::new(), Duration::from_millis(200)).unwrap_err();
+        assert_eq!(code, "extract_command_timeout");
+        std::thread::sleep(Duration::from_millis(1_800));
+        assert!(!marker.exists(), "a process of the command outlived it");
+    }
+
+    #[test]
+    fn what_a_command_prints_is_read_within_bounds() {
+        // An answer no annotation is as long as.
+        let (code, why) = run_command("yes | head -c 2097152", String::new(), LONG).unwrap_err();
+        assert_eq!(code, "extract_invalid_answer");
+        assert!(why.contains("1024 KiB"), "{why}");
+        // One that never ends is ended.
+        let started = Instant::now();
+        let (code, _) = run_command("yes", String::new(), LONG).unwrap_err();
+        assert_eq!(code, "extract_invalid_answer");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        // What it says beside its answer is not held against it, however
+        // much; of a failure, the end is kept.
+        let chatty = "yes progress | head -c 297000 >&2;";
+        assert_eq!(
+            run_command(&format!("{chatty} echo '{{}}'"), String::new(), LONG).unwrap(),
+            "{}\n"
+        );
+        let (_, failed) = run_command(
+            &format!("{chatty} echo 'out of quota' >&2; exit 2"),
+            String::new(),
+            LONG,
+        )
+        .unwrap_err();
+        assert!(failed.ends_with(": out of quota"), "{failed}");
     }
 }

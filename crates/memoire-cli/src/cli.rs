@@ -5,7 +5,7 @@ use clap::{Args, Parser, Subcommand};
 use memoire_api::graph::{
     DEFAULT_BUDGET, DEFAULT_EXPLAIN_DEPTH, DEFAULT_PATH_DEPTH, DEFAULT_PENDING_LIMIT,
     DEFAULT_QUERY_DEPTH, DEFAULT_SEEDS, LinkInput, MAX_BUDGET, MAX_DEPTH, MAX_PATH_DEPTH,
-    MAX_PENDING_LIMIT, MAX_SEEDS, ModelLink,
+    MAX_PENDING_LIMIT, MAX_SEEDS, MODEL_RELATIONS, ModelLink,
 };
 use memoire_memory::{graph, model};
 use std::path::PathBuf;
@@ -388,6 +388,16 @@ pub enum GraphCommand {
         /// for the files around FILE; `--prefix ""` puts none.
         #[arg(long, value_name = "PATH", value_parser = crate::memory::graphify::parse_prefix)]
         prefix: Option<String>,
+        /// The scope the graph is of: only that scope's memories get
+        /// linked to its files, since a path names another file in every
+        /// repository. Default: the git checkout's project scope; outside
+        /// a checkout, none.
+        #[arg(long, value_name = "SCOPE", value_parser = model::parse_scope, conflicts_with = "any_scope")]
+        scope: Option<String>,
+        /// Import the graph for no scope: the memories of every scope get
+        /// linked to its files.
+        #[arg(long)]
+        any_scope: bool,
     },
     /// Remove an imported graph and the links to it.
     Remove {
@@ -460,7 +470,9 @@ pub struct AnnotateArgs {
     #[arg(long = "entity", value_name = "NAME")]
     pub entities: Vec<String>,
     /// A link to another memory, with how sure it is from 0 to 1 (0.7
-    /// when left out). Repeatable; at most 12.
+    /// when left out). RELATION is one of depends_on, elaborates,
+    /// contradicts, same_topic, example_of, caused_by. Repeatable; at
+    /// most 12.
     #[arg(long = "link", value_name = "RELATION=MEM_ID[@SCORE]", value_parser = model_link)]
     pub links: Vec<ModelLink>,
     /// Read the entities and links from FILE instead, one JSON object
@@ -711,6 +723,12 @@ fn model_link(text: &str) -> Result<ModelLink, String> {
         }
         None => (rest, None),
     };
+    if !MODEL_RELATIONS.contains(&relation.as_str()) {
+        return Err(format!(
+            "a model's relation is one of {}",
+            MODEL_RELATIONS.join(", ")
+        ));
+    }
     Ok(ModelLink {
         to: model::parse_memory_id(to)?,
         relation,
@@ -1350,8 +1368,13 @@ mod tests {
 
     #[test]
     fn graph_import_remove_and_export_name_graphs_and_files() {
-        let GraphCommand::Import { file, name, prefix } =
-            graph(&["import", "graphify-out/graph.json"]).unwrap()
+        let GraphCommand::Import {
+            file,
+            name,
+            prefix,
+            scope,
+            any_scope,
+        } = graph(&["import", "graphify-out/graph.json"]).unwrap()
         else {
             panic!("import");
         };
@@ -1359,6 +1382,23 @@ mod tests {
             (file, name, prefix),
             (PathBuf::from("graphify-out/graph.json"), None, None)
         );
+        assert_eq!((scope, any_scope), (None, false));
+        let GraphCommand::Import {
+            scope, any_scope, ..
+        } = graph(&["import", "graph.json", "--scope", "org:acme"]).unwrap()
+        else {
+            panic!("import");
+        };
+        assert_eq!((scope.as_deref(), any_scope), (Some("org:acme"), false));
+        assert!(graph(&["import", "graph.json", "--any-scope"]).is_ok());
+        for bad in [
+            &["--scope", "Bad:Scope"][..],
+            &["--any-scope", "--scope", "global"],
+        ] {
+            let mut args = vec!["import", "graph.json"];
+            args.extend_from_slice(bad);
+            assert!(graph(&args).is_err(), "{bad:?}");
+        }
         // A directory, without the `/` it ends with; empty says none.
         for (given, taken) in [("crates/", "crates"), ("a/b", "a/b"), ("", "")] {
             let GraphCommand::Import { prefix, .. } =
@@ -1440,6 +1480,14 @@ mod tests {
             &["annotate", ID, "--rev", "0"],
             &["annotate", ID, "--rev", "1", "--file", "-", "--entity", "x"],
             &["annotate", ID, "--rev", "1", "--file", "-", "--link", &link],
+            &[
+                "annotate",
+                ID,
+                "--rev",
+                "1",
+                "--link",
+                &format!("refines={ID}"),
+            ],
             &["annotate", ID, "--rev", "1", "--link", "elaborates=tag:x"],
             &["annotate", ID, "--rev", "1", "--link", &format!("{link}@2")],
             &[

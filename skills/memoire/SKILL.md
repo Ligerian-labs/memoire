@@ -64,7 +64,7 @@ Each memory, on its line or in recall's `memories`, has a `status`:
 Before you act on a remembered operational fact (a port, a path, a version, who owns what), check the live state.
 
 - Every memory has an `id` such as `mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8`. The verbs below take it.
-- The other nodes are tags (`tag:…`), cited evidence such as files (`ref:…`), what a memory is about (`ent:…`) and nodes of an imported code graph (`g:<graph>:…`, with its file and line). Two memories that cite one file meet on its `ref:` node.
+- The other nodes are tags (`tag:…`), cited evidence such as files (`ref:…`), what a memory is about (`ent:…`) and nodes of an imported code graph (`g:<graph>:…`, with its file and line). Two memories that cite one file meet on its `ref:` node, and a `locates` link goes from each to the file's node in the code graph.
 - A last line `Truncated: …` means the budget left nodes out. Raise `--budget` (default 2000) to read further. `--depth` is 1 to 4 hops, default 2. With `--json` the same answer is one object: `seeds`, `nodes`, `edges`, `truncated`.
 - Before you change a file or a component, run `memoire memory graph explain ref:deploy/README.md` with the file's path from the repository root, or with words of its name, or with a memory id. It prints, in the same form, the memories that cite it or are about it. `show` them first. Exit 5 with `no node … in this store's graph` means no memory points at it.
 - By default recall and `graph query` search the current git checkout's project scope and `global`. Recall's `scopes` lists what it searched.
@@ -118,7 +118,7 @@ Prefer improving an existing memory over adding a near-duplicate.
 
 ## Maintain the graph
 
-- When the repository has a graphify graph, run `memoire memory graph import graphify-out/graph.json --json` each time you rebuild it. It replaces the earlier import of the same name (the repository's name, or `--as NAME`) and links the memories that cite a file to that file's code. Links you declared to code the new graph no longer holds are removed. If it reports `located` 0 although memories cite the repository's files, the graph's file paths lack a leading directory: pass it with `--prefix DIR`. Exit 6 `memory_graph_conflict` means another agent started an import of the same graph: run yours again.
+- When the repository has a graphify graph, run `memoire memory graph import graphify-out/graph.json --json` each time you rebuild it. It replaces the earlier import of the same name (the repository's name, or `--as NAME`) and links this project's memories that cite a file to that file's code (`--any-scope` links the memories of every scope). Links you declared to code the new graph no longer holds are removed. If it reports `located` 0 although memories cite the repository's files, the graph's file paths lack a leading directory: pass it with `--prefix DIR`. Exit 6 `memory_graph_conflict` means another agent started an import of the same graph: run yours again.
 - When `memoire memory graph status --json` shows a backlog under `pending`, run `memoire memory graph extract --exec "claude -p --model haiku" --limit 20 --json` with a cheap model's command line (`codex exec` works too, and `MEMOIRE_EXTRACT_CMD` sets a default). It has that model name what each pending memory is about and relate it to others. memoire itself calls no model, and kills a command that has not answered after `--timeout` seconds (120 by default). It exits 1 `extract_failed` when some memories failed; run it again later for those.
 
 ## Share

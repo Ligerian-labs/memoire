@@ -4,6 +4,7 @@
 //! refusal back into the engine's [`Refusal`], so the CLI reports it as it
 //! reports one the engine made here.
 use super::backend::Gateway;
+use super::store::{Initialized, may_not_write};
 use crate::error::Error;
 use memoire_api::graph::{
     AnnotateRequest, ImportRequest, LinkInput, LinkRequest, RebuildRequest, UnlinkRequest,
@@ -103,25 +104,36 @@ impl Api<'_> {
     /// version now (the gateway's engine's), the version it had and its
     /// id. A current store is not written to, so a read-only key can run
     /// this; it reads the store as it is when an init is left to finish.
-    pub fn init(&self) -> Verb<(i64, i64, String)> {
+    pub fn init(&self) -> Verb<Initialized> {
         let client = &self.gateway.client;
+        let made = |done: memoire_api::memory::Initialized| Initialized {
+            version: done.schema_version,
+            from: done.migrated_from,
+            store_id: done.store_id,
+            pending: false,
+        };
         match self.answer(client.memory_store(self.db())) {
             // At its version, but an earlier init stopped before the end:
             // this one finishes, when the key may write.
-            Ok(store) if store.init_pending => match self.answer(client.memory_init(self.db())) {
-                Ok(done) => Ok((done.schema_version, done.migrated_from, done.store_id)),
-                Err(memoire_memory::Error::Backend(e)) if e.code() == "unauthorized" => {
-                    Ok((store.schema_version, store.schema_version, store.store_id))
+            Ok(store) => {
+                let found = |pending| Initialized {
+                    version: store.schema_version,
+                    from: store.schema_version,
+                    store_id: store.store_id.clone(),
+                    pending,
+                };
+                if !store.init_pending {
+                    return Ok(found(false));
                 }
-                Err(e) => Err(e),
-            },
-            Ok(store) => Ok((store.schema_version, store.schema_version, store.store_id)),
+                match self.answer(client.memory_init(self.db())) {
+                    Ok(done) => Ok(made(done)),
+                    Err(memoire_memory::Error::Backend(e)) if may_not_write(&e) => Ok(found(true)),
+                    Err(e) => Err(e),
+                }
+            }
             Err(memoire_memory::Error::Refused(
                 Refusal::NotInitialized | Refusal::SchemaOlder { .. },
-            )) => {
-                let done = self.answer(client.memory_init(self.db()))?;
-                Ok((done.schema_version, done.migrated_from, done.store_id))
-            }
+            )) => Ok(made(self.answer(client.memory_init(self.db()))?)),
             Err(e) => Err(e),
         }
     }
@@ -405,6 +417,7 @@ impl Api<'_> {
         let body = ImportRequest {
             graph: part.graph,
             reset: part.reset,
+            scope: part.scope,
             generation: part.generation,
             nodes: part.nodes,
             edges: part.edges,

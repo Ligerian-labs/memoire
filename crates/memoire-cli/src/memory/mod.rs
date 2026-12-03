@@ -14,6 +14,7 @@ pub mod backend;
 pub mod cursor;
 pub mod extract;
 pub mod graph;
+pub mod graph_json;
 pub mod graphify;
 pub mod render;
 pub mod scope;
@@ -220,7 +221,7 @@ fn init(ctx: &Context<'_>, args: &MemoryInitArgs) -> Result<()> {
             crate::output::kind(database)
         ));
     }
-    let (schema_version, migrated_from, store_id) = ctx.store.init().map_err(|e| match e {
+    let found = ctx.store.init().map_err(|e| match e {
         e if database.is_none() && e.code() == "database_not_found" => Error::local(
             "database_not_found",
             exit::NOT_FOUND,
@@ -231,22 +232,26 @@ fn init(ctx: &Context<'_>, args: &MemoryInitArgs) -> Result<()> {
         .with("status", 404),
         e => e,
     })?;
+    if found.pending {
+        ctx.out.note(
+            "note: the links of the memories written before the graph are not all computed yet; run `memoire memory init` with a key that may write",
+        );
+    }
     if ctx.out.json {
-        return ctx.out.json(&json!({
+        let mut value = json!({
             "database": database,
             "created": created,
-            "schema_version": schema_version,
-            "migrated_from": migrated_from,
-            "store_id": store_id,
-        }));
+            "schema_version": found.version,
+            "migrated_from": found.from,
+            "store_id": found.store_id,
+        });
+        if found.pending {
+            value["init_pending"] = json!(true);
+        }
+        return ctx.out.json(&value);
     }
-    ctx.out.line(&render::init(
-        database.as_ref(),
-        created,
-        schema_version,
-        migrated_from,
-        &store_id,
-    ))
+    ctx.out
+        .line(&render::init(database.as_ref(), created, &found))
 }
 
 /// The body from `--body`, `--body-file FILE` or `--body-file -`.

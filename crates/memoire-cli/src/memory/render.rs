@@ -1,5 +1,6 @@
 //! What the memory verbs print for people: one compact screen, the same
 //! tables and field blocks as the rest of the CLI. JSON is the verbs' own.
+use super::store::Initialized;
 use crate::output::{database_block, table};
 use memoire_api::Database;
 use memoire_memory::graph::{
@@ -55,19 +56,16 @@ fn list(items: &[String]) -> String {
 /// `init`: the database, then the store.
 /// `init`; without `database` (a key that may not read the catalog), the
 /// store alone.
-pub fn init(
-    database: Option<&Database>,
-    created: bool,
-    version: i64,
-    migrated_from: i64,
-    store_id: &str,
-) -> String {
-    let store = if migrated_from == version {
+pub fn init(database: Option<&Database>, created: bool, found: &Initialized) -> String {
+    let version = found.version;
+    let store = if found.pending {
+        format!("schema {version}, init not finished")
+    } else if found.from == version {
         format!("schema {version}, up to date")
     } else {
-        format!("schema {version}, migrated from {migrated_from}")
+        format!("schema {version}, migrated from {}", found.from)
     };
-    let store = format!("{:<15}  {store} ({store_id})", "memory store");
+    let store = format!("{:<15}  {store} ({})", "memory store", found.store_id);
     match database {
         Some(database) => format!(
             "{}\n{:<15}  {}\n{store}",
@@ -388,7 +386,8 @@ pub fn path(path: &GraphPath, max_depth: i64) -> String {
 }
 
 /// `graph status`: the memories, the store's own nodes, the edges by
-/// origin, then one line per imported graph.
+/// origin, then one line per imported graph, with the scope it was
+/// imported for when it has one.
 pub fn graph_status(status: &GraphStatus) -> String {
     let mut fields = vec![
         (
@@ -415,10 +414,14 @@ pub fn graph_status(status: &GraphStatus) -> String {
             || "import under way".to_owned(),
             |at| format!("imported {at}"),
         );
+        let scope = graph
+            .scope
+            .as_ref()
+            .map_or_else(String::new, |scope| format!(" [{scope}]"));
         (
             "graph",
             format!(
-                "{}: nodes {}, edges {}, {imported}",
+                "{}{scope}: nodes {}, edges {}, {imported}",
                 graph.name, graph.nodes, graph.edges
             ),
         )
@@ -691,12 +694,14 @@ mod tests {
                     nodes: 40,
                     edges: 120,
                     imported_at: Some("2026-11-19T10:00:00.000Z".into()),
+                    scope: Some("project:github.com/acme/app".into()),
                 },
                 GraphInfo {
                     name: "web".into(),
                     nodes: 7,
                     edges: 0,
                     imported_at: None,
+                    scope: None,
                 },
             ],
         };
@@ -705,7 +710,7 @@ mod tests {
             "memories  12, pending 3\n\
              nodes     tags 4, refs 5, entities 2\n\
              edges     declared 1, derived 20, model 6, imported 120\n\
-             graph     app: nodes 40, edges 120, imported 2026-11-19T10:00:00.000Z\n\
+             graph     app [project:github.com/acme/app]: nodes 40, edges 120, imported 2026-11-19T10:00:00.000Z\n\
              graph     web: nodes 7, edges 0, import under way"
         );
     }

@@ -4,6 +4,8 @@
 //! (`pending`, `annotate`, `extract`). The graph is the engine's; this
 //! module reads and writes the files and prints.
 use super::extract::{self, Answer};
+use super::graph_json::Export;
+use super::graphify::Dropped;
 use super::{Context, export_file, graphify, keep_export, read_text, render};
 use crate::cli::{AnnotateArgs, GraphCommand, GraphQueryArgs};
 use crate::config::io_error;
@@ -14,7 +16,6 @@ use memoire_memory::graph::walk::{Explain, Query};
 use memoire_memory::graph::{ImportNode, Imported, Subgraph};
 use memoire_memory::model::{Memory, Status};
 use serde_json::json;
-use std::io::Write as _;
 use std::path::Path;
 
 pub fn run(ctx: &Context<'_>, command: GraphCommand) -> Result<()> {
@@ -51,7 +52,21 @@ pub fn run(ctx: &Context<'_>, command: GraphCommand) -> Result<()> {
             }
             ctx.out.line(&render::path(&path, max_depth))
         }
-        GraphCommand::Import { file, name, prefix } => import(ctx, &file, name, prefix),
+        GraphCommand::Import {
+            file,
+            name,
+            prefix,
+            scope,
+            any_scope,
+        } => {
+            // The scope `remember` writes to by default, when none is said.
+            let scope = match (scope, any_scope) {
+                (Some(scope), _) => Some(scope),
+                (None, true) => None,
+                (None, false) => super::project_scope(),
+            };
+            import(ctx, &file, name, prefix, scope)
+        }
         GraphCommand::Remove { name } => remove(ctx, name),
         GraphCommand::Export { scopes, output } => export(ctx, &scopes, &output),
         GraphCommand::Rebuild => rebuild(ctx),
@@ -107,20 +122,21 @@ fn default_name() -> Result<String> {
 /// `file`, when nothing says: the one graphify dropped
 /// ([`graphify::dropped_directory`]), after the path of graphify's
 /// directory in its git checkout, since memories cite files from the
-/// checkout's top. Empty when the files are not found beside the graph.
-fn found_prefix(file: &Path, nodes: &[ImportNode]) -> String {
-    let found = || {
-        let file = file.canonicalize().ok()?;
-        let base = graphify::base(&file)?;
-        let dropped = graphify::dropped_directory(base, nodes)?;
-        let above = super::scope::path_in_checkout(base).unwrap_or_default();
-        let parts: Vec<&str> = [above.as_str(), dropped.as_str()]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect();
-        Some(parts.join("/"))
+/// checkout's top. `None` when the graph's files are not found around it.
+fn found_prefix(file: &Path, nodes: &[ImportNode]) -> Option<String> {
+    let file = file.canonicalize().ok()?;
+    let base = graphify::base(&file)?;
+    let dropped = match graphify::dropped_directory(base, nodes) {
+        Dropped::Under(directory) => directory,
+        Dropped::NotFound => return None,
+        Dropped::NoFiles => return Some(String::new()),
     };
-    found().unwrap_or_default()
+    let above = super::scope::path_in_checkout(base).unwrap_or_default();
+    let parts: Vec<&str> = [above.as_str(), dropped.as_str()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect();
+    Some(parts.join("/"))
 }
 
 /// A part of an import that failed after the first: the store holds a
@@ -135,7 +151,8 @@ fn partial(graph: &str, part: usize, parts: usize, cause: Error) -> Error {
         "graph_import_partial",
         cause.exit_code(),
         format!(
-            "part {part} of {parts} of the import failed ({}); the graph {graph} is left partial,              `graph status` says \"import under way\": import it again",
+            "part {part} of {parts} of the import failed ({}); the graph {graph} is left partial, \
+             `graph status` says \"import under way\": import it again",
             cause.message()
         ),
     )
@@ -157,6 +174,7 @@ fn import(
     file: &Path,
     name: Option<String>,
     prefix: Option<String>,
+    scope: Option<String>,
 ) -> Result<()> {
     let name = match name {
         Some(name) => name,
@@ -170,12 +188,18 @@ fn import(
             format!("{}: {why}", file.display()),
         )
     })?;
-    let prefix = prefix.unwrap_or_else(|| found_prefix(file, &graph.nodes));
+    let found = match prefix {
+        Some(given) => Some(given),
+        None => found_prefix(file, &graph.nodes),
+    };
+    let prefix = found.clone().unwrap_or_default();
     if !prefix.is_empty() {
         graphify::put_under(&mut graph.nodes, &prefix);
     }
     let (skipped_nodes, skipped_edges) = (graph.skipped_nodes, graph.skipped_edges);
     let mut parts = graphify::parts(&name, graph.nodes, graph.edges);
+    // A graph's scope is its import's, said when it starts.
+    parts[0].scope = scope.clone();
     for part in &parts {
         ctx.store.check_import(&ctx.labels, part)?;
     }
@@ -191,10 +215,20 @@ fn import(
         })?);
     }
     let imported = imported.expect("a graph is one part at least");
+    if found.is_none() {
+        // Said once the graph is stored: a failure is reported alone.
+        ctx.out.note(&format!(
+            "note: the files the graph names were not found around {}, so memories that cite paths may not reach it; --prefix DIR says where they are",
+            file.display()
+        ));
+    }
     if ctx.out.json {
         let mut value = serde_json::to_value(&imported).expect("counts serialize");
         value["skipped_nodes"] = json!(skipped_nodes);
         value["skipped_edges"] = json!(skipped_edges);
+        if let Some(scope) = &scope {
+            value["scope"] = json!(scope);
+        }
         if !prefix.is_empty() {
             value["prefix"] = json!(prefix);
         }
@@ -204,6 +238,9 @@ fn import(
         "Imported graph {}: nodes {}, edges {}, located {}; skipped: nodes {skipped_nodes}, edges {skipped_edges}",
         imported.graph, imported.nodes, imported.edges, imported.located
     );
+    if let Some(scope) = &scope {
+        line.push_str(&format!("; for {scope}"));
+    }
     if !prefix.is_empty() {
         line.push_str(&format!("; source files under {prefix}/"));
     }
@@ -229,53 +266,66 @@ fn remove(ctx: &Context<'_>, name: String) -> Result<()> {
     ctx.out.line(&format!("Removed graph {}", removed.graph))
 }
 
-/// Every page of a list the store gives a page at a time.
-fn every<T>(mut page: impl FnMut(i64) -> Result<(Vec<T>, Option<i64>)>) -> Result<Vec<T>> {
-    let (mut all, mut after) = (Vec::new(), 0);
+/// Gives `take` every item of a list the store gives a page at a time.
+fn each<T>(
+    mut page: impl FnMut(i64) -> Result<(Vec<T>, Option<i64>)>,
+    mut take: impl FnMut(T),
+) -> Result<()> {
+    let mut after = 0;
     loop {
         let (items, next) = page(after)?;
-        all.extend(items);
+        items.into_iter().for_each(&mut take);
         match next {
             Some(next) => after = next,
-            None => return Ok(all),
+            None => return Ok(()),
         }
     }
 }
 
 /// `graph export`: graphify's `graph.json` of the memories recall finds
 /// in `scopes` (all when empty), the stored nodes and the stored edges
-/// between what is written ([`graphify::document`]). Written as `export`
-/// writes its file: a private temporary file beside the target, renamed
-/// over it once complete.
+/// between what is written ([`Export`]). Each page is reduced to what the
+/// file says of it as it arrives, and the file is written item by item,
+/// as `export` writes its own: to a private temporary file beside the
+/// target, renamed over it once complete.
 fn export(ctx: &Context<'_>, scopes: &[String], path: &Path) -> Result<()> {
     let scopes = (!scopes.is_empty()).then_some(scopes);
+    let mut export = Export::new(scopes.is_some());
     // The stored nodes first: a graph route, so a gateway without them is
     // found out before a memory route settles this command on the API.
-    let nodes = every(|after| ctx.store.nodes_page(after))?;
-    let memories: Vec<Memory> = every(|after| {
-        let page = ctx.store.export_page(scopes, after)?;
-        Ok((page.memories, page.next))
-    })?
-    .into_iter()
-    .filter(|memory| Status::RECALLED.contains(&memory.status))
-    .collect();
-    let edges = every(|after| ctx.store.edges_page(after))?;
-    let document = graphify::document(&memories, &nodes, &edges, scopes.is_some());
-    let (nodes, links) = (
-        document["nodes"].as_array().map_or(0, Vec::len),
-        document["links"].as_array().map_or(0, Vec::len),
-    );
+    each(
+        |after| ctx.store.nodes_page(after),
+        |node| export.node(node),
+    )?;
+    each(
+        |after| {
+            let page = ctx.store.export_page(scopes, after)?;
+            Ok((page.memories, page.next))
+        },
+        |memory: Memory| {
+            if Status::RECALLED.contains(&memory.status) {
+                export.memory(memory);
+            }
+        },
+    )?;
+    each(
+        |after| ctx.store.edges_page(after),
+        |edge| export.edge(&edge),
+    )?;
     let mut file = export_file(path)?;
-    file.write_all(format!("{document}\n").as_bytes())
+    let written = export
+        .write(std::io::BufWriter::new(&mut file))
         .map_err(|e| io_error(path, &e))?;
     keep_export(file, path)?;
     if ctx.out.json {
-        return ctx
-            .out
-            .json(&json!({"file": path.display().to_string(), "nodes": nodes, "links": links}));
+        return ctx.out.json(&json!({
+            "file": path.display().to_string(), "nodes": written.nodes, "links": written.links,
+        }));
     }
     ctx.out.line(&format!(
-        "Exported nodes {nodes}, links {links} to {}",
+        "Exported nodes {}, links {} to {}",
+        written.nodes,
+        written.links,
         path.display()
     ))
 }

@@ -857,8 +857,9 @@ Write. Declares an edge from memory `{id}`.
 `to` (required) is a node id other than `{id}`. A memory must be in the
 store and not forgotten, and a `g:` node must be in the store. A `tag:`,
 `ref:` or `ent:` node is created when it is missing, labelled by its id
-without the prefix, and a `ref:` node gets its `locates` edges in the same
-write. A `ref:` id is cut as a citation is: `ref:src/a.rs:12` is stored, and
+without the prefix, and a link to a `ref:` node gives the memory its
+`locates` edges to the imported files that text names, in the same write. A
+`ref:` id is cut as a citation is: `ref:src/a.rs:12` is stored, and
 answered, as `ref:src/a.rs`. `relation` is required. `note` is optional: one
 line, trimmed, 1 to 240 characters. The same `{id}`, `to` and `relation`
 again replace the note and the writer. The write checks the far end again: a
@@ -881,7 +882,8 @@ Errors: `memory_not_found`, `memory_node_not_found`, `memory_not_current`
 
 Write. `to` (required, a node id) and `relation` (optional). Removes the
 declared edges from `{id}` to `to`, those of `relation` only when it is
-given. Edges of the other origins stay. Answers `200`:
+given. Edges of the other origins stay, except that removing a link to a
+`ref:` node computes the memory's `locates` edges again. Answers `200`:
 
 ```json
 {"removed": 1}
@@ -910,11 +912,17 @@ named by the memory itself: every word of its name must be a word of the
 memory's title or body, whatever the case, else the route fails
 `validation_failed` at `/entities/N` with `not_allowed`. A name taken from
 another memory, a candidate for example, would stay on this one after that
-memory is purged. `links` holds at most 12 links to other memories, each
-with `to` (a memory id other than `{id}`), `relation` and an optional
-`score` from 0 to 1, default 0.7. A link whose `to` the store does not hold,
-or has forgotten, is dropped without an error. Both lists may be empty: the
-memory then counts as read and has no model edge. Answers `200`:
+memory is purged. The words must stand in the title, or in the body, next to
+each other and in that order, with a plural `s` folded. `links` holds at
+most 12 links to other memories, each with `to` (a memory id other than
+`{id}`), `relation` and an optional `score` from 0 to 1, default 0.7.
+`relation` must be one of `depends_on`, `elaborates`, `contradicts`,
+`same_topic`, `example_of` and `caused_by`, else the route fails at
+`/links/N/relation` with `not_allowed`: nothing a model read beside the
+memory may travel in a relation of its own making. A declared link's
+relation stays free. A link whose `to` the store does not hold, or has
+forgotten, is dropped without an error. Both lists may be empty: the memory
+then counts as read and has no model edge. Answers `200`:
 
 ```json
 {"id": "mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8", "rev": 2, "edges": 3}
@@ -936,15 +944,18 @@ Read. No parameter. What the graph holds. Answers `200`:
 {"memories": 42, "pending": 3, "tags": 11, "refs": 27, "entities": 19,
  "declared": 8, "derived": 96, "model": 61, "imported": 1840,
  "graphs": [{"name": "widgets", "nodes": 912, "edges": 1840,
-             "imported_at": "2026-11-19T10:00:00.000Z"}]}
+             "imported_at": "2026-11-19T10:00:00.000Z",
+             "scope": "project:github.com/acme/widgets"}]}
 ```
 
 `memories` counts the `inferred`, `confirmed` and `disputed` memories and
 `pending` those of them that no annotation covers at their current text.
 `tags`, `refs` and `entities` count nodes, and `declared`, `derived`,
 `model` and `imported` count edges by origin. `graphs` lists the imported
-graphs by name, each with its nodes and its imported edges. `imported_at`
-is `null` from a part with `reset` until a part with `done`.
+graphs by name, each with its nodes and its imported edges, one whose
+import started and holds no node yet included. `imported_at` is `null` from
+a part with `reset` until a part with `done`. `scope` is the project scope
+the graph was imported for, absent when it has none.
 
 ### `GET {name}/memory/graph/query`
 
@@ -969,13 +980,13 @@ explain. Answers `200` with what the traversal reached:
             "label": "Widgets deploys fail with a timeout unless the VPN is connected",
             "kind": "pitfall", "status": "confirmed",
             "scope": "project:github.com/acme/widgets", "depth": 0},
-           {"id": "ref:deploy/README.md", "sort": "ref", "label": "deploy/README.md", "depth": 1},
            {"id": "g:widgets:deploy_readme_md", "sort": "graph", "label": "README.md",
-            "source_file": "deploy/README.md", "source_location": "L1", "depth": 2}],
- "edges": [{"src": "mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8", "dst": "ref:deploy/README.md",
-            "relation": "cites", "origin": "derived", "score": 0.7},
-           {"src": "ref:deploy/README.md", "dst": "g:widgets:deploy_readme_md",
-            "relation": "locates", "origin": "derived", "score": 1.0}],
+            "source_file": "deploy/README.md", "source_location": "L1", "depth": 1},
+           {"id": "ref:deploy/README.md", "sort": "ref", "label": "deploy/README.md", "depth": 1}],
+ "edges": [{"src": "mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8", "dst": "g:widgets:deploy_readme_md",
+            "relation": "locates", "origin": "derived", "score": 1.0},
+           {"src": "mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8", "dst": "ref:deploy/README.md",
+            "relation": "cites", "origin": "derived", "score": 0.7}],
  "truncated": false}
 ```
 
@@ -1032,9 +1043,11 @@ the edge of each hop in order, each in its stored direction. Without a path
 within `max_depth`, the route still answers `200`, with `found` `false` and
 both lists empty. A search that read 200 000 edges or reached 20 000 nodes,
 both sides together, without joining gives up and adds `"exhausted": true`
-to that answer: a path may exist that it did not find. The member is absent
-when `false`. `from` equal to `to` is found, with one node and no edge.
-Errors: `memory_not_found`, `memory_node_not_found`.
+to that answer: a path may exist that it did not find. When the two sides
+have not joined and neither has a hop left within `max_depth`, the answer is
+`found` `false` without `exhausted`, however many nodes the search reached.
+The member is absent when `false`. `from` equal to `to` is found, with one
+node and no edge. Errors: `memory_not_found`, `memory_node_not_found`.
 
 ### `POST {name}/memory/graph/import`
 
@@ -1057,10 +1070,11 @@ these requests.
 | --- | --- |
 | `graph` | Required. The graph's name in the store, with the syntax of a tag. Its nodes are stored as `g:<graph>:<id>`. |
 | `reset` | Default `false`. Removes first what the store holds under the name: its nodes, its edges, the `locates` edges into them and the record of its import. Starts a new import of the graph, whose `generation` the route answers. |
+| `scope` | With `reset` only: the project scope the graph is of. Its files are then connected to the citations of that scope's memories only, since a relative path such as `src/lib.rs` names a different file in every repository. Without it, to those of every scope. |
 | `generation` | Required on every part without `reset`: the `generation` that the part with `reset` answered. Ignored with `reset`. One line of at most 64 characters. |
 | `nodes` | At most 1 000. `id` and `label` are required, 1 to 200 characters each. `file_type` (32 characters), `source_file` (500), `source_location` (64) and `community` (an integer) are optional. No control character anywhere. |
 | `edges` | At most 2 000. `source` and `target` (node ids of the graph, without the prefix) and `relation` are required. `confidence` is `EXTRACTED`, `INFERRED` or `AMBIGUOUS`. `score` is 0 to 1; without it the edge gets 1.0, 0.6 or 0.3 for those three words, and 1.0 without a `confidence`. |
-| `done` | Default `false`. The graph is whole. Removes the graph's edges whose `source` or `target` the graph does not hold, and the edges of memories that end on a `g:<graph>:…` node the graph no longer holds. Then writes the `locates` edges from the files memories cite to the graph's file nodes, and records when the import finished and who sent it, provided the graph holds a node. |
+| `done` | Default `false`. The graph is whole. Removes the graph's edges whose `source` or `target` the graph does not hold, and the edges of memories that end on a `g:<graph>:…` node the graph no longer holds. Then writes the `locates` edges from the memories that cite its files to the graph's file nodes, and records when the import finished and who sent it, provided the graph holds a node. |
 
 A graph larger than one request travels as several: the first with
 `reset`, the others with the `generation` it answered, the last with
@@ -1070,14 +1084,15 @@ stored. `{"graph": "widgets", "reset": true, "done": true}` without nodes
 removes the graph, the links of memories to its nodes included, and leaves
 no record of it.
 
-A part without `reset` and without `generation` fails `validation_failed`
-at `/generation` (`required`). A part whose `generation` is no longer the
-graph's answers `409 memory_graph_conflict` with `data.graph` and writes
-nothing: another `reset` replaced that import, or the import already
-finished with `done`. So two clients that import one name at once cannot
-leave a mix: the one that lost starts again with `reset`. An import that
-stops before `done` leaves the graph partial, with `imported_at` `null`,
-until it is imported again.
+A part without `reset` and without `generation` fails `validation_failed` at
+`/generation` (`required`). A `scope` on a part without `reset` fails at
+`/scope` with `not_allowed`, and a malformed one with `invalid`. A part
+whose `generation` is no longer the graph's answers `409
+memory_graph_conflict` with `data.graph` and writes nothing: another `reset`
+replaced that import, or the import already finished with `done`. So two
+clients that import one name at once cannot leave a mix: the one that lost
+starts again with `reset`. An import that stops before `done` leaves the
+graph partial, with `imported_at` `null`, until it is imported again.
 
 Answers `200` with what the store holds of the graph after this part:
 
@@ -1087,7 +1102,8 @@ Answers `200` with what the store holds of the graph after this part:
 ```
 
 `generation` names the import under way and is absent once `done`. `located`
-counts the `locates` edges into the graph, `0` before `done`. Errors:
+counts the `locates` edges into the graph, one for each memory and file,
+`0` before `done`. Errors:
 `memory_graph_conflict`, `memory_secret_detected` (field `graph`, `nodes` or
 `edges`: the name, or a node's `id`, `label`, `file_type`, `source_file` or
 `source_location`, or an edge's `source`, `target` or `relation` looks like
@@ -1124,7 +1140,8 @@ Read. The stored edges of every origin, paged as the nodes are. Answers
 ```
 
 `confidence` is set on an imported edge that gave one. `graph` names the
-imported graph of an imported edge and of a `locates` edge. An edge is
+imported graph of an imported edge and of a `locates` edge, which goes
+from a memory to a file node. An edge is
 listed whatever the status of the memories at its ends, so a client that
 draws the graph filters on the memories it exported.
 
@@ -1133,8 +1150,10 @@ draws the graph filters on the memories it exported.
 Write. No body, or `{"after": 0}`. Computes again the derived edges of one
 page of at most 50 memories, in creation order after `after`, forgotten
 memories excepted. The page is written in as many transactions as its size
-asks for, about 150 KB of derived edges each, and the last one of the last
-page removes the nodes left without an edge. A memory revised while the
+asks for, about 150 KB of derived edges each. Each one replaces the derived
+edges of its memories, writes their `locates` edges and removes the nodes
+left without an edge, and writes neither node nor edge for a memory that
+was revised or purged since the page was read. A memory revised while the
 page runs is left to its own revision, which wrote its edges. Answers
 `200`:
 
@@ -1179,6 +1198,7 @@ title best. This is the one graph route that returns bodies.
 | `note` | one line, 1 to 240 characters | `memory_too_large`; empty or several lines `invalid` |
 | `links` of remember, `entities` and `links` of annotate | 12 each | `memory_too_large` |
 | an entity name | 80 characters | `validation_failed`, `invalid` |
+| the relation of an annotation's link | one of `depends_on`, `elaborates`, `contradicts`, `same_topic`, `example_of`, `caused_by` | `validation_failed`, `not_allowed` |
 | `nodes` and `edges` of one import request | 1 000 and 2 000 | `memory_too_large` |
 | `generation` of an import part | the import under way | `memory_graph_conflict` |
 | `limit` of nodes and edges | 1 000 | `validation_failed`, `out_of_range` |
