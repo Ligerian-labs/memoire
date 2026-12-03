@@ -248,7 +248,9 @@ pub enum Located<'a> {
 /// Adds the `locates` edges from memories to the imported nodes that
 /// stand for the files they cite, by evidence or by a declared link to a
 /// `ref:` node. The cited text and the node are found by file name
-/// through an index, then compared as paths. A graph imported for a
+/// through an index, then compared as paths. Any edge from the memory
+/// to a `ref:` node counts, whatever its relation: the generated
+/// `locates` edges end on imported nodes and are never among them. A graph imported for a
 /// project scope takes the citations of that scope's memories only:
 /// `src/lib.rs` is a different file in every repository.
 pub fn locate(batch: &mut Batch, which: Located<'_>) -> usize {
@@ -265,7 +267,7 @@ pub fn locate(batch: &mut Batch, which: Located<'_>) -> usize {
                  JOIN memoire_memory_memories m ON m.id = json_extract(s.value, '$.id') \
                    AND (json_extract(s.value, '$.rev') IS NULL \
                         OR m.rev = json_extract(s.value, '$.rev')) \
-                 JOIN memoire_memory_edges e ON e.src = m.id AND e.relation <> '{LOCATES}' \
+                 JOIN memoire_memory_edges e ON e.src = m.id \
                  JOIN memoire_memory_nodes r ON r.id = e.dst AND r.sort = 'ref' \
                  JOIN memoire_memory_nodes n \
                    ON n.anchor = 1 AND n.file_name = r.file_name AND {SAME_FILE} \
@@ -278,7 +280,7 @@ pub fn locate(batch: &mut Batch, which: Located<'_>) -> usize {
                 "{insert} FROM memoire_memory_nodes n \
                  JOIN memoire_memory_nodes r \
                    ON r.sort = 'ref' AND r.file_name = n.file_name AND {SAME_FILE} \
-                 JOIN memoire_memory_edges e ON e.dst = r.id AND e.relation <> '{LOCATES}' \
+                 JOIN memoire_memory_edges e ON e.dst = r.id \
                  JOIN memoire_memory_memories m ON m.id = e.src \
                  WHERE n.anchor = 1 AND n.graph = ?1 AND {same_project}"
             ),

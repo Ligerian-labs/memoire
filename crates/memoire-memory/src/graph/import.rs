@@ -41,6 +41,9 @@ pub struct Import {
     pub generation: Option<String>,
     /// With `reset`, the project scope the graph is of.
     pub scope: Option<String>,
+    /// With `reset`, replace a graph of that name imported for another
+    /// scope.
+    pub replace: bool,
     pub nodes: Vec<ImportNode>,
     pub edges: Vec<ImportEdge>,
     pub done: bool,
@@ -181,13 +184,29 @@ pub async fn import<B: Backend>(
             return Err(model::invalid_field("/scope", "not_allowed").into());
         }
     }
+    if part.replace && !part.reset {
+        return Err(model::invalid_field("/replace", "not_allowed").into());
+    }
     let author = labels.actor(backend).await?;
 
     let mut batch = Batch::new();
     batch.timeout_ms(IMPORT_TIMEOUT_MS);
     let name = || vec![text(&graph)];
     let mut guarded = None;
+    let mut owned = None;
     if part.reset {
+        if !part.replace {
+            // The guard: a row without a value, so a refused insert, when
+            // the name is held by a graph of another scope. `IS NOT`
+            // compares a missing scope too.
+            owned = Some(batch.push(
+                "INSERT INTO memoire_memory_meta (key, value) \
+                 SELECT 'graph_guard', NULL WHERE EXISTS ( \
+                   SELECT 1 FROM memoire_memory_meta WHERE key = 'graph:' || ?1 \
+                     AND json_extract(value, '$.scope') IS NOT ?2)",
+                vec![text(&graph), store::opt_text(part.scope.as_deref())],
+            ));
+        }
         batch.push("DELETE FROM memoire_memory_edges WHERE graph = ?1", name());
         batch.push("DELETE FROM memoire_memory_nodes WHERE graph = ?1", name());
         batch.push(
@@ -312,6 +331,22 @@ pub async fn import<B: Backend>(
         Ok(results) => results,
         Err(e) if guarded.is_some_and(|index| store::guard_failed(&e, index)) => {
             return Err(Refusal::GraphConflict { graph }.into());
+        }
+        Err(e) if owned.is_some_and(|index| store::guard_failed(&e, index)) => {
+            // Whose it is, for the refusal; gone meanwhile, the next try
+            // passes.
+            let mut batch = Batch::new();
+            let index = batch.push(
+                "SELECT json_extract(value, '$.scope') AS scope FROM memoire_memory_meta \
+                 WHERE key = 'graph:' || ?1",
+                name(),
+            );
+            let results = store.read(batch).await?;
+            let scope = match store::rows(&results[index]).next() {
+                Some(row) => row.opt_text("scope")?,
+                None => None,
+            };
+            return Err(Refusal::GraphOwned { graph, scope }.into());
         }
         Err(e) => return Err(e),
     };

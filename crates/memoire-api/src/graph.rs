@@ -329,6 +329,12 @@ pub struct ImportRequest {
     /// answered. Required on every part without `reset`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generation: Option<String>,
+    /// With `reset`: take the name over from a graph imported for another
+    /// scope, which is otherwise refused: two repositories of one name
+    /// would replace each other's graph, and a link declared to a node of
+    /// one would land in the other's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replace: bool,
     /// With `reset`: the project scope the graph is of. Its files are then
     /// connected to the citations of that scope's memories only. Without,
     /// to those of every scope.

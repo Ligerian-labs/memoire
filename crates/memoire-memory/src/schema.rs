@@ -84,8 +84,10 @@ pub const MIGRATIONS: &[&[&str]] = &[&[
     // segment of their paths.
     "CREATE INDEX memoire_memory_nodes_anchor ON memoire_memory_nodes (file_name) WHERE anchor = 1",
     "CREATE INDEX memoire_memory_nodes_cited ON memoire_memory_nodes (file_name) WHERE sort = 'ref'",
+    // AUTOINCREMENT: an edge's `seq` is never given again, so a read that
+    // names an edge by it never finds another one in its place.
     "CREATE TABLE memoire_memory_edges (
-  seq INTEGER PRIMARY KEY,
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
   src TEXT NOT NULL, dst TEXT NOT NULL, relation TEXT NOT NULL,
   origin TEXT NOT NULL CHECK (origin IN ('declared','derived','model','imported')),
   score REAL NOT NULL, confidence TEXT, graph TEXT, note TEXT,

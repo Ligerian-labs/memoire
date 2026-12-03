@@ -19,6 +19,8 @@ struct Db {
     principal: &'static str,
     /// SQL another client commits just before the next write batch.
     before_write: std::cell::RefCell<Option<String>>,
+    /// SQL another client commits after this many more batches.
+    after_batches: std::cell::RefCell<Option<(usize, String)>>,
 }
 
 #[derive(Debug)]
@@ -72,6 +74,20 @@ impl Backend for Db {
         {
             self.conn.execute_batch(&sql).unwrap();
         }
+        let due = {
+            let mut waiting = self.after_batches.borrow_mut();
+            match waiting.as_mut() {
+                Some((0, _)) => waiting.take().map(|(_, sql)| sql),
+                Some((left, _)) => {
+                    *left -= 1;
+                    None
+                }
+                None => None,
+            }
+        };
+        if let Some(sql) = due {
+            self.conn.execute_batch(&sql).unwrap();
+        }
         self.conn.execute_batch("BEGIN").unwrap();
         let mut results = Vec::new();
         for (i, statement) in statements.iter().enumerate() {
@@ -98,6 +114,7 @@ impl Db {
             conn: Connection::open_in_memory().unwrap(),
             principal: "key_a",
             before_write: None.into(),
+            after_batches: None.into(),
         };
         assert_eq!(ready(schema::migrate(&db)).unwrap(), 0);
         db
@@ -873,6 +890,7 @@ fn app_graph() -> Import {
         reset: true,
         generation: None,
         scope: None,
+        replace: false,
         nodes: vec![
             import_node(
                 "snapshot_rs",
@@ -1353,6 +1371,7 @@ fn a_store_from_before_the_graph_gets_its_derived_edges() {
         conn: Connection::open_in_memory().unwrap(),
         principal: "key_a",
         before_write: None.into(),
+        after_batches: None.into(),
     };
     // Version 1, as the previous engine left it, with one memory.
     for sql in schema::MIGRATIONS[0] {
@@ -1789,6 +1808,77 @@ fn a_graph_of_one_project_takes_that_projects_citations_only() {
     );
     ready(links::unlink(&db, &labels(), &bare, "ref:src/lib.rs", None)).unwrap();
     assert!(located(&bare).is_empty());
+    // A link to a cited text counts whatever its relation is called.
+    ready(links::link(
+        &db,
+        &labels(),
+        &bare,
+        &link("ref:src/lib.rs", "locates", None),
+    ))
+    .unwrap();
+    assert_eq!(located(&bare).len(), 2);
+    // Words find the code of the scopes asked for, and code of no scope.
+    let seeds = |scope: &str| {
+        let scopes = vec![scope.to_owned()];
+        ready(walk::query(
+            &db,
+            Query {
+                query: "lib.rs",
+                scopes: Some(&scopes),
+                seeds: 6,
+                depth: 1,
+                budget: 2_000,
+            },
+        ))
+        .unwrap()
+        .seeds
+    };
+    let found = seeds(console);
+    assert!(found.contains(&"g:console:lib".to_owned()), "{found:?}");
+    assert!(found.contains(&"g:shared:lib".to_owned()), "{found:?}");
+    assert!(!found.contains(&"g:widget:lib".to_owned()), "{found:?}");
+    // Another repository of the same name does not take a graph's place
+    // unless it asks to: a link declared to a node of the first would
+    // land in the second's code.
+    let taken = ready(import::import(
+        &db,
+        &labels(),
+        file("widget", Some(console)),
+    ));
+    assert_eq!(
+        refusal(taken),
+        Refusal::GraphOwned {
+            graph: "widget".into(),
+            scope: Some(widget.into())
+        }
+    );
+    assert_eq!(
+        located(&in_widget),
+        ["locates g:shared:lib", "locates g:widget:lib"]
+    );
+    let unscoped = ready(import::import(&db, &labels(), file("widget", None)));
+    assert_eq!(refusal(unscoped).code(), "memory_graph_owned");
+    let replaced = ready(import::import(
+        &db,
+        &labels(),
+        Import {
+            replace: true,
+            ..file("widget", Some(console))
+        },
+    ))
+    .unwrap();
+    assert_eq!(replaced.located, 1);
+    assert_eq!(located(&in_widget), ["locates g:shared:lib"]);
+    let misplaced = Import {
+        graph: "shared".into(),
+        replace: true,
+        generation: Some("x".into()),
+        ..Import::default()
+    };
+    assert_eq!(
+        refusal(ready(import::import(&db, &labels(), misplaced))).detail(),
+        Some(("/replace".into(), "not_allowed"))
+    );
     // An import that started and holds no node yet is listed, under way.
     let open = ready(import::import(
         &db,
@@ -1847,6 +1937,40 @@ fn a_path_from_a_memory_with_thousands_of_long_links_fits_one_answer() {
     // The note of the one edge the path is made of comes with it.
     assert_eq!(path.edges[0].note.as_deref(), Some(note.as_str()));
     assert!(explain(&db, &hub, 1, 2_000).truncated);
+}
+
+#[test]
+fn a_path_never_takes_the_note_of_an_edge_written_in_its_place() {
+    let db = Db::new();
+    let a = db.remember("From here", Remember::default());
+    let b = db.remember("To there", Remember::default());
+    ready(links::link(
+        &db,
+        &labels(),
+        &a,
+        &link(&b, "depends_on", Some("the note of this edge")),
+    ))
+    .unwrap();
+    let noted = ready(walk::path(&db, &a, &b, 6)).unwrap();
+    assert_eq!(
+        noted.edges[0].note.as_deref(),
+        Some("the note of this edge")
+    );
+    // The search reads both ends, then the edge; before it reads the
+    // note, the edge goes and another is written under its number.
+    *db.after_batches.borrow_mut() = Some((
+        3,
+        format!(
+            "UPDATE memoire_memory_edges SET src = '{b}', dst = '{a}', relation = 'elaborates',
+               note = 'the note of another edge'
+             WHERE src = '{a}' AND dst = '{b}'"
+        ),
+    ));
+    let raced = ready(walk::path(&db, &a, &b, 6)).unwrap();
+    assert!(raced.found);
+    assert_eq!(raced.edges[0].relation, "depends_on");
+    assert_eq!(raced.edges[0].note, None);
+    assert!(db.after_batches.borrow().is_none());
 }
 
 /// Timings on a store of the size the graph is meant to hold: run with

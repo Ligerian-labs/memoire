@@ -468,7 +468,9 @@ fn label_tokens(text_: &str) -> Vec<String> {
 /// label first among equals. A tag, a citation or an entity
 /// counts only while a memory recall finds, of `scopes` when given, links
 /// to it: what only a retired memory, or one of another scope, said is
-/// not found by its words.
+/// not found by its words. A node of an imported graph counts when its
+/// graph has no scope or one of `scopes`: another project's code is not
+/// found by its words either.
 fn select_labelled(
     batch: &mut Batch,
     exact: &str,
@@ -483,11 +485,15 @@ fn select_labelled(
            FROM (SELECT n.id, n.label, n.graph, coalesce(n.norm, lower(n.label)) AS low \
                  FROM memoire_memory_nodes n) c) x \
          WHERE (x.hits > 0 OR x.low = ?4) \
-           AND (x.graph IS NOT NULL OR EXISTS ( \
+           AND CASE WHEN x.graph IS NOT NULL THEN \
+             ?3 IS NULL OR coalesce( \
+               (SELECT json_extract(value, '$.scope') FROM memoire_memory_meta \
+                WHERE key = 'graph:' || x.graph) IN (SELECT value FROM json_each(?3)), 1) \
+           ELSE EXISTS ( \
              SELECT 1 FROM memoire_memory_edges e \
              JOIN memoire_memory_memories m ON m.id = e.src \
              WHERE e.dst = x.id AND m.status IN ('inferred', 'confirmed', 'disputed') \
-               AND (?3 IS NULL OR m.scope IN (SELECT value FROM json_each(?3))))) \
+               AND (?3 IS NULL OR m.scope IN (SELECT value FROM json_each(?3)))) END \
          ORDER BY x.low = ?4 DESC, x.hits DESC, length(x.label), x.id LIMIT ?2",
         vec![
             json_ids(tokens),
@@ -770,15 +776,27 @@ pub async fn path<B: Backend>(
             for (depth, node) in nodes.iter_mut().enumerate() {
                 node.depth = depth as i64;
             }
-            // The notes of the few edges the path is made of.
-            let seqs: Vec<i64> = hops.iter().map(|edge| edge.seq).collect();
+            // The notes of the few edges the path is made of, each found
+            // by all that names the edge and not by its place alone: an
+            // edge written since the search read this one never lends it
+            // its note.
+            let named: Vec<serde_json::Value> = hops
+                .iter()
+                .map(|edge| {
+                    serde_json::json!({"seq": edge.seq, "src": edge.src, "dst": edge.dst,
+                        "relation": edge.relation, "origin": edge.origin.as_str()})
+                })
+                .collect();
             let mut batch = Batch::new();
             let index = batch.push(
-                "SELECT seq, note FROM memoire_memory_edges \
-                 WHERE seq IN (SELECT value FROM json_each(?1)) AND note IS NOT NULL",
-                vec![SqlValue::Text(
-                    serde_json::to_string(&seqs).expect("numbers serialize"),
-                )],
+                "SELECT e.seq, e.note FROM json_each(?1) j \
+                 JOIN memoire_memory_edges e ON e.seq = json_extract(j.value, '$.seq') \
+                   AND e.src = json_extract(j.value, '$.src') \
+                   AND e.dst = json_extract(j.value, '$.dst') \
+                   AND e.relation = json_extract(j.value, '$.relation') \
+                   AND e.origin = json_extract(j.value, '$.origin') \
+                 WHERE e.note IS NOT NULL",
+                vec![SqlValue::Text(serde_json::Value::Array(named).to_string())],
             );
             let results = Store { backend }.read(batch).await?;
             for row in store::rows(&results[index]) {
