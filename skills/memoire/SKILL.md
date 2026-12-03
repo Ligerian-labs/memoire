@@ -24,7 +24,7 @@ MEMOIRE_AGENT=claude-opus-5-5 MEMOIRE_SESSION=widgets-5f3a9c1e07b2d4a6 memoire m
 ```
 
 - Every write records the key's principal (the server says who it is; `memoire whoami --json` prints it as `subject`), your agent and your session. A confirmation counts only from another key or another session than the one that wrote the text. Without `MEMOIRE_SESSION`, every run of a key is the same writer and can never confirm its earlier text.
-- Pass `--json` to every command. The result is one JSON value on standard output.
+- Pass `--json` to every command. The result is one JSON value on standard output. The exception is reading the graph (`graph query`, `graph explain`), whose plain output is shorter to read.
 - The store is the database `memory`. `--db NAME` or `MEMOIRE_MEMORY_DB` picks another (lowercase letters, digits and `-`, starting with a letter).
 
 ## Recall first
@@ -32,15 +32,28 @@ MEMOIRE_AGENT=claude-opus-5-5 MEMOIRE_SESSION=widgets-5f3a9c1e07b2d4a6 memoire m
 At the start of a session:
 
 ```sh
-memoire memory log --unseen --json                 # the store's recent events, then only what is new
-memoire memory recall "deploy staging vpn" --json  # words from your task
+memoire memory log --unseen --json               # the store's recent events, then only what is new
+memoire memory graph query "deploy staging vpn"  # words from your task: the memories they match and what those link to
+memoire memory show ID --json                    # the full text, only of the memories you need
 ```
+
+`graph query` prints one line per node, then one line per link between two node numbers, and never a body, within a token budget:
+
+```text
+1* mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8 pitfall confirmed [project:github.com/acme/widgets] Widgets deploys fail with a timeout unless the VPN is connected
+2  ref:deploy/README.md
+3  mem_01JD0RB2C3D4E5F6G7H8J9K0M1 fact inferred [global] The staging VPN drops idle connections after ten minutes
+1 -cites-> 2
+3 -cites-> 2
+```
+
+A memory's line is its id, kind, status, scope and title, and `*` marks a best match. Read this first, then `show` the memories that matter. `memoire memory recall "deploy staging vpn" --json` returns the matching memories whole instead: use it when you need their text at once, or its filters.
 
 If a command exits 5 `database_not_found` or 6 `memory_not_initialized`, nobody has created the store yet. Run `memoire memory init --json` once and carry on. It creates a persistent database and the store's tables, is safe to repeat, and any agent with a write key may run it. A memory-only key can create the store in a database that exists, not the database itself: if `init` exits 5 with such a key, ask the user to run `memoire memory init` once with a member's key.
 
-Recall again before a decision, before you ask the user something the team may already know, and after a failure (search with the error's words).
+Query or recall again before a decision, before you ask the user something the team may already know, and after a failure (search with the error's words).
 
-Each entry of `memories` has a `status`:
+Each memory, on its line or in recall's `memories`, has a `status`:
 
 | `status` | Treat it as |
 | --- | --- |
@@ -51,11 +64,14 @@ Each entry of `memories` has a `status`:
 Before you act on a remembered operational fact (a port, a path, a version, who owns what), check the live state.
 
 - Every memory has an `id` such as `mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8`. The verbs below take it.
-- By default recall searches the current git checkout's project scope and `global`. The output's `scopes` lists what it searched.
+- The other nodes are tags (`tag:…`), cited evidence such as files (`ref:…`), what a memory is about (`ent:…`) and nodes of an imported code graph (`g:<graph>:…`, with its file and line). Two memories that cite one file meet on its `ref:` node.
+- A last line `Truncated: …` means the budget left nodes out. Raise `--budget` (default 2000) to read further. `--depth` is 1 to 4 hops, default 2. With `--json` the same answer is one object: `seeds`, `nodes`, `edges`, `truncated`.
+- Before you change a file or a component, run `memoire memory graph explain ref:deploy/README.md` with the file's path from the repository root, or with words of its name, or with a memory id. It prints, in the same form, the memories that cite it or are about it. `show` them first. Exit 5 with `no node … in this store's graph` means no memory points at it.
+- By default recall and `graph query` search the current git checkout's project scope and `global`. Recall's `scopes` lists what it searched.
 - `--scope S` (repeatable) searches those scopes instead. `--all-scopes` searches every scope.
 - The query is plain words. Any of them may match, and a memory that matches more ranks higher. Quotes and operators mean nothing.
-- `--kind K` (repeatable, any of them), `--tag T` (repeatable, all of them), `--limit N` (1 to 100, default 10). Without a query, newest first.
-- `score` only orders the results of one query. Its size means nothing, and it can be tiny on a small store.
+- Recall takes `--kind K` (repeatable, any of them), `--tag T` (repeatable, all of them), `--limit N` (1 to 100, default 10). Without a query, newest first.
+- Recall's `score` only orders the results of one query. Its size means nothing, and it can be tiny on a small store.
 - No result means nothing matched those words in the scopes and statuses searched. Try other words or `--all-scopes` before you conclude the team has not recorded it. Then do the work and write what you verified.
 - `log --unseen` follows your `MEMOIRE_SESSION`. A session's first look shows the events of the last 24 hours, the newest `--limit` of them, 50 by default; later looks show only what is new. `log --since 72h --json` shows a fixed window. A role that runs as many sessions, such as a nightly reviewer, passes `--reader NAME` or sets `MEMOIRE_READER` to continue where its last run stopped.
 
@@ -64,7 +80,8 @@ Before you act on a remembered operational fact (a port, a path, a version, who 
 Write verified findings, decisions with their rationale, procedures that worked, pitfalls after a real failure, and the owner's preferences.
 
 - One idea per memory, under a title that stands alone. A stranger understands it without the body. At most 120 characters.
-- Evidence with each memory, `--evidence` repeated: the command you ran, the file and line, the URL, the commit.
+- Evidence with each memory, `--evidence` repeated: the command you ran, the file and line, the URL, the commit. Write a file as its path from the repository root (`deploy/README.md:12`). Memories that cite the same file then meet on it in the graph, and on its code when the repository's code graph is imported.
+- Related memories: name their ids in the body, or pass `--link RELATION=ID` (repeatable) when you know the relation. A relation is a lowercase slug of your choice; prefer `depends_on`, `elaborates`, `contradicts`, `same_topic`, `example_of`, `caused_by`.
 - Kinds: `fact` (the default), `decision`, `procedure`, `preference`, `pitfall`, `handoff`.
 - Limits: body 8 KiB, 10 tags, 10 evidence items of 500 characters.
 - Never store secrets, credentials or personal data. The CLI refuses text that looks like a secret (`memory_secret_detected`) and has no override. Describe where the secret lives instead of its value.
@@ -95,8 +112,14 @@ Prefer improving an existing memory over adding a near-duplicate.
 - `memoire memory revise ID --reason R --json` with `--title`, `--body`, `--body-file`, `--kind`, `--scope`, `--add-tag`, `--add-evidence` (or `--tag`, `--evidence` to replace the list) when it is right but unclear or incomplete. Only the given fields change. A new title, body or kind resets the status to `inferred`, because the old confirmations covered the old text.
 - `memoire memory remember --supersedes OLD --reason R --title "…" --evidence "…" --json` when the meaning changed. It retires OLD and writes the new memory in one step, and OLD leaves recall. The new memory keeps OLD's scope, kind and tags unless you pass `--scope`, `--kind` or `--tag`. OLD's body and evidence are not copied, so pass the new memory's own. The duplicate check skips only OLD, so a title close to OLD's needs no `--force`. You need not dispute OLD first; if it has an open dispute that this settles, `resolve` it afterwards. Use `memoire memory supersede OLD --by NEW --reason R --json` only to link two memories that both exist already.
 - `memoire memory resolve ID --reason R --json` once the dispute is settled. It closes every open dispute of the memory.
+- `memoire memory link ID TO --relation R --note "why" --json` when you find two memories related and nothing says so. `TO` is a memory id or a node id. `memoire memory unlink ID TO --relation R --json` takes back a link that is wrong; it removes only links that agents declared. A memory written with `--supersedes` does not inherit OLD's links, so pass the ones that still hold with `--link`.
 - `memoire memory forget ID --reason R --json` when it is wrong and harmful. Recall hides it; its history stays.
 - `memoire memory forget ID --reason R --purge --json` only for text that must not be stored, such as a leaked secret (a `revise` keeps the old text in the history). It erases the memory and its history. Rotate the secret too, because backups and earlier exports may still hold it.
+
+## Maintain the graph
+
+- When the repository has a graphify graph, run `memoire memory graph import graphify-out/graph.json --json` each time you rebuild it. It replaces the earlier import of the same name (the repository's name, or `--as NAME`) and links the memories that cite a file to that file's code.
+- When `memoire memory graph status --json` shows a backlog under `pending`, run `memoire memory graph extract --exec "claude -p --model haiku" --limit 20 --json` with a cheap model's command line (`codex exec` works too, and `MEMOIRE_EXTRACT_CMD` sets a default). It has that model name what each pending memory is about and relate it to others. memoire itself calls no model. It exits 1 `extract_failed` when some memories failed; run it again later for those.
 
 ## Share
 
@@ -125,7 +148,7 @@ memoire memory recall --db run-42 --kind handoff --all-scopes --json   # the nex
 
 ## Errors
 
-Errors go to standard error as `{"error": {"code": "...", "message": "...", ...}}`. Act on the code:
+Errors go to standard error as `{"error": {"code": "...", "message": "...", ...}}`, or as one line of text without `--json`, with the same exit code. Act on the code:
 
 | Exit | Code | Do |
 | --- | --- | --- |
@@ -139,5 +162,6 @@ Errors go to standard error as `{"error": {"code": "...", "message": "...", ...}
 | 7 | `memory_too_large` | `field` and `limit` say which. Split it into several memories. |
 | 7 | `memory_unchanged` | Your revision changes nothing. Leave it. |
 | 5 | `memory_not_found` | Wrong id, or the memory was purged. |
-| 4 | `unauthorized` | The key lacks the permission. A read-only key can recall, show, log and export but not write; a memory-only key can use `memoire memory` and nothing else. Tell the user what you would have done. |
+| 5 | `memory_node_not_found` | The graph has no such node, or no label holds your words. Check the id or try other words. |
+| 4 | `unauthorized` | The key lacks the permission. A read-only key can recall, show, log, export and read the graph but not write; a memory-only key can use `memoire memory` and nothing else. Tell the user what you would have done. |
 | 8 | any | The store is busy or unreachable. Try again later. |

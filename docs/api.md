@@ -72,8 +72,8 @@ Every memoire route needs a credential.
 | `memoire.databases.create` | create |
 | `memoire.databases.delete` | delete |
 | `memoire.databases.snapshots` | snapshot restore |
-| `memoire.memory.read` | the memory's read routes: store, recall, show, events, export |
-| `memoire.memory.write` | the memory's write routes: init and every verb that writes; each answers with the memory it wrote or touched |
+| `memoire.memory.read` | the memory's read routes: store, recall, show, events, export, and the graph's status, traversals, pages and pending list |
+| `memoire.memory.write` | the memory's write routes: init and every verb that writes, the graph's link, unlink, annotate, import and rebuild included; each answers with the memory it wrote or touched |
 
 Teams, invitations, machines and keys are Merezha identity's routes; see
 "Identity routes the clients use" below.
@@ -133,6 +133,7 @@ memoire's codes:
 | `table_not_found` | 404 | No table or view of that name in the database |
 | `snapshot_not_found` | 404 | No snapshot of that id for the database |
 | `memory_not_found` | 404 | No memory of that id in the store |
+| `memory_node_not_found` | 404 | No node of that id in the store's graph, or no node whose label holds the words given |
 | `database_exists` | 409 | Create with a name an active database of the team holds |
 | `database_not_empty` | 409 | Import into a database that has a user table, view, index or trigger |
 | `not_burstable` | 409 | Extend on a persistent database |
@@ -160,7 +161,8 @@ memoire's codes:
 | `sqlite_busy` | 503 | The writer stayed locked past the busy timeout; transient |
 
 The `memory_*` codes of status 422 have the classification `permanent`,
-those of 409 `conflict`, and `memory_not_found` `permanent`.
+those of 409 `conflict`, and `memory_not_found` and
+`memory_node_not_found` `permanent`.
 
 Merezha codes a client also meets: `400 ambiguous_credentials`,
 `401 unauthenticated`, `403 unauthorized`, `403 tenant_required`,
@@ -581,6 +583,7 @@ The memory routes return memories in this shape, the CLI's `--json` shape
 | `memory_no_open_dispute` | `id` |
 | `memory_cycle` | `id`, `by` (the same id when a memory would supersede itself) |
 | `memory_not_found` | `id`; `purged_at` when it was purged |
+| `memory_node_not_found` | `node`: the node id, or the words that matched no label |
 | `memory_self_confirm` | `id`, `without_session` (the author's session is `""`) |
 | `memory_secret_detected` | `field`, `pattern`; the text is never echoed |
 | `memory_too_large` | `field`, `limit`, `size` |
@@ -604,7 +607,7 @@ Read. Whether the database holds a store at this gateway's version. Answers
 `200`:
 
 ```json
-{"schema_version": 1, "supported_version": 1, "store_id": "mst_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8"}
+{"schema_version": 2, "supported_version": 2, "store_id": "mst_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8"}
 ```
 
 Errors: `memory_not_initialized`, `memory_schema_older`,
@@ -616,11 +619,14 @@ Write. No body, or `{}`. Creates the store's tables, or applies the
 versions it lacks; safe to repeat. Answers `200`:
 
 ```json
-{"schema_version": 1, "migrated_from": 0, "store_id": "mst_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8"}
+{"schema_version": 2, "migrated_from": 0, "store_id": "mst_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8"}
 ```
 
 `migrated_from` is the version the store had: `0` for a new store, the
-current version when there was nothing to do. Errors:
+current version when there was nothing to do. A store that comes from
+version 1 gets the graph's tables and, before the route answers, the derived
+edges of the memories it holds (see
+[Memory graph routes](#memory-graph-routes)). Errors:
 `memory_schema_newer`.
 
 ### `POST {name}/memory/memories`
@@ -632,6 +638,8 @@ Write. Remember: revision 1 of a new memory.
  "body": "", "kind": "pitfall", "scope": "project:github.com/acme/widgets",
  "tags": ["deploy"], "evidence": ["make deploy, run at 14:02 UTC"],
  "force": false, "supersedes": null, "reason": null,
+ "links": [{"to": "mem_01JD0RB2C3D4E5F6G7H8J9K0M1", "relation": "caused_by",
+            "note": "the VPN route is the only way to the deploy host"}],
  "agent": "claude-opus-5-5", "session": "s-41"}
 ```
 
@@ -640,10 +648,19 @@ with `supersedes` (a memory id) both default, with the tags, to the
 replaced memory's. `supersedes` and `reason` each need the other. The
 client chooses the scope: the CLI's default from a git checkout is its own.
 A caller holding neither `memoire.memory.read` nor `memoire.databases.read`
-gets `memory_duplicate` with an empty `candidates` list. Answers `201` with
-the memory object. Errors: `memory_duplicate`,
+gets `memory_duplicate` with an empty `candidates` list.
+
+`links` declares at most 12 links from the new memory, written in the same
+transaction: each is the body of
+[`POST …/memories/{id}/link`](#post-namememorymemoriesidlink), `to`,
+`relation` and an optional `note`, checked the same way. The write also
+computes the memory's derived edges.
+
+Answers `201` with the memory object. Errors: `memory_duplicate`,
 `memory_secret_detected`, `memory_too_large`; with `supersedes`, also
-`memory_not_found`, `memory_not_current` and `memory_conflict`.
+`memory_not_found`, `memory_not_current` and `memory_conflict`; with
+`links`, also `memory_not_found` and `memory_node_not_found` for a `to` the
+store does not hold, in which case nothing is written.
 
 ### `GET {name}/memory/memories`
 
@@ -773,6 +790,345 @@ page at a time. Query: `scope` (repeatable), `after` (default 0) and
 
 Pass `next_after` back as `after` for the next page; it is `null` when the
 page is not full.
+
+## Memory graph routes
+
+These routes serve the graph of [memory.md](memory.md#the-graph) under the
+same `{name}/memory`: the links a memory declares, what a model read in it,
+graphs imported from elsewhere, and the traversals over all of them. Nodes,
+origins, the derived relations and the traversal rules are in memory.md;
+this section gives the HTTP form.
+
+| Route | Permission | Answers |
+| --- | --- | --- |
+| `POST {name}/memory/memories/{id}/link` | write | `201` the stored edge |
+| `POST {name}/memory/memories/{id}/unlink` | write | `200 {"removed"}` |
+| `POST {name}/memory/memories/{id}/annotate` | write | `200 {"id", "rev", "edges"}` |
+| `GET {name}/memory/graph` | read | `200` the graph's status |
+| `GET {name}/memory/graph/query` | read | `200` a subgraph |
+| `GET {name}/memory/graph/explain` | read | `200` a subgraph |
+| `GET {name}/memory/graph/path` | read | `200 {"found", "nodes", "edges"}` |
+| `POST {name}/memory/graph/import` | write | `200 {"graph", "nodes", "edges", "located"}` |
+| `GET {name}/memory/graph/nodes` | read | `200 {"nodes", "next_after"}` |
+| `GET {name}/memory/graph/edges` | read | `200 {"edges", "next_after"}` |
+| `POST {name}/memory/graph/rebuild` | write | `200 {"memories", "next_after"}` |
+| `GET {name}/memory/graph/pending` | read | `200 {"memories"}` |
+
+Everything the list under [Memory routes](#memory-routes) says holds here:
+the two permissions and their order of refusal, the database that must be
+active, the version check, the `{id}` of a path, `agent` and `session` in
+every write body, and how a field or a parameter of the wrong form fails.
+`POST {name}/memory/memories` takes links too (`links`, above).
+
+- A node id is a memory id, `tag:<tag>`, `ref:<text>`, `ent:<slug>` or
+  `g:<graph>:<id>`. One of another form fails `422 validation_failed` at
+  its field (`/to` `invalid`).
+- A relation is a slug, `^[a-z][a-z0-9_-]{0,47}$`, else `/relation`
+  `invalid`.
+- An item of a list of objects fails at its own path: `/links/0/to`
+  `required`, `/nodes/3/label` `invalid`, `/edges/0/confidence` `invalid`,
+  `/links/1/weight` `unknown_field`.
+- A number out of its range fails `out_of_range` at its field or
+  parameter: `/depth`, `/budget`, `/seeds`, `/max_depth`, `/limit`,
+  `/after`, `/links/0/score`.
+- `404 memory_node_not_found` carries `data.node`: the node id, or the
+  words given when no label holds any of them.
+
+### `POST {name}/memory/memories/{id}/link`
+
+Write. Declares an edge from memory `{id}`.
+
+```json
+{"to": "mem_01JD0RB2C3D4E5F6G7H8J9K0M1", "relation": "caused_by",
+ "note": "the VPN route is the only way to the deploy host",
+ "agent": "claude-opus-5-5", "session": "s-41"}
+```
+
+`to` (required) is a node id other than `{id}`. A memory must be in the
+store and not forgotten, and a `g:` node must be in the store. A `tag:`,
+`ref:` or `ent:` node is created when it is missing. `relation` is
+required. `note` is optional: one line, trimmed, 1 to 240 characters. The
+same `{id}`, `to` and `relation` again replace the note and the writer.
+Answers `201` with the edge as stored:
+
+```json
+{"src": "mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8", "dst": "mem_01JD0RB2C3D4E5F6G7H8J9K0M1",
+ "relation": "caused_by", "origin": "declared", "score": 1.0, "confidence": null,
+ "graph": null, "note": "the VPN route is the only way to the deploy host"}
+```
+
+`confidence` and `graph` are set on edges of an imported graph only.
+Errors: `memory_not_found`, `memory_node_not_found`, `memory_not_current`
+(`{id}` superseded or forgotten), `memory_secret_detected`,
+`memory_too_large` (`note`).
+
+### `POST {name}/memory/memories/{id}/unlink`
+
+Write. `to` (required, a node id) and `relation` (optional). Removes the
+declared edges from `{id}` to `to`, those of `relation` only when it is
+given. Edges of the other origins stay. Answers `200`:
+
+```json
+{"removed": 1}
+```
+
+`removed` is `0` when there was none, which writes nothing. Errors:
+`memory_not_found`, `memory_not_current` (`{id}` forgotten).
+
+### `POST {name}/memory/memories/{id}/annotate`
+
+Write. Stores what a model read in memory `{id}`, in place of any earlier
+reading of it.
+
+```json
+{"rev": 2, "entities": ["VPN", "Widgets deploy"],
+ "links": [{"to": "mem_01JD0RB2C3D4E5F6G7H8J9K0M1", "relation": "caused_by", "score": 0.8}],
+ "agent": "extract", "session": "s-77"}
+```
+
+`rev` (required, a positive integer) is the revision whose text the model
+read. `entities` holds at most 12 names, each one line of at most 80
+characters with a letter or a digit. `links` holds at most 12 links to
+other memories, each with `to` (a memory id other than `{id}`), `relation`
+and an optional `score` from 0 to 1, default 0.7. A link whose `to` the
+store does not hold, or has forgotten, is dropped without an error. Both
+lists may be empty: the memory then counts as read and has no model edge.
+Answers `200`:
+
+```json
+{"id": "mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8", "rev": 2, "edges": 3}
+```
+
+`rev` is the revision recorded and `edges` the number of model edges the
+memory has now. Errors: `memory_conflict` with `since_rev` (the title, body
+or kind changed after `rev`), `memory_not_current` (superseded or
+forgotten), `memory_not_found`, `memory_secret_detected` (`entities`),
+`memory_too_large` (`entities`, `links`). A `rev` past the current one
+fails `validation_failed` at `/rev` with `data`, as for confirm.
+
+### `GET {name}/memory/graph`
+
+Read. No parameter. What the graph holds. Answers `200`:
+
+```json
+{"memories": 42, "pending": 3, "tags": 11, "refs": 27, "entities": 19,
+ "declared": 8, "derived": 96, "model": 61, "imported": 1840,
+ "graphs": [{"name": "widgets", "nodes": 912, "edges": 1840,
+             "imported_at": "2026-11-19T10:00:00.000Z"}]}
+```
+
+`memories` counts the `inferred`, `confirmed` and `disputed` memories and
+`pending` those of them that no annotation covers at their current text.
+`tags`, `refs` and `entities` count nodes, and `declared`, `derived`,
+`model` and `imported` count edges by origin. `graphs` lists the imported
+graphs by name, each with its nodes and its imported edges. `imported_at`
+is `null` from a part with `reset` until a part with `done`.
+
+### `GET {name}/memory/graph/query`
+
+Read. Query: `query` (required, plain words as for recall), `scope`
+(repeatable; every scope without it), `seeds` (1 to 20, default 5), `depth`
+(1 to 4, default 2) and `budget` (1 to 50 000 estimated tokens, default
+2 000). The seeds are the best `seeds` memories recall ranks for the words
+in the scopes, then half as many nodes, at least one, whose labels hold the
+most of the words. Answers `200` with what the traversal reached:
+
+```json
+{"seeds": ["mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8"],
+ "nodes": [{"id": "mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8", "sort": "memory",
+            "label": "Widgets deploys fail with a timeout unless the VPN is connected",
+            "kind": "pitfall", "status": "confirmed",
+            "scope": "project:github.com/acme/widgets", "depth": 0},
+           {"id": "ref:deploy/README.md", "sort": "ref", "label": "deploy/README.md", "depth": 1},
+           {"id": "g:widgets:deploy_readme_md", "sort": "graph", "label": "README.md",
+            "source_file": "deploy/README.md", "source_location": "L1", "depth": 2}],
+ "edges": [{"src": "mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8", "dst": "ref:deploy/README.md",
+            "relation": "cites", "origin": "derived", "score": 0.7},
+           {"src": "ref:deploy/README.md", "dst": "g:widgets:deploy_readme_md",
+            "relation": "locates", "origin": "derived", "score": 1.0}],
+ "truncated": false}
+```
+
+| Member | Holds |
+| --- | --- |
+| `seeds` | The ids the traversal started from, best first |
+| `nodes[].id`, `sort`, `label` | The node, its sort (`memory`, `tag`, `ref`, `entity` or `graph`) and its label, a memory's title |
+| `nodes[].kind`, `status`, `scope` | A memory's; absent for the other sorts |
+| `nodes[].source_file`, `source_location` | An imported node's, when its graph gave them; else absent |
+| `nodes[].depth` | Hops from the nearest seed, `0` for a seed |
+| `edges[].src`, `dst`, `relation` | The edge, in its stored direction |
+| `edges[].origin`, `score` | `declared`, `derived`, `model` or `imported`, and how sure the edge is, 0 to 1 |
+| `edges[].note` | A declared edge's note; absent without one |
+| `truncated` | Whether the budget or a cap left reachable nodes out |
+
+The seeds come first in `nodes`, then the nodes of each hop. No node
+carries a body. Words that find nothing answer `200` with empty lists. A
+`query` without a word to search for fails `validation_failed`, path
+`/query`.
+
+### `GET {name}/memory/graph/explain`
+
+Read. Query: `node` (required), `depth` (1 to 4, default 1) and `budget`
+(as for query). `node` is a node id, or words, which name the tag,
+evidence, entity or imported node whose label holds the most of them. A
+memory id of any status but forgotten is taken. The traversal reaches
+memories of every scope. Answers `200` with the same object as query, the
+node as its only seed. Errors: `memory_not_found`,
+`memory_node_not_found`.
+
+### `GET {name}/memory/graph/path`
+
+Read. Query: `from` and `to` (both required, each as `node` of explain) and
+`max_depth` (1 to 8, default 6). The fewest hops from one to the other,
+without `tagged` edges. Answers `200`:
+
+```json
+{"found": true,
+ "nodes": [{"id": "mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8", "sort": "memory", "...": "...", "depth": 0},
+           {"id": "ref:deploy/README.md", "sort": "ref", "label": "deploy/README.md", "depth": 1},
+           {"id": "mem_01JD0RB2C3D4E5F6G7H8J9K0M1", "sort": "memory", "...": "...", "depth": 2}],
+ "edges": [{"src": "mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8", "dst": "ref:deploy/README.md",
+            "relation": "cites", "origin": "derived", "score": 0.7},
+           {"src": "mem_01JD0RB2C3D4E5F6G7H8J9K0M1", "dst": "ref:deploy/README.md",
+            "relation": "cites", "origin": "derived", "score": 0.7}]}
+```
+
+`nodes` go from `from` to `to`, `depth` counting the hops, and `edges`
+holds the edge of each hop in order, each in its stored direction. Without
+a path within `max_depth`, the route still answers `200`, with `found`
+`false` and both lists empty. `from` equal to `to` is found, with one node
+and no edge. Errors: `memory_not_found`, `memory_node_not_found`.
+
+### `POST {name}/memory/graph/import`
+
+Write. One part of a graph built elsewhere. The node and edge fields are
+those of graphify's `graph.json`, with two differences: the edge list is
+`edges` here and `links` there, and an edge's score is `score` here and
+`confidence_score` there. The CLI's `graph import` reads the file and makes
+these requests.
+
+```json
+{"graph": "widgets", "reset": true, "done": false,
+ "nodes": [{"id": "deploy_readme_md", "label": "README.md", "file_type": "document",
+            "source_file": "deploy/README.md", "source_location": "L1", "community": 4}],
+ "edges": [{"source": "deploy_readme_md", "target": "deploy_makefile", "relation": "references",
+            "confidence": "EXTRACTED", "score": 1.0}],
+ "agent": "claude-opus-5-5", "session": "s-41"}
+```
+
+| Field | Holds |
+| --- | --- |
+| `graph` | Required. The graph's name in the store, with the syntax of a tag. Its nodes are stored as `g:<graph>:<id>`. |
+| `reset` | Default `false`. Removes first what the store holds under the name: its nodes, its edges and the `locates` edges into them. |
+| `nodes` | At most 2 000. `id` and `label` are required, 1 to 200 characters each. `file_type` (32 characters), `source_file` (500), `source_location` (64) and `community` (an integer) are optional. No control character anywhere. |
+| `edges` | At most 5 000. `source` and `target` (node ids of the graph, without the prefix) and `relation` are required. `confidence` is `EXTRACTED`, `INFERRED` or `AMBIGUOUS`. `score` is 0 to 1; without it the edge gets 1.0, 0.6 or 0.3 for those three words, and 1.0 without a `confidence`. |
+| `done` | Default `false`. The graph is whole: writes the `locates` edges from the files memories cite to the graph's file nodes, and records when the import finished and who sent it. |
+
+A graph larger than one request travels as several, the first with
+`reset`, the last with `done`. A part must also fit the 1 MiB body limit
+(`413 body_limit`). Each request is one transaction. A node or an edge sent
+again replaces the one stored. `{"graph": "widgets", "reset": true}` alone
+removes the graph. Answers `200` with what the store holds of the graph
+after this part:
+
+```json
+{"graph": "widgets", "nodes": 912, "edges": 1840, "located": 14}
+```
+
+`located` counts the `locates` edges into the graph, `0` before `done`.
+Errors: `memory_secret_detected` (field `nodes`: an id, a label or a source
+file looks like a secret), `memory_too_large` (`nodes`, `edges`).
+
+### `GET {name}/memory/graph/nodes`
+
+Read. The stored nodes, a page at a time, in the order they were written.
+Query: `after` (default 0) and `limit` (1 to 1 000, default 1 000). Memories
+are not listed: [`GET {name}/memory/export`](#get-namememoryexport) pages
+them. Answers `200`:
+
+```json
+{"nodes": [{"id": "tag:deploy", "sort": "tag", "label": "deploy", "graph": null,
+            "file_type": null, "source_file": null, "source_location": null, "community": null},
+           {"id": "g:widgets:deploy_readme_md", "sort": "graph", "label": "README.md",
+            "graph": "widgets", "file_type": "document", "source_file": "deploy/README.md",
+            "source_location": "L1", "community": 4}],
+ "next_after": null}
+```
+
+Pass `next_after` back as `after` for the next page; it is `null` when the
+page is not full.
+
+### `GET {name}/memory/graph/edges`
+
+Read. The stored edges of every origin, paged as the nodes are. Answers
+`200`:
+
+```json
+{"edges": [{"src": "mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8", "dst": "tag:deploy", "relation": "tagged",
+            "origin": "derived", "score": 0.3, "confidence": null, "graph": null, "note": null}],
+ "next_after": null}
+```
+
+`confidence` is set on an imported edge that gave one. `graph` names the
+imported graph of an imported edge and of a `locates` edge. An edge is
+listed whatever the status of the memories at its ends, so a client that
+draws the graph filters on the memories it exported.
+
+### `POST {name}/memory/graph/rebuild`
+
+Write. No body, or `{"after": 0}`. Computes again the derived edges of one
+page of at most 200 memories, in creation order after `after`, forgotten
+memories excepted. A memory revised while the page runs is left to its own
+revision, which wrote its edges. Answers `200`:
+
+```json
+{"memories": 200, "next_after": 214}
+```
+
+`memories` is how many the page held. Call again with `next_after` as
+`after` until it is `null`. `init` runs every page itself when it brings a
+store from version 1 to 2, so a client calls this route only to compute the
+edges again. It records no event.
+
+### `GET {name}/memory/graph/pending`
+
+Read. The `inferred`, `confirmed` and `disputed` memories that no
+annotation covers at their current text, oldest first. Query: `scope`
+(repeatable; every scope without it) and `limit` (1 to 50, default 10).
+Answers `200`:
+
+```json
+{"memories": [{"id": "mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8", "rev": 2, "kind": "pitfall",
+               "scope": "project:github.com/acme/widgets",
+               "title": "Widgets deploys fail with a timeout unless the VPN is connected",
+               "body": "", "tags": ["deploy"],
+               "candidates": [{"id": "mem_01JD0RB2C3D4E5F6G7H8J9K0M1",
+                               "title": "The staging VPN drops idle connections after ten minutes"}]}]}
+```
+
+`rev` is the revision to send back to annotate. `candidates` are at most 6
+other memories of those statuses, of any scope, that match the words of the
+title best. This is the one graph route that returns bodies.
+
+### Graph limits
+
+| Item | Limit | Past it |
+| --- | --- | --- |
+| relation | 1 to 48 characters | `validation_failed`, `invalid` |
+| `note` | one line, 1 to 240 characters | `memory_too_large`; empty or several lines `invalid` |
+| `links` of remember, `entities` and `links` of annotate | 12 each | `memory_too_large` |
+| an entity name | 80 characters | `validation_failed`, `invalid` |
+| `nodes` and `edges` of one import request | 2 000 and 5 000 | `memory_too_large` |
+| `limit` of nodes and edges | 1 000 | `validation_failed`, `out_of_range` |
+| `limit` of pending | 50 | `validation_failed`, `out_of_range` |
+| `seeds`, `depth`, `budget`, `max_depth` | 20, 4, 50 000, 8 | `validation_failed`, `out_of_range` |
+| edges read by one hop of query and explain | 2 000, the surest | `truncated: true` |
+| edges followed from a node reached on the way | 12, the surest | `truncated: true` |
+| a path search | 10 000 edges read per hop, 5 000 nodes visited | `found: false` |
+
+A traversal is several reads, two per hop, each a transaction of its own,
+so it is not one snapshot of the store. An import is one transaction per
+request.
 
 ## Identity routes the clients use
 

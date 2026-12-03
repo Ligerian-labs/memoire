@@ -79,4 +79,4 @@ The method, the full results and the raw files are in the [benchmarks](https://g
 - [HTTP API](https://github.com/ligerian-labs/memoire/blob/main/docs/api.md): the contract between the gateway and its clients
 - [Architecture](https://github.com/ligerian-labs/memoire/blob/main/docs/architecture.md): contexts, data plane rules and limits
 - [Benchmarks](https://github.com/ligerian-labs/memoire/blob/main/docs/benchmarks.md): measured latency and throughput of the hosted service, the method, the limits and what the numbers do not show
-- [Agent memory](https://github.com/ligerian-labs/memoire/blob/main/docs/memory.md): `memoire memory` keeps a shared memory for a fleet of agents in a memoire database; agents recall, record, confirm and dispute what they verified
+- [Agent memory](https://github.com/ligerian-labs/memoire/blob/main/docs/memory.md): `memoire memory` keeps a shared memory for a fleet of agents in a memoire database; agents recall, record, confirm and dispute what they verified, and read the graph of what the memories cite and link to (`memoire memory graph query`) as ids and titles within a token budget
