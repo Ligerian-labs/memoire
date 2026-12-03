@@ -23,8 +23,11 @@ use memoire_api::SqlValue;
 use memoire_api::graph::{MAX_BUDGET, MAX_DEPTH, MAX_PATH_DEPTH, MAX_SEEDS};
 use std::collections::{HashMap, HashSet};
 
-/// Most edges one hop reads.
+/// Most edges one hop of `query` and `explain` reads.
 pub const HOP_ROWS: i64 = 2_000;
+/// Most edges one hop of `path` reads: as many rows as one statement
+/// returns. A hop that touches more is cut at the surest.
+pub const PATH_HOP_ROWS: i64 = memoire_api::limits::MAX_RESULT_ROWS as i64;
 /// Edges followed from a node the traversal reached on its way. A seed's
 /// edges are all followed.
 pub const FANOUT: usize = 12;
@@ -38,9 +41,14 @@ fn json_ids<'a>(ids: impl IntoIterator<Item = &'a String>) -> SqlValue {
     SqlValue::Text(serde_json::to_string(&ids).expect("strings serialize"))
 }
 
-/// Selects the edges with an end among `frontier`, surest first. With
-/// `without`, a relation left out.
-fn select_edges(batch: &mut Batch, frontier: &[String], without: Option<&str>) -> usize {
+/// Selects up to `limit` edges with an end among `frontier`, surest
+/// first. With `without`, a relation left out.
+fn select_edges(
+    batch: &mut Batch,
+    frontier: &[String],
+    without: Option<&str>,
+    limit: i64,
+) -> usize {
     let arm = |end: &str| {
         format!(
             "SELECT {EDGE_COLUMNS} FROM json_each(?1) f \
@@ -54,7 +62,7 @@ fn select_edges(batch: &mut Batch, frontier: &[String], without: Option<&str>) -
             arm("src"),
             arm("dst")
         ),
-        vec![json_ids(frontier), int(HOP_ROWS), store::opt_text(without)],
+        vec![json_ids(frontier), int(limit), store::opt_text(without)],
     )
 }
 
@@ -188,7 +196,7 @@ async fn walk<B: Backend>(
             break;
         }
         let mut batch = Batch::new();
-        let index = select_edges(&mut batch, &frontier, None);
+        let index = select_edges(&mut batch, &frontier, None, HOP_ROWS);
         let results = Store { backend }.read(batch).await?;
         let edges = store::all(&results[index], |row| row.stored_edge())?;
         if edges.len() as i64 == HOP_ROWS {
@@ -463,7 +471,7 @@ pub async fn path<B: Backend>(
             return Ok(none);
         }
         let mut batch = Batch::new();
-        let index = select_edges(&mut batch, &frontier, Some(super::TAGGED));
+        let index = select_edges(&mut batch, &frontier, Some(super::TAGGED), PATH_HOP_ROWS);
         let results = Store { backend }.read(batch).await?;
         let edges = store::all(&results[index], |row| row.stored_edge())?;
         let mut steps: Vec<(String, StoredEdge, String)> = Vec::new();

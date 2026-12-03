@@ -242,8 +242,8 @@ pub struct Annotated {
     pub edges: i64,
 }
 
-/// A memory a model has not read at its current text, with the memories
-/// whose titles are closest to its own.
+/// A memory a model has not read at its current text, with the memories,
+/// of any scope, that match the words of its title best.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pending {
     pub id: String,

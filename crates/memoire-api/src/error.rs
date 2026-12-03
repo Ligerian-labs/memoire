@@ -26,6 +26,7 @@ pub const CODES: &[ErrorCode] = &[
     code("table_not_found", 404),
     code("snapshot_not_found", 404),
     code("memory_not_found", 404),
+    code("memory_node_not_found", 404),
     code("database_exists", 409),
     code("database_not_empty", 409),
     code("not_burstable", 409),

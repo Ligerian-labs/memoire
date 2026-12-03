@@ -2,8 +2,9 @@
 //! which memories it relates to.
 //!
 //! The engine runs no model. [`pending`] lists the memories no model has
-//! read at their current text, each with the memories whose words are
-//! closest to its title, so a model has candidates to relate it to;
+//! read at their current text, each with the memories, of any scope, that
+//! match the words of its title best, so a model has candidates to relate
+//! it to;
 //! [`annotate`] stores what the model answered: entities, as `ent:` nodes
 //! the memory is `about`, and links to other memories. An annotation
 //! replaces the memory's earlier one, and is refused when the text changed

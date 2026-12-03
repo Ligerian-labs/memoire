@@ -4,7 +4,7 @@
 //! own checks are the engine's.
 use super::{Routes, data::active, data::now_unix_ms, permission};
 use crate::{
-    http::{Fields, TeamCaller, admit_any, invalid, json_object, refuse},
+    http::{Fields, TeamCaller, admit_any, invalid, json_object, pointer, refuse},
     memory::{Plane, failure, refused},
 };
 use axum::{
@@ -13,6 +13,7 @@ use axum::{
     http::{StatusCode, Uri},
     response::{IntoResponse, Response},
 };
+use memoire_api::graph::LinkInput;
 use memoire_api::memory::{
     ConfirmRequest, DEFAULT_EVENTS_LIMIT, DEFAULT_RECALL_LIMIT, DisputeRequest, EventsResponse,
     ExportResponse, ForgetRequest, Initialized, Labels as WireLabels, MAX_EXPORT_PAGE, Purged,
@@ -29,7 +30,7 @@ use serde_json::{Map, Value};
 
 /// The store of the database `name`, for a caller admitted to the route.
 /// Every memory request is a use of the database, recorded before it runs.
-async fn plane<'a>(
+pub(super) async fn plane<'a>(
     routes: &'a Routes,
     caller: &TeamCaller,
     name: &str,
@@ -45,7 +46,7 @@ async fn plane<'a>(
 }
 
 /// The memory id of a path: anything else is no memory of the store.
-fn memory_id(text: &str) -> Result<String, Response> {
+pub(super) fn memory_id(text: &str) -> Result<String, Response> {
     model::parse_memory_id(text).map_err(|_| refuse(Failure::permanent("memory_not_found")))
 }
 
@@ -57,6 +58,7 @@ macro_rules! tri {
         }
     };
 }
+pub(super) use tri;
 
 macro_rules! engine {
     ($result:expr) => {
@@ -66,6 +68,7 @@ macro_rules! engine {
         }
     };
 }
+pub(super) use engine;
 
 /// `GET …/memory`: the store, at the engine's version.
 pub async fn store(
@@ -114,7 +117,7 @@ pub async fn init(
 }
 
 /// Admits a write route and reads its body.
-async fn write_body(
+pub(super) async fn write_body(
     routes: &Routes,
     request: Request,
     known: &[&str],
@@ -145,7 +148,8 @@ pub async fn remember(
                 "evidence",
                 "force",
                 "supersedes",
-                "reason"
+                "reason",
+                "links"
             ],
         )
         .await
@@ -160,6 +164,11 @@ pub async fn remember(
         force: body.flag("force"),
         supersedes: body.text("supersedes"),
         reason: body.text("reason"),
+        links: body.objects("links", &["to", "relation", "note"], |link| LinkInput {
+            to: link.required_text("to"),
+            relation: link.required_text("relation"),
+            note: link.text("note"),
+        }),
         labels: body.labels(),
     };
     tri!(body.finish());
@@ -177,6 +186,7 @@ pub async fn remember(
             force: input.force,
             supersedes: input.supersedes,
             reason: input.reason,
+            links: input.links,
         },
         || None,
     )
@@ -589,7 +599,7 @@ pub async fn export(
 }
 
 /// The engine's labels from a body's: absent is empty.
-fn labels(wire: WireLabels) -> Labels {
+pub(super) fn labels(wire: WireLabels) -> Labels {
     Labels {
         agent: wire.agent.unwrap_or_default(),
         session: wire.session.unwrap_or_default(),
@@ -599,18 +609,18 @@ fn labels(wire: WireLabels) -> Labels {
 /// A write body read field by field: a detail for each field of the wrong
 /// JSON type, an unknown field or a missing required one. The syntax and
 /// limits of each value are the engine's to check.
-struct Body {
+pub(super) struct Body {
     fields: Fields,
 }
 
 impl Body {
-    fn new(map: Map<String, Value>, known: &[&str]) -> Self {
+    pub(super) fn new(map: Map<String, Value>, known: &[&str]) -> Self {
         Self {
             fields: Fields::new(map, known),
         }
     }
 
-    fn text(&mut self, key: &str) -> Option<String> {
+    pub(super) fn text(&mut self, key: &str) -> Option<String> {
         match self.fields.optional(key) {
             None => None,
             Some(Value::String(text)) => Some(text.clone()),
@@ -622,7 +632,7 @@ impl Body {
     }
 
     /// A required string; `""` when missing, which the details report.
-    fn required_text(&mut self, key: &str) -> String {
+    pub(super) fn required_text(&mut self, key: &str) -> String {
         if self.fields.optional(key).is_none() {
             self.fields.fail(key, "required");
             return String::new();
@@ -631,7 +641,7 @@ impl Body {
     }
 
     /// An array of strings, empty when absent.
-    fn list(&mut self, key: &str) -> Vec<String> {
+    pub(super) fn list(&mut self, key: &str) -> Vec<String> {
         let mut bad = Vec::new();
         let list = match self.fields.optional(key) {
             None => return Vec::new(),
@@ -657,7 +667,41 @@ impl Body {
         list
     }
 
-    fn flag(&mut self, key: &str) -> bool {
+    /// An array of objects, empty when absent. `read` takes the fields of
+    /// each; an item that is no object, a key not in `known` and a field of
+    /// the wrong type are details under the item's own path, as
+    /// `/links/0/to`.
+    pub(super) fn objects<T>(
+        &mut self,
+        key: &str,
+        known: &[&str],
+        read: impl Fn(&mut Item<'_>) -> T,
+    ) -> Vec<T> {
+        let mut details = Vec::new();
+        let list = match self.fields.optional(key) {
+            None => return Vec::new(),
+            Some(Value::Array(items)) => items
+                .iter()
+                .enumerate()
+                .filter_map(|(i, item)| {
+                    let at = format!("/{key}/{i}");
+                    let Value::Object(map) = item else {
+                        details.push((at, "invalid"));
+                        return None;
+                    };
+                    Some(read(&mut Item::new(map, at, known, &mut details)))
+                })
+                .collect(),
+            Some(_) => {
+                self.fields.fail(key, "invalid");
+                return Vec::new();
+            }
+        };
+        self.fields.details.extend(details);
+        list
+    }
+
+    pub(super) fn flag(&mut self, key: &str) -> bool {
         match self.fields.optional(key) {
             None => false,
             Some(Value::Bool(flag)) => *flag,
@@ -668,7 +712,7 @@ impl Body {
         }
     }
 
-    fn int(&mut self, key: &str) -> Option<i64> {
+    pub(super) fn int(&mut self, key: &str) -> Option<i64> {
         match self.fields.optional(key).map(Value::as_i64) {
             None => None,
             Some(Some(n)) => Some(n),
@@ -679,31 +723,114 @@ impl Body {
         }
     }
 
-    fn labels(&mut self) -> WireLabels {
+    /// A required integer; 0 when missing, which the details report.
+    pub(super) fn required_int(&mut self, key: &str) -> i64 {
+        if self.fields.optional(key).is_none() {
+            self.fields.fail(key, "required");
+            return 0;
+        }
+        self.int(key).unwrap_or_default()
+    }
+
+    pub(super) fn labels(&mut self) -> WireLabels {
         WireLabels {
             agent: self.text("agent"),
             session: self.text("session"),
         }
     }
 
-    fn finish(self) -> Result<(), Response> {
+    pub(super) fn finish(self) -> Result<(), Response> {
         self.fields.finish()
     }
 }
 
+/// One object of an array field, read as the body is: its details carry
+/// the object's own path before the field's.
+pub(super) struct Item<'a> {
+    map: &'a Map<String, Value>,
+    at: String,
+    details: &'a mut Vec<(String, &'static str)>,
+}
+
+impl<'a> Item<'a> {
+    fn new(
+        map: &'a Map<String, Value>,
+        at: String,
+        known: &[&str],
+        details: &'a mut Vec<(String, &'static str)>,
+    ) -> Self {
+        for key in map.keys().filter(|key| !known.contains(&key.as_str())) {
+            details.push((format!("{at}{}", pointer(key)), "unknown_field"));
+        }
+        Self { map, at, details }
+    }
+
+    /// A field, `None` when absent or `null`.
+    fn optional(&self, key: &str) -> Option<&'a Value> {
+        self.map.get(key).filter(|v| !v.is_null())
+    }
+
+    fn fail(&mut self, key: &str, code: &'static str) {
+        self.details.push((format!("{}/{key}", self.at), code));
+    }
+
+    pub(super) fn text(&mut self, key: &str) -> Option<String> {
+        match self.optional(key) {
+            None => None,
+            Some(Value::String(text)) => Some(text.clone()),
+            Some(_) => {
+                self.fail(key, "invalid");
+                None
+            }
+        }
+    }
+
+    /// A required string; `""` when missing, which the details report.
+    pub(super) fn required_text(&mut self, key: &str) -> String {
+        if self.optional(key).is_none() {
+            self.fail(key, "required");
+            return String::new();
+        }
+        self.text(key).unwrap_or_default()
+    }
+
+    pub(super) fn int(&mut self, key: &str) -> Option<i64> {
+        match self.optional(key).map(Value::as_i64) {
+            None => None,
+            Some(Some(n)) => Some(n),
+            Some(None) => {
+                self.fail(key, "invalid");
+                None
+            }
+        }
+    }
+
+    /// A JSON number, whole or not.
+    pub(super) fn number(&mut self, key: &str) -> Option<f64> {
+        match self.optional(key).map(Value::as_f64) {
+            None => None,
+            Some(Some(x)) => Some(x),
+            Some(None) => {
+                self.fail(key, "invalid");
+                None
+            }
+        }
+    }
+}
+
 /// A route's query string, percent-decoded, with repeatable parameters.
-struct QueryString(Vec<(String, String)>);
+pub(super) struct QueryString(Vec<(String, String)>);
 
 impl QueryString {
     /// The parameters of `uri`; a name not in `known` fails
     /// `unknown_field` at its path, as an unknown body field does.
-    fn of(uri: &Uri, known: &[&str]) -> Result<Self, Response> {
+    pub(super) fn of(uri: &Uri, known: &[&str]) -> Result<Self, Response> {
         let Ok(Query(pairs)) = Query::<Vec<(String, String)>>::try_from_uri(uri) else {
             return Err(invalid(vec![(String::new(), "invalid")]));
         };
         let mut unknown: Vec<(String, &'static str)> = Vec::new();
         for (name, _) in &pairs {
-            let path = format!("/{}", name.replace('~', "~0").replace('/', "~1"));
+            let path = pointer(name);
             if !known.contains(&name.as_str()) && !unknown.iter().any(|(p, _)| *p == path) {
                 unknown.push((path, "unknown_field"));
             }
@@ -716,7 +843,7 @@ impl QueryString {
     }
 
     /// Every value of `key`, in order.
-    fn all(&self, key: &str) -> Vec<String> {
+    pub(super) fn all(&self, key: &str) -> Vec<String> {
         self.0
             .iter()
             .filter(|(k, _)| k == key)
@@ -725,7 +852,7 @@ impl QueryString {
     }
 
     /// The last value of `key`.
-    fn last(&self, key: &str) -> Option<&str> {
+    pub(super) fn last(&self, key: &str) -> Option<&str> {
         self.0
             .iter()
             .rev()
@@ -733,8 +860,25 @@ impl QueryString {
             .map(|(_, v)| v.as_str())
     }
 
+    /// The last value of a parameter the route needs; `""` when absent,
+    /// which the details report.
+    pub(super) fn required(&self, key: &str, details: &mut Vec<(String, &'static str)>) -> String {
+        match self.last(key) {
+            Some(text) => text.to_owned(),
+            None => {
+                details.push((format!("/{key}"), "required"));
+                String::new()
+            }
+        }
+    }
+
     /// An integer, `default` when absent. Its range is the engine's.
-    fn int(&self, key: &str, default: i64, details: &mut Vec<(String, &'static str)>) -> i64 {
+    pub(super) fn int(
+        &self,
+        key: &str,
+        default: i64,
+        details: &mut Vec<(String, &'static str)>,
+    ) -> i64 {
         match self.last(key).map(str::parse::<i64>) {
             None => default,
             Some(Ok(n)) => n,
@@ -746,7 +890,7 @@ impl QueryString {
     }
 
     /// `true` or `false`, `false` when absent.
-    fn flag(&self, key: &str, details: &mut Vec<(String, &'static str)>) -> bool {
+    pub(super) fn flag(&self, key: &str, details: &mut Vec<(String, &'static str)>) -> bool {
         match self.last(key) {
             None | Some("false") => false,
             Some("true") => true,
@@ -781,6 +925,10 @@ mod tests {
         assert_eq!(params.int("limit", 10, &mut details), 5);
         assert_eq!(params.int("after", 0, &mut details), 0);
         assert!(details.is_empty());
+        assert_eq!(params.required("query", &mut details), "deploy vpn");
+        assert!(details.is_empty());
+        assert_eq!(query("limit=1").required("query", &mut details), "");
+        assert_eq!(details.pop(), Some(("/query".to_owned(), "required")));
         assert_eq!(query("limit=x").int("limit", 10, &mut details), 10);
         assert!(!query("history=false").flag("history", &mut details));
         assert!(query("history=true").flag("history", &mut details));
@@ -838,6 +986,57 @@ mod tests {
                 ("/tags/1".to_owned(), "invalid"),
                 ("/tags/3".to_owned(), "invalid"),
                 ("/title".to_owned(), "required"),
+            ]
+        );
+    }
+
+    #[test]
+    fn objects_report_each_field_at_their_own_path() {
+        let map = |value: Value| value.as_object().unwrap().clone();
+        let read = |item: &mut Item<'_>| {
+            (
+                item.required_text("to"),
+                item.text("note"),
+                item.int("community"),
+                item.number("score"),
+            )
+        };
+        let known = ["to", "note", "community", "score"];
+        let mut body = Body::new(
+            map(json!({"links": [
+                {"to": "a", "note": null, "community": 3, "score": 1},
+                "b",
+                {"note": 1, "community": 1.5, "score": "0.5", "a/b": true},
+                {"to": "c", "score": 0.25},
+            ], "nodes": {}, "rev": "1"})),
+            &["links", "nodes", "edges", "rev"],
+        );
+        assert_eq!(
+            body.objects("links", &known, read),
+            vec![
+                ("a".to_owned(), None, Some(3), Some(1.0)),
+                (String::new(), None, None, None),
+                ("c".to_owned(), None, None, Some(0.25)),
+            ]
+        );
+        assert!(body.objects("nodes", &known, read).is_empty());
+        assert!(body.objects("edges", &known, read).is_empty());
+        assert_eq!(body.required_int("rev"), 0);
+        assert_eq!(body.required_int("after"), 0);
+        let mut details = body.fields.details.clone();
+        details.sort();
+        assert_eq!(
+            details,
+            vec![
+                ("/after".to_owned(), "required"),
+                ("/links/1".to_owned(), "invalid"),
+                ("/links/2/a~1b".to_owned(), "unknown_field"),
+                ("/links/2/community".to_owned(), "invalid"),
+                ("/links/2/note".to_owned(), "invalid"),
+                ("/links/2/score".to_owned(), "invalid"),
+                ("/links/2/to".to_owned(), "required"),
+                ("/nodes".to_owned(), "invalid"),
+                ("/rev".to_owned(), "invalid"),
             ]
         );
     }

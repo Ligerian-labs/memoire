@@ -241,8 +241,8 @@ impl Fields {
     }
 }
 
-/// The JSON Pointer of a top-level field, escaped per RFC 6901.
-fn pointer(key: &str) -> String {
+/// The JSON Pointer of the field `key` of an object, escaped per RFC 6901.
+pub fn pointer(key: &str) -> String {
     format!("/{}", key.replace('~', "~0").replace('/', "~1"))
 }
 

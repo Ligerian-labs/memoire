@@ -130,7 +130,7 @@ fn a_memory_lives_its_whole_life_over_http() {
             first["schema_version"].clone(),
             first["migrated_from"].clone()
         ),
-        (json!(1), json!(0))
+        (json!(2), json!(0))
     );
     let store_id = first["store_id"].as_str().unwrap().to_owned();
     assert!(store_id.starts_with("mst_"), "{first}");
@@ -138,13 +138,13 @@ fn a_memory_lives_its_whole_life_over_http() {
     assert_eq!(status, 200, "{again}");
     assert_eq!(
         again,
-        json!({"schema_version": 1, "migrated_from": 1, "store_id": store_id})
+        json!({"schema_version": 2, "migrated_from": 2, "store_id": store_id})
     );
     assert_eq!(
         reader.memory("mem", "GET", "", None),
         (
             200,
-            json!({"schema_version": 1, "supported_version": 1, "store_id": store_id})
+            json!({"schema_version": 2, "supported_version": 2, "store_id": store_id})
         )
     );
 
@@ -510,7 +510,7 @@ fn a_memory_lives_its_whole_life_over_http() {
         rows["results"][1]["rows"][0][0].as_i64().unwrap() >= 5,
         "{rows}"
     );
-    assert_eq!(rows["results"][2]["rows"], json!([["1"]]));
+    assert_eq!(rows["results"][2]["rows"], json!([["2"]]));
 
     // A memory request is a use of the database.
     let (_, detail) = sql.call("GET", "/databases/mem", None);
@@ -892,6 +892,13 @@ fn memory_permissions_or_database_permissions_open_the_routes() {
         format!("/memories/{id}"),
         "/events".to_owned(),
         "/export".to_owned(),
+        "/graph".to_owned(),
+        "/graph/query?query=shared".to_owned(),
+        format!("/graph/explain?node={id}"),
+        format!("/graph/path?from={id}&to={by}"),
+        "/graph/nodes".to_owned(),
+        "/graph/edges".to_owned(),
+        "/graph/pending".to_owned(),
     ];
     let writes = [
         ("/init".to_owned(), json!({})),
@@ -906,6 +913,21 @@ fn memory_permissions_or_database_permissions_open_the_routes() {
         ),
         (format!("/memories/{id}/dispute"), json!({"reason": "r"})),
         (format!("/memories/{id}/resolve"), json!({"reason": "r"})),
+        (
+            format!("/memories/{id}/link"),
+            json!({"to": by, "relation": "elaborates"}),
+        ),
+        (format!("/memories/{id}/unlink"), json!({"to": by})),
+        (
+            format!("/memories/{id}/annotate"),
+            json!({"rev": 1, "entities": ["Sharing"]}),
+        ),
+        (
+            "/graph/import".to_owned(),
+            json!({"graph": "app", "reset": true, "done": true,
+                   "nodes": [{"id": "lib_rs", "label": "lib.rs"}]}),
+        ),
+        ("/graph/rebuild".to_owned(), json!({})),
         (
             format!("/memories/{id}/supersede"),
             json!({"by": by, "reason": "r"}),
@@ -984,6 +1006,13 @@ fn memory_permissions_or_database_permissions_open_the_routes() {
         format!("/memories/{id}?scpoe=global"),
         "/events?scpoe=global".to_owned(),
         "/export?scpoe=global".to_owned(),
+        "/graph?scpoe=global".to_owned(),
+        "/graph/query?query=shared&scpoe=global".to_owned(),
+        format!("/graph/explain?node={id}&scpoe=global"),
+        format!("/graph/path?from={id}&to={by}&scpoe=global"),
+        "/graph/nodes?scpoe=global".to_owned(),
+        "/graph/edges?scpoe=global".to_owned(),
+        "/graph/pending?scpoe=global".to_owned(),
     ] {
         let (status, body) = memory_read.memory("shared", "GET", &path, None);
         assert_eq!(

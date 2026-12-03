@@ -1,0 +1,1354 @@
+//! The memory graph routes through the gateway: links, an imported graph,
+//! a model's annotations and the traversals over them, with their
+//! refusals and who may call them, on a real host and PostgreSQL.
+mod common;
+
+use common::*;
+use serde_json::{Value, json};
+
+const SETTINGS: &str = r#"data_dir = "data""#;
+
+/// A caller: a key's `Authorization` header.
+struct Key<'a> {
+    gateway: &'a Gateway,
+    auth: String,
+}
+
+impl Key<'_> {
+    fn call(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+        self.gateway.request(
+            method,
+            &format!("/v1/memoire{path}"),
+            &[("authorization", self.auth.as_str())],
+            body.as_ref(),
+        )
+    }
+
+    /// A read route of the store's memory.
+    fn get(&self, path: &str) -> (u16, Value) {
+        self.call("GET", &format!("/databases/mem/memory{path}"), None)
+    }
+
+    /// A write route of the store's memory.
+    fn post(&self, path: &str, body: Value) -> (u16, Value) {
+        self.call("POST", &format!("/databases/mem/memory{path}"), Some(body))
+    }
+
+    /// Remembers `body`; the memory's id.
+    fn remember(&self, body: Value) -> String {
+        let (status, memory) = self.post("/memories", body);
+        assert_eq!(status, 201, "{memory}");
+        memory["id"].as_str().unwrap().to_owned()
+    }
+}
+
+/// A key of `team` with `permissions`.
+fn key<'a>(gateway: &'a Gateway, owner: &Member, team: &str, permissions: &[&str]) -> Key<'a> {
+    let (status, body) = api_key(gateway, owner, team, permissions, None);
+    assert_eq!(status, 201, "{body}");
+    Key {
+        gateway,
+        auth: format!("Bearer {}", body["key"].as_str().unwrap()),
+    }
+}
+
+const MEMORY: &[&str] = &["memoire.memory.read", "memoire.memory.write"];
+
+/// An id no store holds.
+const MISSING: &str = "mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8";
+
+/// A gateway's owner and team, with a persistent database `mem` whose
+/// store is not initialised.
+fn team_with_database(gateway: &Gateway, email: &str, slug: &str) -> (Member, String) {
+    let owner = register(gateway, email);
+    let team = create_team(gateway, &owner, slug);
+    let creator = key(gateway, &owner, &team, &["memoire.databases.create"]);
+    let (status, body) = creator.call(
+        "POST",
+        "/databases",
+        Some(json!({"name": "mem", "kind": "persistent"})),
+    );
+    assert_eq!(status, 201, "{body}");
+    (owner, team)
+}
+
+/// [`team_with_database`], with the store initialised.
+fn setup(gateway: &Gateway, email: &str, slug: &str) -> (Member, String) {
+    let (owner, team) = team_with_database(gateway, email, slug);
+    let writer = key(gateway, &owner, &team, MEMORY);
+    let (status, body) = writer.call("POST", "/databases/mem/memory/init", None);
+    assert_eq!(status, 200, "{body}");
+    (owner, team)
+}
+
+fn code(body: &Value) -> &str {
+    body["error"]["code"].as_str().unwrap_or("")
+}
+
+/// The details a refused request answers, each a path and a code.
+type Details = Vec<(&'static str, &'static str)>;
+
+/// `validation_failed` with `details`, each a path and a code.
+fn invalid(details: &[(&str, &str)]) -> Value {
+    let details: Vec<Value> = details
+        .iter()
+        .map(|(path, code)| json!({"path": path, "code": code}))
+        .collect();
+    json!({"error": {"code": "validation_failed", "classification": "permanent",
+                     "details": details}})
+}
+
+/// The values of `field` in the objects of `list`, in order.
+fn each<'a>(list: &'a Value, field: &str) -> Vec<&'a str> {
+    list.as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item[field].as_str().unwrap())
+        .collect()
+}
+
+/// `relation dst` of the edges from `src` in `edges` whose origin is
+/// `origin`, sorted.
+fn edges_of(edges: &Value, src: &str, origin: &str) -> Vec<String> {
+    let mut found: Vec<String> = edges
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["src"] == src && e["origin"] == origin)
+        .map(|e| {
+            format!(
+                "{} {}",
+                e["relation"].as_str().unwrap(),
+                e["dst"].as_str().unwrap()
+            )
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// Three memories: `a` and `b` cite one file, `b` mentions `c`.
+fn three(key: &Key<'_>) -> (String, String, String) {
+    let c = key.remember(json!({"title": "Snapshots run every six hours", "tags": ["backup"]}));
+    let a = key.remember(json!({
+        "title": "Restore replaces the database file in place",
+        "evidence": ["crates/gateway/src/snapshot.rs:12"], "tags": ["backup"],
+    }));
+    let b = key.remember(json!({
+        "title": "A restore closes every open reader first",
+        "body": format!("Needed because of {c}."),
+        "evidence": ["crates/gateway/src/snapshot.rs:90"],
+    }));
+    (a, b, c)
+}
+
+#[test]
+fn memories_are_linked_by_their_fields_and_by_what_agents_declare() {
+    let Some(db) = database() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let gateway = Gateway::start(&config(dir.path(), SETTINGS), &db);
+    let (owner, team) = setup(&gateway, "links@memoire.test", "links-team");
+    let writer = key(&gateway, &owner, &team, MEMORY);
+    let reader = key(&gateway, &owner, &team, &["memoire.memory.read"]);
+
+    // The derived edges, written with the memory.
+    let a = writer.remember(json!({
+        "title": "The gateway keeps one writer per database",
+        "tags": ["gateway"], "evidence": ["crates/gateway/src/data.rs:40"],
+    }));
+    let (status, near) = reader.get(&format!("/graph/explain?node={a}"));
+    assert_eq!(status, 200, "{near}");
+    assert_eq!(near["seeds"], json!([a]));
+    assert_eq!(
+        each(&near["nodes"], "id"),
+        [&a, "ref:crates/gateway/src/data.rs", "tag:gateway"]
+    );
+    assert_eq!(
+        near["nodes"][0],
+        json!({"id": a, "sort": "memory", "label": "The gateway keeps one writer per database",
+               "kind": "fact", "status": "inferred", "scope": "global", "depth": 0})
+    );
+    assert_eq!(
+        near["nodes"][1],
+        json!({"id": "ref:crates/gateway/src/data.rs", "sort": "ref",
+               "label": "crates/gateway/src/data.rs", "depth": 1})
+    );
+    assert_eq!(
+        edges_of(&near["edges"], &a, "derived"),
+        ["cites ref:crates/gateway/src/data.rs", "tagged tag:gateway"]
+    );
+    assert_eq!(near["truncated"], false);
+
+    // A remember carries its links.
+    let b = writer.remember(json!({
+        "title": "Writes queue behind the single writer",
+        "links": [{"to": a, "relation": "elaborates", "note": "more detail"},
+                  {"to": "ent:gateway", "relation": "about", "note": null}],
+        "agent": "agent-a", "session": "s-1",
+    }));
+    let (_, near) = reader.get(&format!("/graph/explain?node={b}"));
+    assert_eq!(
+        edges_of(&near["edges"], &b, "declared"),
+        ["about ent:gateway".to_owned(), format!("elaborates {a}")]
+    );
+    let elaborates = near["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["relation"] == "elaborates")
+        .unwrap();
+    assert_eq!(
+        *elaborates,
+        json!({"src": b, "dst": a, "relation": "elaborates", "origin": "declared",
+               "score": 1.0, "note": "more detail"})
+    );
+    // A link to what the store does not hold refuses the whole memory.
+    for (to, refusal) in [
+        (
+            MISSING,
+            json!({"error": {"code": "memory_not_found", "classification": "permanent"},
+                   "data": {"id": MISSING}}),
+        ),
+        (
+            "g:app:x",
+            json!({"error": {"code": "memory_node_not_found", "classification": "permanent"},
+                   "data": {"node": "g:app:x"}}),
+        ),
+    ] {
+        assert_eq!(
+            writer.post(
+                "/memories",
+                json!({"title": "Never written", "links": [{"to": to, "relation": "about"}]}),
+            ),
+            (404, refusal),
+            "{to}"
+        );
+    }
+    let (_, all) = reader.get("/memories");
+    assert_eq!(each(&all["memories"], "id"), [&b, &a]);
+
+    // Link: the edge as stored; the same link again replaces the note.
+    let link = format!("/memories/{a}/link");
+    let (status, edge) = writer.post(
+        &link,
+        json!({"to": b, "relation": "depends_on", "note": "the reason",
+               "agent": "agent-a", "session": "s-1"}),
+    );
+    assert_eq!(status, 201, "{edge}");
+    assert_eq!(
+        edge,
+        json!({"src": a, "dst": b, "relation": "depends_on", "origin": "declared",
+               "score": 1.0, "confidence": null, "graph": null, "note": "the reason"})
+    );
+    let (status, again) = writer.post(&link, json!({"to": b, "relation": "depends_on"}));
+    assert_eq!(
+        (status, again["note"].clone()),
+        (201, Value::Null),
+        "{again}"
+    );
+    let (status, held) = reader.get("/graph");
+    assert_eq!(status, 200, "{held}");
+    assert_eq!(
+        held,
+        json!({"memories": 2, "pending": 2, "tags": 1, "refs": 1, "entities": 1,
+               "declared": 3, "derived": 2, "model": 0, "imported": 0, "graphs": []})
+    );
+    // The log says who linked what.
+    let (_, log) = reader.get("/events");
+    let linked: Vec<&Value> = log["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["verb"] == "link")
+        .collect();
+    assert_eq!(linked.len(), 2, "{log}");
+    assert!(linked.iter().all(|e| e["memory_id"] == json!(a)), "{log}");
+
+    // What a link may not reach.
+    let not_found = json!({"error": {"code": "memory_not_found", "classification": "permanent"}});
+    assert_eq!(
+        writer.post(&link, json!({"to": MISSING, "relation": "about"})),
+        (
+            404,
+            json!({"error": {"code": "memory_not_found", "classification": "permanent"},
+                   "data": {"id": MISSING}})
+        )
+    );
+    assert_eq!(
+        writer.post(&link, json!({"to": "g:app:x", "relation": "about"})),
+        (
+            404,
+            json!({"error": {"code": "memory_node_not_found", "classification": "permanent"},
+                   "data": {"node": "g:app:x"}})
+        )
+    );
+    let (status, body) = writer.post(
+        &format!("/memories/{MISSING}/link"),
+        json!({"to": b, "relation": "about"}),
+    );
+    assert_eq!((status, code(&body)), (404, "memory_not_found"), "{body}");
+    // A path that is no memory id is no memory.
+    for (verb, body) in [
+        ("link", json!({"to": b, "relation": "about"})),
+        ("unlink", json!({"to": b})),
+        ("annotate", json!({"rev": 1})),
+    ] {
+        assert_eq!(
+            writer.post(&format!("/memories/not-an-id/{verb}"), body),
+            (404, not_found.clone()),
+            "{verb}"
+        );
+    }
+    assert_eq!(
+        writer.post(&link, json!({"to": a, "relation": "is"})),
+        (422, invalid(&[("/to", "invalid")]))
+    );
+
+    // A key that may only read declares nothing and removes nothing.
+    for (path, body) in [
+        (link.clone(), json!({"to": b, "relation": "about"})),
+        (format!("/memories/{a}/unlink"), json!({"to": b})),
+    ] {
+        let (status, answer) = reader.post(&path, body);
+        assert_eq!(
+            (status, code(&answer)),
+            (403, "unauthorized"),
+            "{path}: {answer}"
+        );
+    }
+
+    // Unlink: only the declared edges, of one relation or of all.
+    let unlink = format!("/memories/{a}/unlink");
+    assert_eq!(
+        writer.post(&unlink, json!({"to": b, "relation": "other"})),
+        (200, json!({"removed": 0}))
+    );
+    assert_eq!(
+        writer.post(&unlink, json!({"to": b, "session": "s-1"})),
+        (200, json!({"removed": 1}))
+    );
+    assert_eq!(
+        writer.post(&unlink, json!({"to": "tag:gateway"})),
+        (200, json!({"removed": 0}))
+    );
+    // An entity goes with the last edge that ends on it.
+    assert_eq!(
+        writer.post(
+            &format!("/memories/{b}/unlink"),
+            json!({"to": "ent:gateway", "relation": "about"}),
+        ),
+        (200, json!({"removed": 1}))
+    );
+    let (_, held) = reader.get("/graph");
+    assert_eq!(
+        (
+            held["declared"].clone(),
+            held["entities"].clone(),
+            held["derived"].clone()
+        ),
+        (json!(1), json!(0), json!(2))
+    );
+
+    // A forgotten memory takes no new link.
+    let (status, _) = writer.post(&format!("/memories/{a}/forget"), json!({"reason": "wrong"}));
+    assert_eq!(status, 200);
+    let (status, body) = writer.post(&link, json!({"to": b, "relation": "about"}));
+    assert_eq!((status, code(&body)), (409, "memory_not_current"), "{body}");
+}
+
+#[test]
+fn traversals_read_the_graph_from_words_a_node_or_two() {
+    let Some(db) = database() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let gateway = Gateway::start(&config(dir.path(), SETTINGS), &db);
+    let (owner, team) = setup(&gateway, "walks@memoire.test", "walks-team");
+    let writer = key(&gateway, &owner, &team, MEMORY);
+    let reader = key(&gateway, &owner, &team, &["memoire.databases.read"]);
+    let (a, b, c) = three(&writer);
+    let other = writer.remember(json!({
+        "title": "Restore drills happen monthly", "scope": "org:acme",
+    }));
+    let file = "ref:crates/gateway/src/snapshot.rs";
+
+    // Query: every scope without `scope`, else those given.
+    let (status, found) = reader.get("/graph/query?query=restore&depth=1");
+    assert_eq!(status, 200, "{found}");
+    let seeds: Vec<&str> = found["seeds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s.as_str().unwrap())
+        .collect();
+    for id in [&a, &b, &other] {
+        assert!(seeds.contains(&id.as_str()), "{id}: {found}");
+    }
+    // One hop from `b` reaches what it mentions.
+    assert!(each(&found["nodes"], "id").contains(&c.as_str()), "{found}");
+    let (_, global) = reader.get("/graph/query?query=restore&scope=global");
+    let reached = each(&global["nodes"], "id");
+    assert!(reached.contains(&a.as_str()), "{global}");
+    assert!(!reached.contains(&other.as_str()), "{global}");
+    let (_, acme) = reader.get("/graph/query?query=restore&scope=org%3Aacme");
+    assert_eq!(acme["seeds"], json!([other]));
+    let (_, both) = reader.get("/graph/query?query=restore&scope=org%3Aacme&scope=global");
+    for id in [&a, &b, &other] {
+        assert!(each(&both["nodes"], "id").contains(&id.as_str()), "{both}");
+    }
+    // One seed, and a budget that fits little more.
+    let (_, one) = reader.get("/graph/query?query=restore+replaces+file&seeds=1&budget=45");
+    assert_eq!(one["seeds"].as_array().unwrap()[0], json!(a), "{one}");
+    assert_eq!(one["truncated"], true, "{one}");
+    // Words that find nothing give an empty answer.
+    assert_eq!(
+        reader.get("/graph/query?query=zebra"),
+        (
+            200,
+            json!({"seeds": [], "nodes": [], "edges": [], "truncated": false})
+        )
+    );
+
+    // Explain: by id or by label, one hop unless told.
+    let (_, near) = reader.get(&format!("/graph/explain?node={a}"));
+    assert_eq!(each(&near["nodes"], "id"), [&a, file, "tag:backup"]);
+    let (_, far) = reader.get(&format!("/graph/explain?node={a}&depth=2"));
+    let mut reached = each(&far["nodes"], "id");
+    reached.sort_unstable();
+    let mut expected = vec![a.as_str(), b.as_str(), c.as_str(), file, "tag:backup"];
+    expected.sort_unstable();
+    assert_eq!(reached, expected);
+    let (_, tight) = reader.get(&format!("/graph/explain?node={a}&depth=2&budget=45"));
+    assert_eq!(tight["truncated"], true, "{tight}");
+    assert_eq!(tight["nodes"][0]["id"], json!(a));
+    let (_, by_label) = reader.get("/graph/explain?node=the+snapshot.rs+file");
+    assert_eq!(by_label["seeds"], json!([file]));
+    assert_eq!(
+        reader.get("/graph/explain?node=tag%3Anone"),
+        (
+            404,
+            json!({"error": {"code": "memory_node_not_found", "classification": "permanent"},
+                   "data": {"node": "tag:none"}})
+        )
+    );
+    assert_eq!(
+        reader.get(&format!("/graph/explain?node={MISSING}")),
+        (
+            404,
+            json!({"error": {"code": "memory_not_found", "classification": "permanent"},
+                   "data": {"id": MISSING}})
+        )
+    );
+
+    // Path: through the file both cite, then the mention.
+    let (status, path) = reader.get(&format!("/graph/path?from={a}&to={c}"));
+    assert_eq!(status, 200, "{path}");
+    assert_eq!(path["found"], true);
+    assert_eq!(each(&path["nodes"], "id"), [&a, file, b.as_str(), &c]);
+    assert_eq!(
+        each(&path["edges"], "relation"),
+        ["cites", "cites", "mentions"]
+    );
+    assert_eq!(
+        reader.get(&format!("/graph/path?from={a}&to={c}&max_depth=2")),
+        (200, json!({"found": false, "nodes": [], "edges": []}))
+    );
+    let (_, same) = reader.get(&format!("/graph/path?from={a}&to={a}"));
+    assert_eq!(
+        (same["found"].clone(), each(&same["nodes"], "id")),
+        (json!(true), vec![a.as_str()])
+    );
+    let (status, body) = reader.get(&format!("/graph/path?from={a}&to=tag%3Anone"));
+    assert_eq!(
+        (status, code(&body)),
+        (404, "memory_node_not_found"),
+        "{body}"
+    );
+
+    // A key that reaches nothing of the team's databases reads no graph.
+    let stranger = register(&gateway, "walker@memoire.test");
+    let elsewhere = create_team(&gateway, &stranger, "walker-team");
+    let outsider = key(&gateway, &stranger, &elsewhere, MEMORY);
+    let (status, body) = outsider.get("/graph");
+    assert_eq!((status, code(&body)), (404, "database_not_found"), "{body}");
+}
+
+#[test]
+fn an_imported_graph_arrives_in_parts_and_is_read_in_pages() {
+    let Some(db) = database() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let gateway = Gateway::start(&config(dir.path(), SETTINGS), &db);
+    let (owner, team) = setup(&gateway, "imports@memoire.test", "imports-team");
+    let writer = key(&gateway, &owner, &team, MEMORY);
+    let reader = key(&gateway, &owner, &team, &["memoire.memory.read"]);
+    let memory = writer.remember(json!({
+        "title": "Restore replaces the database file in place",
+        "evidence": ["crates/gateway/src/snapshot.rs:12"],
+    }));
+    let node = |id: &str, label: &str, file: &str| {
+        json!({"id": id, "label": label, "file_type": "code", "source_file": file,
+               "source_location": "L1", "community": 0})
+    };
+
+    // The first part resets, the last says the graph is whole.
+    let first = json!({
+        "graph": "app", "reset": true,
+        "nodes": [node("snapshot_rs", "snapshot.rs", "crates/gateway/src/snapshot.rs"),
+                  node("snapshot_restore", "restore()", "crates/gateway/src/snapshot.rs"),
+                  {"id": "lib_rs", "label": "lib.rs"}],
+        "agent": "importer", "session": "s-1",
+    });
+    assert_eq!(
+        writer.post("/graph/import", first.clone()),
+        (
+            200,
+            json!({"graph": "app", "nodes": 3, "edges": 0, "located": 0})
+        )
+    );
+    let (_, held) = reader.get("/graph");
+    assert_eq!(
+        held["graphs"],
+        json!([{"name": "app", "nodes": 3, "edges": 0, "imported_at": null}])
+    );
+    let last = json!({
+        "graph": "app", "done": true,
+        "edges": [{"source": "snapshot_rs", "target": "snapshot_restore",
+                   "relation": "contains", "confidence": "EXTRACTED"},
+                  {"source": "lib_rs", "target": "snapshot_rs",
+                   "relation": "imports", "score": 0.5}],
+    });
+    assert_eq!(
+        writer.post("/graph/import", last.clone()),
+        (
+            200,
+            json!({"graph": "app", "nodes": 3, "edges": 2, "located": 1})
+        )
+    );
+    let (status, held) = reader.get("/graph");
+    assert_eq!(status, 200, "{held}");
+    assert!(
+        held["graphs"][0]["imported_at"].is_string(),
+        "{}",
+        held["graphs"]
+    );
+    assert_eq!(
+        (
+            held["memories"].clone(),
+            held["refs"].clone(),
+            held["derived"].clone(),
+            held["imported"].clone(),
+            held["graphs"][0]["edges"].clone(),
+        ),
+        (json!(1), json!(1), json!(2), json!(2), json!(2))
+    );
+
+    // The nodes, page by page.
+    let mut nodes = Vec::new();
+    let (mut after, mut pages) = (0, 0);
+    loop {
+        let (status, page) = reader.get(&format!("/graph/nodes?limit=3&after={after}"));
+        assert_eq!(status, 200, "{page}");
+        nodes.extend(page["nodes"].as_array().unwrap().clone());
+        pages += 1;
+        match page["next_after"].as_i64() {
+            Some(next) => after = next,
+            None => break,
+        }
+    }
+    assert_eq!(pages, 2);
+    let mut ids: Vec<&str> = nodes.iter().map(|n| n["id"].as_str().unwrap()).collect();
+    ids.sort_unstable();
+    assert_eq!(
+        ids,
+        [
+            "g:app:lib_rs",
+            "g:app:snapshot_restore",
+            "g:app:snapshot_rs",
+            "ref:crates/gateway/src/snapshot.rs"
+        ]
+    );
+    let restore = nodes
+        .iter()
+        .find(|n| n["id"] == "g:app:snapshot_restore")
+        .unwrap();
+    assert_eq!(
+        *restore,
+        json!({"id": "g:app:snapshot_restore", "sort": "graph", "label": "restore()",
+               "graph": "app", "file_type": "code",
+               "source_file": "crates/gateway/src/snapshot.rs", "source_location": "L1",
+               "community": 0})
+    );
+    let (_, whole) = reader.get("/graph/nodes");
+    assert_eq!(
+        (
+            whole["nodes"].as_array().unwrap().len(),
+            whole["next_after"].clone()
+        ),
+        (4, Value::Null)
+    );
+
+    // The edges, one by one: what the memory cites, the file it names in
+    // the graph, and the graph's own.
+    let mut edges = Vec::new();
+    let mut after = 0;
+    loop {
+        let (status, page) = reader.get(&format!("/graph/edges?limit=1&after={after}"));
+        assert_eq!(status, 200, "{page}");
+        edges.extend(page["edges"].as_array().unwrap().clone());
+        match page["next_after"].as_i64() {
+            Some(next) => after = next,
+            None => break,
+        }
+    }
+    let mut relations: Vec<&str> = edges
+        .iter()
+        .map(|e| e["relation"].as_str().unwrap())
+        .collect();
+    relations.sort_unstable();
+    assert_eq!(relations, ["cites", "contains", "imports", "locates"]);
+    let contains = edges.iter().find(|e| e["relation"] == "contains").unwrap();
+    assert_eq!(
+        *contains,
+        json!({"src": "g:app:snapshot_rs", "dst": "g:app:snapshot_restore",
+               "relation": "contains", "origin": "imported", "score": 1.0,
+               "confidence": "EXTRACTED", "graph": "app", "note": null})
+    );
+    let imports = edges.iter().find(|e| e["relation"] == "imports").unwrap();
+    assert_eq!(
+        (imports["score"].clone(), imports["confidence"].clone()),
+        (json!(0.5), Value::Null)
+    );
+
+    // From the memory to the function, through the file.
+    let (_, path) = reader.get(&format!(
+        "/graph/path?from={memory}&to=g%3Aapp%3Asnapshot_restore"
+    ));
+    assert_eq!(path["found"], true, "{path}");
+    assert_eq!(
+        each(&path["edges"], "relation"),
+        ["cites", "locates", "contains"]
+    );
+    assert_eq!(
+        path["nodes"][3]["source_file"],
+        "crates/gateway/src/snapshot.rs"
+    );
+    // A declared link reaches a node of the graph, and no other.
+    let link = format!("/memories/{memory}/link");
+    let (status, edge) = writer.post(&link, json!({"to": "g:app:lib_rs", "relation": "about"}));
+    assert_eq!(status, 201, "{edge}");
+    let (status, body) = writer.post(&link, json!({"to": "g:app:main_rs", "relation": "about"}));
+    assert_eq!(
+        (status, code(&body)),
+        (404, "memory_node_not_found"),
+        "{body}"
+    );
+
+    // Rebuild computes the derived edges again, a page at a time; it
+    // needs no body.
+    let rebuilt = json!({"memories": 1, "next_after": null});
+    let (status, _, bytes) = gateway.raw(
+        "POST",
+        "/v1/memoire/databases/mem/memory/graph/rebuild",
+        &[("authorization", writer.auth.as_str())],
+        None,
+    );
+    assert_eq!(
+        (status, serde_json::from_slice::<Value>(&bytes).unwrap()),
+        (200, rebuilt.clone())
+    );
+    assert_eq!(
+        writer.post(
+            "/graph/rebuild",
+            json!({"after": 0, "agent": "a", "session": "s"})
+        ),
+        (200, rebuilt)
+    );
+    assert_eq!(
+        writer.post("/graph/rebuild", json!({"after": 1_000_000})),
+        (200, json!({"memories": 0, "next_after": null}))
+    );
+    let (_, after_rebuild) = reader.get("/graph");
+    assert_eq!(
+        (
+            after_rebuild["derived"].clone(),
+            after_rebuild["declared"].clone()
+        ),
+        (json!(2), json!(1))
+    );
+
+    // A key that may only read imports nothing and rebuilds nothing.
+    for (path, body) in [("/graph/import", first), ("/graph/rebuild", json!({}))] {
+        let (status, answer) = reader.post(path, body);
+        assert_eq!(
+            (status, code(&answer)),
+            (403, "unauthorized"),
+            "{path}: {answer}"
+        );
+    }
+
+    // `reset` alone removes the graph.
+    assert_eq!(
+        writer.post("/graph/import", json!({"graph": "app", "reset": true})),
+        (
+            200,
+            json!({"graph": "app", "nodes": 0, "edges": 0, "located": 0})
+        )
+    );
+    let (_, held) = reader.get("/graph");
+    assert_eq!(
+        (held["graphs"].clone(), held["imported"].clone()),
+        (json!([]), json!(0))
+    );
+
+    // A part as large as the engine takes, then one node more.
+    let mut nodes: Vec<Value> = (0..2_000)
+        .map(|i| json!({"id": format!("n{i}"), "label": format!("node {i}")}))
+        .collect();
+    let edges: Vec<Value> = (0..5_000)
+        .map(|i| {
+            json!({"source": format!("n{}", i % 2_000), "target": format!("n{}", (i + 1) % 2_000),
+                   "relation": format!("r{}", i / 2_000)})
+        })
+        .collect();
+    assert_eq!(
+        writer.post(
+            "/graph/import",
+            json!({"graph": "big", "reset": true, "nodes": nodes, "edges": edges, "done": true}),
+        ),
+        (
+            200,
+            json!({"graph": "big", "nodes": 2_000, "edges": 5_000, "located": 0})
+        )
+    );
+    let (_, page) = reader.get("/graph/nodes");
+    assert_eq!(page["nodes"].as_array().unwrap().len(), 1_000);
+    assert!(page["next_after"].is_i64(), "{}", page["next_after"]);
+    nodes.push(json!({"id": "one-more", "label": "one more"}));
+    let (status, body) = writer.post("/graph/import", json!({"graph": "big", "nodes": nodes}));
+    assert_eq!((status, code(&body)), (422, "memory_too_large"), "{body}");
+    assert_eq!(
+        body["data"],
+        json!({"field": "nodes", "limit": 2_000, "size": 2_001})
+    );
+}
+
+#[test]
+fn a_model_annotates_the_memories_it_has_not_read() {
+    let Some(db) = database() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let gateway = Gateway::start(&config(dir.path(), SETTINGS), &db);
+    let (owner, team) = setup(&gateway, "models@memoire.test", "models-team");
+    let writer = key(&gateway, &owner, &team, MEMORY);
+    let reader = key(&gateway, &owner, &team, &["memoire.memory.read"]);
+    let (a, b, c) = three(&writer);
+    let other = writer.remember(json!({
+        "title": "Restore drills happen monthly", "scope": "org:acme",
+    }));
+
+    // Pending: oldest first, each with the memories closest to its title.
+    let (status, pending) = reader.get("/graph/pending");
+    assert_eq!(status, 200, "{pending}");
+    assert_eq!(each(&pending["memories"], "id"), [&c, &a, &b, &other]);
+    let of_a = &pending["memories"][1];
+    assert_eq!(
+        (
+            of_a["rev"].clone(),
+            of_a["kind"].clone(),
+            of_a["scope"].clone(),
+            of_a["title"].clone(),
+            of_a["body"].clone(),
+            of_a["tags"].clone(),
+        ),
+        (
+            json!(1),
+            json!("fact"),
+            json!("global"),
+            json!("Restore replaces the database file in place"),
+            json!(""),
+            json!(["backup"]),
+        )
+    );
+    let candidates = each(&of_a["candidates"], "id");
+    assert!(candidates.contains(&b.as_str()), "{of_a}");
+    assert!(!candidates.contains(&a.as_str()), "{of_a}");
+    assert!(of_a["candidates"][0]["title"].is_string(), "{of_a}");
+    let (_, scoped) = reader.get("/graph/pending?scope=org%3Aacme&scope=client%3Anone");
+    assert_eq!(each(&scoped["memories"], "id"), [&other]);
+    let (_, first) = reader.get("/graph/pending?limit=1");
+    assert_eq!(each(&first["memories"], "id"), [&c]);
+
+    // Annotate: the entities by name, the links to other memories.
+    let annotate = format!("/memories/{a}/annotate");
+    let reading = json!({
+        "rev": 1, "entities": ["Restore", "Database file", "restore"],
+        "links": [{"to": b, "relation": "same_topic", "score": 0.9},
+                  {"to": c, "relation": "follows", "score": null}],
+        "agent": "model-x", "session": "s-9",
+    });
+    let (status, answer) = reader.post(&annotate, reading.clone());
+    assert_eq!((status, code(&answer)), (403, "unauthorized"), "{answer}");
+    assert_eq!(
+        writer.post(&annotate, reading),
+        (200, json!({"id": a, "rev": 1, "edges": 4}))
+    );
+    let (_, near) = reader.get(&format!("/graph/explain?node={a}"));
+    assert_eq!(
+        edges_of(&near["edges"], &a, "model"),
+        [
+            "about ent:database-file".to_owned(),
+            "about ent:restore".to_owned(),
+            format!("follows {c}"),
+            format!("same_topic {b}"),
+        ]
+    );
+    let scores: Vec<(&str, f64)> = near["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["origin"] == "model" && e["dst"].as_str().unwrap().starts_with("mem_"))
+        .map(|e| {
+            (
+                e["relation"].as_str().unwrap(),
+                e["score"].as_f64().unwrap(),
+            )
+        })
+        .collect();
+    assert!(scores.contains(&("same_topic", 0.9)), "{near}");
+    assert!(scores.contains(&("follows", 0.7)), "{near}");
+    let entity = near["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == "ent:database-file")
+        .unwrap();
+    assert_eq!(
+        (entity["sort"].clone(), entity["label"].clone()),
+        (json!("entity"), json!("Database file"))
+    );
+    let (_, held) = reader.get("/graph");
+    assert_eq!(
+        (
+            held["pending"].clone(),
+            held["entities"].clone(),
+            held["model"].clone()
+        ),
+        (json!(3), json!(2), json!(4))
+    );
+    let (_, left) = reader.get("/graph/pending");
+    assert_eq!(each(&left["memories"], "id"), [&c, &b, &other]);
+
+    // A second reading replaces the first.
+    assert_eq!(
+        writer.post(&annotate, json!({"rev": 1, "entities": ["Snapshot"]})),
+        (200, json!({"id": a, "rev": 1, "edges": 1}))
+    );
+    let (_, near) = reader.get(&format!("/graph/explain?node={a}"));
+    assert_eq!(
+        edges_of(&near["edges"], &a, "model"),
+        ["about ent:snapshot"]
+    );
+
+    // A changed text is pending again, and a reading of the old one is
+    // refused.
+    let (status, revised) = writer.post(
+        &format!("/memories/{a}/revise"),
+        json!({"reason": "detail", "body": "New text."}),
+    );
+    assert_eq!(
+        (status, revised["rev"].clone()),
+        (200, json!(2)),
+        "{revised}"
+    );
+    let (_, again) = reader.get("/graph/pending");
+    let of_a = again["memories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == json!(a))
+        .unwrap();
+    assert_eq!(
+        (of_a["rev"].clone(), of_a["body"].clone()),
+        (json!(2), json!("New text."))
+    );
+    assert_eq!(
+        writer.post(&annotate, json!({"rev": 1, "entities": ["Snapshot"]})),
+        (
+            409,
+            json!({"error": {"code": "memory_conflict", "classification": "conflict"},
+                   "data": {"id": a, "current_rev": 2, "since_rev": 1}})
+        )
+    );
+    assert_eq!(
+        writer.post(&annotate, json!({"rev": 2})),
+        (200, json!({"id": a, "rev": 2, "edges": 0}))
+    );
+    assert_eq!(
+        writer.post(&annotate, json!({"rev": 3})),
+        (
+            422,
+            json!({"error": {"code": "validation_failed", "classification": "permanent",
+                             "details": [{"path": "/rev", "code": "out_of_range"}]},
+                   "data": {"id": a, "rev": 3, "current_rev": 2}})
+        )
+    );
+    let (status, body) = writer.post(
+        &format!("/memories/{MISSING}/annotate"),
+        json!({"rev": 1, "entities": ["Snapshot"]}),
+    );
+    assert_eq!((status, code(&body)), (404, "memory_not_found"), "{body}");
+}
+
+#[test]
+fn malformed_graph_requests_are_refused_field_by_field() {
+    let Some(db) = database() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let gateway = Gateway::start(&config(dir.path(), SETTINGS), &db);
+    let (owner, team) = setup(&gateway, "shapes@memoire.test", "shapes-team");
+    let writer = key(&gateway, &owner, &team, MEMORY);
+    let a = writer.remember(json!({"title": "The first of two"}));
+    let b = writer.remember(json!({"title": "Something else entirely"}));
+
+    // The bodies: the JSON shape here, the values in the engine.
+    let link = format!("/memories/{a}/link");
+    let unlink = format!("/memories/{a}/unlink");
+    let annotate = format!("/memories/{a}/annotate");
+    let edge = |extra: Value| {
+        let mut edge = json!({"source": "a", "target": "b", "relation": "calls"});
+        for (name, value) in extra.as_object().unwrap() {
+            edge[name] = value.clone();
+        }
+        edge
+    };
+    let cases: Vec<(&str, Value, Details)> = vec![
+        // Remember's links.
+        (
+            "/memories",
+            json!({"title": "x", "links": "tag:x"}),
+            vec![("/links", "invalid")],
+        ),
+        (
+            "/memories",
+            json!({"title": "x", "links": [{"to": "tag:x"}, "tag:x",
+                                           {"to": 1, "relation": "about", "why": "?"}]}),
+            vec![
+                ("/links/0/relation", "required"),
+                ("/links/1", "invalid"),
+                ("/links/2/why", "unknown_field"),
+                ("/links/2/to", "invalid"),
+            ],
+        ),
+        (
+            "/memories",
+            json!({"title": "x", "links": [{"to": "tag:x", "relation": "about"},
+                                           {"to": "nope", "relation": "about"}]}),
+            vec![("/links/1/to", "invalid")],
+        ),
+        (
+            "/memories",
+            json!({"title": "x", "links": [{"to": "tag:x", "relation": "about", "note": " "}]}),
+            vec![("/links/0/note", "invalid")],
+        ),
+        // Link and unlink.
+        (
+            &link,
+            json!({}),
+            vec![("/to", "required"), ("/relation", "required")],
+        ),
+        (
+            &link,
+            json!({"to": "tag:x", "relation": "about", "note": 3}),
+            vec![("/note", "invalid")],
+        ),
+        (
+            &link,
+            json!({"to": "tag:x", "relation": "about", "score": 1}),
+            vec![("/score", "unknown_field")],
+        ),
+        (
+            &link,
+            json!({"to": "nope", "relation": "about"}),
+            vec![("/to", "invalid")],
+        ),
+        (
+            &link,
+            json!({"to": "tag:x", "relation": "Bad"}),
+            vec![("/relation", "invalid")],
+        ),
+        (
+            &link,
+            json!({"to": "tag:x", "relation": "about", "session": "s\u{1}"}),
+            vec![("/session", "invalid")],
+        ),
+        (
+            &unlink,
+            json!({"relation": "about"}),
+            vec![("/to", "required")],
+        ),
+        (
+            &unlink,
+            json!({"to": "tag:x", "relation": 1}),
+            vec![("/relation", "invalid")],
+        ),
+        (
+            &unlink,
+            json!({"to": "tag:x", "note": "n"}),
+            vec![("/note", "unknown_field")],
+        ),
+        // Annotate.
+        (&annotate, json!({}), vec![("/rev", "required")]),
+        (
+            &annotate,
+            json!({"rev": "1", "entities": "Restore"}),
+            vec![("/rev", "invalid"), ("/entities", "invalid")],
+        ),
+        (
+            &annotate,
+            json!({"rev": 1.5, "entities": ["ok", 2]}),
+            vec![("/rev", "invalid"), ("/entities/1", "invalid")],
+        ),
+        (
+            &annotate,
+            json!({"rev": 1, "links": [{"to": b, "relation": "same_topic", "score": "high"},
+                                       {"to": b, "relation": "same_topic", "note": "n"}]}),
+            vec![
+                ("/links/0/score", "invalid"),
+                ("/links/1/note", "unknown_field"),
+            ],
+        ),
+        (
+            &annotate,
+            json!({"rev": 1, "links": [{"to": b, "relation": "same_topic", "score": 1.5}]}),
+            vec![("/links/0/score", "out_of_range")],
+        ),
+        (
+            &annotate,
+            json!({"rev": 1, "links": [{"to": "tag:x", "relation": "same_topic"}]}),
+            vec![("/links/0/to", "invalid")],
+        ),
+        (
+            &annotate,
+            json!({"rev": 1, "entities": ["ok", "--"]}),
+            vec![("/entities/1", "invalid")],
+        ),
+        (&annotate, json!({"rev": 0}), vec![("/rev", "out_of_range")]),
+        // Import.
+        (
+            "/graph/import",
+            json!({"nodes": [], "done": 1}),
+            vec![("/graph", "required"), ("/done", "invalid")],
+        ),
+        (
+            "/graph/import",
+            json!({"graph": "app", "reset": "yes", "nodes": {}, "edges": "none", "part": 2}),
+            vec![
+                ("/part", "unknown_field"),
+                ("/reset", "invalid"),
+                ("/nodes", "invalid"),
+                ("/edges", "invalid"),
+            ],
+        ),
+        (
+            "/graph/import",
+            json!({"graph": "app", "nodes": [
+                {"id": "a", "label": "A"}, {"id": "b"},
+                {"id": "c", "label": "C", "community": "x", "source_file": 4},
+                {"id": "d", "label": 7, "norm_label": "d"}, null,
+            ]}),
+            vec![
+                ("/nodes/1/label", "required"),
+                ("/nodes/2/source_file", "invalid"),
+                ("/nodes/2/community", "invalid"),
+                ("/nodes/3/norm_label", "unknown_field"),
+                ("/nodes/3/label", "invalid"),
+                ("/nodes/4", "invalid"),
+            ],
+        ),
+        (
+            "/graph/import",
+            json!({"graph": "app", "edges": [
+                edge(json!({})), edge(json!({"score": "x"})), edge(json!({"weight": 1})),
+                {"source": "a", "relation": 1, "confidence": true},
+            ]}),
+            vec![
+                ("/edges/1/score", "invalid"),
+                ("/edges/2/weight", "unknown_field"),
+                ("/edges/3/target", "required"),
+                ("/edges/3/relation", "invalid"),
+                ("/edges/3/confidence", "invalid"),
+            ],
+        ),
+        (
+            "/graph/import",
+            json!({"graph": "Bad"}),
+            vec![("/graph", "invalid")],
+        ),
+        (
+            "/graph/import",
+            json!({"graph": "app", "nodes": [{"id": "a", "label": "A"},
+                                             {"id": "x", "label": "a\nb"}]}),
+            vec![("/nodes/1/label", "invalid")],
+        ),
+        (
+            "/graph/import",
+            json!({"graph": "app", "edges": [edge(json!({"confidence": "MAYBE"}))]}),
+            vec![("/edges/0/confidence", "invalid")],
+        ),
+        (
+            "/graph/import",
+            json!({"graph": "app", "edges": [edge(json!({})), edge(json!({"score": 2}))]}),
+            vec![("/edges/1/score", "out_of_range")],
+        ),
+        // Rebuild.
+        (
+            "/graph/rebuild",
+            json!({"after": "0", "limit": 5, "agent": 1}),
+            vec![
+                ("/limit", "unknown_field"),
+                ("/after", "invalid"),
+                ("/agent", "invalid"),
+            ],
+        ),
+    ];
+    for (path, body, details) in cases {
+        assert_eq!(
+            writer.post(path, body.clone()),
+            (422, invalid(&details)),
+            "{path}: {body}"
+        );
+    }
+    // Nothing of a refused import was stored.
+    let (_, held) = writer.get("/graph");
+    assert_eq!(held["graphs"], json!([]));
+
+    // A body that is no object, and one that is no JSON.
+    assert_eq!(
+        writer.post(&link, json!(["tag:x", "about"])),
+        (422, invalid(&[("", "invalid")]))
+    );
+    for path in [link.as_str(), "/graph/import", "/graph/rebuild"] {
+        let (status, _, _) = gateway.raw(
+            "POST",
+            &format!("/v1/memoire/databases/mem/memory{path}"),
+            &[("authorization", writer.auth.as_str())],
+            Some(("text/plain", b"{}")),
+        );
+        assert_eq!(status, 415, "{path}");
+    }
+
+    // The query strings.
+    let path = format!("/graph/path?from={a}&to={b}");
+    let queries: Vec<(String, Details)> = vec![
+        ("/graph?depth=1".into(), vec![("/depth", "unknown_field")]),
+        ("/graph/query".into(), vec![("/query", "required")]),
+        (
+            "/graph/query?scope=global&seeds=x&depth=1.5&budget=".into(),
+            vec![
+                ("/query", "required"),
+                ("/seeds", "invalid"),
+                ("/depth", "invalid"),
+                ("/budget", "invalid"),
+            ],
+        ),
+        (
+            "/graph/query?query=a&limit=3".into(),
+            vec![("/limit", "unknown_field")],
+        ),
+        (
+            "/graph/query?query=a&seeds=0".into(),
+            vec![("/seeds", "out_of_range")],
+        ),
+        (
+            "/graph/query?query=a&seeds=21".into(),
+            vec![("/seeds", "out_of_range")],
+        ),
+        (
+            "/graph/query?query=a&depth=5".into(),
+            vec![("/depth", "out_of_range")],
+        ),
+        (
+            "/graph/query?query=a&budget=50001".into(),
+            vec![("/budget", "out_of_range")],
+        ),
+        (
+            "/graph/query?query=a&scope=global&scope=Bad".into(),
+            vec![("/scope/1", "invalid")],
+        ),
+        (
+            "/graph/query?query=%2B%2B".into(),
+            vec![("/query", "invalid")],
+        ),
+        ("/graph/explain".into(), vec![("/node", "required")]),
+        (
+            "/graph/explain?node=tag%3Ax&depth=one".into(),
+            vec![("/depth", "invalid")],
+        ),
+        (
+            format!("/graph/explain?node={a}&depth=9"),
+            vec![("/depth", "out_of_range")],
+        ),
+        (
+            format!("/graph/explain?node={a}&budget=0"),
+            vec![("/budget", "out_of_range")],
+        ),
+        (
+            format!("/graph/explain?node={a}&seeds=2"),
+            vec![("/seeds", "unknown_field")],
+        ),
+        ("/graph/explain?node=".into(), vec![("/node", "invalid")]),
+        (
+            "/graph/path".into(),
+            vec![("/from", "required"), ("/to", "required")],
+        ),
+        (format!("/graph/path?from={a}"), vec![("/to", "required")]),
+        (
+            format!("{path}&max_depth=x"),
+            vec![("/max_depth", "invalid")],
+        ),
+        (
+            format!("{path}&max_depth=9"),
+            vec![("/max_depth", "out_of_range")],
+        ),
+        (format!("{path}&depth=2"), vec![("/depth", "unknown_field")]),
+        ("/graph/nodes?limit=x".into(), vec![("/limit", "invalid")]),
+        (
+            "/graph/nodes?limit=1001".into(),
+            vec![("/limit", "out_of_range")],
+        ),
+        (
+            "/graph/nodes?after=-1".into(),
+            vec![("/after", "out_of_range")],
+        ),
+        (
+            "/graph/nodes?scope=global".into(),
+            vec![("/scope", "unknown_field")],
+        ),
+        ("/graph/edges?after=x".into(), vec![("/after", "invalid")]),
+        (
+            "/graph/edges?limit=0".into(),
+            vec![("/limit", "out_of_range")],
+        ),
+        (
+            "/graph/edges?cursor=1".into(),
+            vec![("/cursor", "unknown_field")],
+        ),
+        ("/graph/pending?limit=x".into(), vec![("/limit", "invalid")]),
+        (
+            "/graph/pending?limit=51".into(),
+            vec![("/limit", "out_of_range")],
+        ),
+        (
+            "/graph/pending?scope=Bad".into(),
+            vec![("/scope/0", "invalid")],
+        ),
+        (
+            "/graph/pending?after=1".into(),
+            vec![("/after", "unknown_field")],
+        ),
+    ];
+    for (query, details) in queries {
+        assert_eq!(writer.get(&query), (422, invalid(&details)), "{query}");
+    }
+
+    // What is too large says which field and its limit.
+    let many: Vec<Value> = (0..13)
+        .map(|i| json!({"to": format!("tag:t{i}"), "relation": "about"}))
+        .collect();
+    let (status, body) = writer.post(
+        "/memories",
+        json!({"title": "Too many links", "links": many}),
+    );
+    assert_eq!((status, code(&body)), (422, "memory_too_large"), "{body}");
+    assert_eq!(
+        body["data"],
+        json!({"field": "links", "limit": 12, "size": 13})
+    );
+}
+
+#[test]
+fn a_store_from_before_the_graph_is_refused_until_init_migrates_it() {
+    let Some(db) = database() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let gateway = Gateway::start(&config(dir.path(), SETTINGS), &db);
+    let (owner, team) = team_with_database(&gateway, "older@memoire.test", "older-team");
+    let memory = key(&gateway, &owner, &team, MEMORY);
+    let sql = key(
+        &gateway,
+        &owner,
+        &team,
+        &["memoire.databases.read", "memoire.databases.write"],
+    );
+
+    // Version 1, as the previous engine left it, with one memory.
+    let id = MISSING;
+    let mut statements: Vec<Value> = memoire_memory::schema::MIGRATIONS[0]
+        .iter()
+        .map(|sql| json!({"sql": sql}))
+        .collect();
+    statements.push(json!({"sql":
+        "INSERT INTO memoire_memory_meta (key, value) VALUES \
+           ('schema_version', '1'), ('store_id', 'mst_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8')"}));
+    statements.push(json!({
+        "sql": "INSERT INTO memoire_memory_memories (id, rev, content_rev, content_principal, \
+                  content_session, kind, scope, title, body, tags, evidence, status, \
+                  author_principal, author_agent, author_session, created_at, updated_at) \
+                VALUES (?1, 1, 1, 'key_a', '', 'fact', 'global', 'Old', '', '[\"legacy\"]', \
+                  '[\"src/old.rs:3\"]', 'inferred', 'key_a', '', '', \
+                  '2026-11-19T10:00:00.000Z', '2026-11-19T10:00:00.000Z')",
+        "params": [id],
+    }));
+    let (status, body) = sql.call(
+        "POST",
+        "/databases/mem/query",
+        Some(json!({"mode": "write", "transaction": true, "statements": statements})),
+    );
+    assert_eq!(status, 200, "{body}");
+
+    // Every route but `init` refuses the store, with both versions.
+    let older = json!({"error": {"code": "memory_schema_older", "classification": "conflict"},
+                       "data": {"store_version": 1, "supported_version": 2}});
+    for path in [
+        "/graph".to_owned(),
+        "/graph/query?query=old".to_owned(),
+        format!("/graph/explain?node={id}"),
+        format!("/graph/path?from={id}&to=tag%3Alegacy"),
+        "/graph/nodes".to_owned(),
+        "/graph/edges".to_owned(),
+        "/graph/pending".to_owned(),
+        "/memories".to_owned(),
+    ] {
+        assert_eq!(memory.get(&path), (409, older.clone()), "{path}");
+    }
+    for (path, body) in [
+        (
+            format!("/memories/{id}/link"),
+            json!({"to": "tag:x", "relation": "about"}),
+        ),
+        (format!("/memories/{id}/unlink"), json!({"to": "tag:x"})),
+        (format!("/memories/{id}/annotate"), json!({"rev": 1})),
+        ("/graph/import".to_owned(), json!({"graph": "app"})),
+        ("/graph/rebuild".to_owned(), json!({})),
+    ] {
+        assert_eq!(memory.post(&path, body), (409, older.clone()), "{path}");
+    }
+
+    // Init migrates it, and gives the old memory the edges of its fields.
+    assert_eq!(
+        memory.post("/init", json!({})),
+        (
+            200,
+            json!({"schema_version": 2, "migrated_from": 1,
+                   "store_id": "mst_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8"})
+        )
+    );
+    let (status, held) = memory.get("/graph");
+    assert_eq!(status, 200, "{held}");
+    assert_eq!(
+        held,
+        json!({"memories": 1, "pending": 1, "tags": 1, "refs": 1, "entities": 0,
+               "declared": 0, "derived": 2, "model": 0, "imported": 0, "graphs": []})
+    );
+    let (_, near) = memory.get(&format!("/graph/explain?node={id}"));
+    assert_eq!(
+        edges_of(&near["edges"], id, "derived"),
+        ["cites ref:src/old.rs", "tagged tag:legacy"]
+    );
+    assert_eq!(memory.post("/init", json!({})).1["migrated_from"], json!(2));
+}

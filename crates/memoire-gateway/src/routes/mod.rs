@@ -3,6 +3,7 @@
 // failure path; boxing it would buy nothing.
 #![allow(clippy::result_large_err)]
 mod data;
+mod graph;
 mod lifecycle;
 mod memory;
 
@@ -116,6 +117,36 @@ pub fn router(routes: Routes) -> Router {
         )
         .route("/databases/{name}/memory/events", get(memory::events))
         .route("/databases/{name}/memory/export", get(memory::export))
+        .route(
+            "/databases/{name}/memory/memories/{id}/link",
+            post(graph::link),
+        )
+        .route(
+            "/databases/{name}/memory/memories/{id}/unlink",
+            post(graph::unlink),
+        )
+        .route(
+            "/databases/{name}/memory/memories/{id}/annotate",
+            post(graph::annotate),
+        )
+        .route("/databases/{name}/memory/graph", get(graph::status))
+        .route("/databases/{name}/memory/graph/query", get(graph::query))
+        .route(
+            "/databases/{name}/memory/graph/explain",
+            get(graph::explain),
+        )
+        .route("/databases/{name}/memory/graph/path", get(graph::path))
+        .route("/databases/{name}/memory/graph/import", post(graph::import))
+        .route("/databases/{name}/memory/graph/nodes", get(graph::nodes))
+        .route("/databases/{name}/memory/graph/edges", get(graph::edges))
+        .route(
+            "/databases/{name}/memory/graph/rebuild",
+            post(graph::rebuild),
+        )
+        .route(
+            "/databases/{name}/memory/graph/pending",
+            get(graph::pending),
+        )
         .with_state(routes)
         .layer(middleware::map_response(no_store))
 }
