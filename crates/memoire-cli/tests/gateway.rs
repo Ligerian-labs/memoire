@@ -1396,8 +1396,9 @@ fn the_memory_graph_works_against_a_real_gateway() {
     assert_eq!(
         printed,
         format!(
-            "1* {first} pitfall inferred [global] A restore replaces the database file\n\
-             2  {second} fact inferred [global] Restores wait for readers to finish\n\
+            "Memories of global:\n\
+             1* {first} pitfall inferred A restore replaces the database file\n\
+             2  {second} fact inferred Restores wait for readers to finish\n\
              3  {cited}\n\
              4  tag:backup\n\
              2 -elaborates-> 1\n\
