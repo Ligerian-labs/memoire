@@ -1017,16 +1017,22 @@ fn a_graph_of_one_project_meets_that_projects_memories_only() {
     let widget = "project:example.com/acme/widget";
     let console = "project:example.com/acme/console";
     // The same relative path is a different file in each repository.
+    let whole = |graph: &str, scope: Option<&str>| {
+        json!({"graph": graph, "reset": true, "done": true, "scope": scope,
+               "nodes": [{"id": "lib", "label": "lib.rs", "source_file": "src/lib.rs"},
+                         {"id": "parse", "label": "parse_config()", "source_file": "src/lib.rs"}],
+               "edges": [{"source": "lib", "target": "parse", "relation": "contains"}]})
+    };
     let import = |graph: &str, scope: Option<&str>| {
-        let (status, answer) = writer.post(
-            "/graph/import",
-            json!({"graph": graph, "reset": true, "done": true, "scope": scope,
-                   "nodes": [{"id": "lib", "label": "lib.rs", "source_file": "src/lib.rs"}]}),
-        );
+        let (status, answer) = writer.post("/graph/import", whole(graph, scope));
         assert_eq!(status, 200, "{answer}");
         assert_eq!(
-            (answer["nodes"].clone(), answer.get("generation")),
-            (json!(1), None),
+            (
+                answer["nodes"].clone(),
+                answer["edges"].clone(),
+                answer.get("generation")
+            ),
+            (json!(2), json!(1), None),
             "{answer}"
         );
         answer["located"].as_i64().unwrap()
@@ -1117,6 +1123,56 @@ fn a_graph_of_one_project_meets_that_projects_memories_only() {
         (200, json!({"removed": 1}))
     );
     assert!(located(&bare).is_empty());
+    // And it counts whatever its relation is called.
+    let (status, edge) = writer.post(
+        &format!("/memories/{bare}/link"),
+        json!({"to": "ref:src/lib.rs", "relation": "locates"}),
+    );
+    assert_eq!(status, 201, "{edge}");
+    assert_eq!(
+        located(&bare),
+        ["locates g:shared:lib", "locates g:widget:lib"]
+    );
+    assert_eq!(
+        writer.post(
+            &format!("/memories/{bare}/unlink"),
+            json!({"to": "ref:src/lib.rs", "relation": "locates"})
+        ),
+        (200, json!({"removed": 1}))
+    );
+    assert!(located(&bare).is_empty());
+
+    // Words find the code of the scopes asked for and code of no scope,
+    // never another project's.
+    let seeds = |scopes: &[&str]| -> Vec<String> {
+        let scopes: String = scopes
+            .iter()
+            .map(|scope| format!("&scope={}", scope.replace(':', "%3A").replace('/', "%2F")))
+            .collect();
+        let (status, found) = reader.get(&format!(
+            "/graph/query?query=parse_config&seeds=8&depth=1{scopes}"
+        ));
+        assert_eq!(status, 200, "{found}");
+        let mut seeds: Vec<String> = found["seeds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|seed| seed.as_str().unwrap().to_owned())
+            .collect();
+        seeds.sort();
+        seeds
+    };
+    assert_eq!(seeds(&[widget]), ["g:shared:parse", "g:widget:parse"]);
+    assert_eq!(seeds(&[console]), ["g:console:parse", "g:shared:parse"]);
+    assert_eq!(seeds(&["global"]), ["g:shared:parse"]);
+    assert_eq!(
+        seeds(&[console, widget]),
+        ["g:console:parse", "g:shared:parse", "g:widget:parse"]
+    );
+    assert_eq!(
+        seeds(&[]),
+        ["g:console:parse", "g:shared:parse", "g:widget:parse"]
+    );
 
     // The store says which scope each graph is of; an import that
     // started and holds no node yet is listed too, as under way.
@@ -1163,30 +1219,50 @@ fn a_graph_of_one_project_meets_that_projects_memories_only() {
         }
         part
     };
-    for (body, why) in [
-        (part(json!({"scope": widget})), "not_allowed"),
-        (part(json!({"scope": console})), "not_allowed"),
-        (part(json!({"scope": "Bad Scope"})), "invalid"),
-        (part(json!({"scope": 7})), "invalid"),
-        (part(json!({"scope": [widget]})), "invalid"),
+    // So does `replace`, which is a flag.
+    for (body, at, why) in [
+        (part(json!({"scope": widget})), "/scope", "not_allowed"),
+        (part(json!({"scope": console})), "/scope", "not_allowed"),
+        (part(json!({"scope": "Bad Scope"})), "/scope", "invalid"),
+        (part(json!({"scope": 7})), "/scope", "invalid"),
+        (part(json!({"scope": [widget]})), "/scope", "invalid"),
         (
             json!({"graph": "other", "reset": true, "scope": "Bad Scope"}),
+            "/scope",
             "invalid",
         ),
         (
             json!({"graph": "other", "reset": true, "scope": true}),
+            "/scope",
+            "invalid",
+        ),
+        (part(json!({"replace": true})), "/replace", "not_allowed"),
+        (
+            part(json!({"replace": true, "done": true})),
+            "/replace",
+            "not_allowed",
+        ),
+        (part(json!({"replace": "yes"})), "/replace", "invalid"),
+        (part(json!({"replace": 1})), "/replace", "invalid"),
+        (
+            json!({"graph": "other", "reset": true, "replace": "true"}),
+            "/replace",
             "invalid",
         ),
     ] {
         assert_eq!(
             writer.post("/graph/import", body.clone()),
-            (422, invalid(&[("/scope", why)])),
+            (422, invalid(&[(at, why)])),
             "{body}"
         );
     }
-    // Nothing of the refused parts was stored, and the import goes on.
+    // Nothing of the refused parts was stored, and the import goes on;
+    // `replace: false` is the same as none.
     assert_eq!(
-        writer.post("/graph/import", part(json!({"scope": null, "done": true}))),
+        writer.post(
+            "/graph/import",
+            part(json!({"scope": null, "replace": false, "done": true}))
+        ),
         (
             200,
             json!({"graph": "later", "nodes": 1, "edges": 0, "located": 0})
@@ -1198,6 +1274,90 @@ fn a_graph_of_one_project_meets_that_projects_memories_only() {
         ["console", "later", "shared", "widget"]
     );
     assert_eq!(held["graphs"][1]["scope"], json!(console));
+
+    // A name belongs to the scope its graph was imported for: another
+    // project's graph of the same name does not take its place, nor does
+    // one of no scope, and the graph and the links to it stay as they were.
+    let (status, edge) = writer.post(
+        &format!("/memories/{in_widget}/link"),
+        json!({"to": "g:widget:parse", "relation": "about"}),
+    );
+    assert_eq!(status, 201, "{edge}");
+    let owned = |graph: &str, scope: Value| {
+        json!({"error": {"code": "memory_graph_owned", "classification": "conflict"},
+               "data": {"graph": graph, "scope": scope}})
+    };
+    let (_, before) = reader.get("/graph");
+    for (graph, scope, holder) in [
+        ("widget", Some(console), json!(widget)),
+        ("widget", None, json!(widget)),
+        ("shared", Some(widget), Value::Null),
+    ] {
+        assert_eq!(
+            writer.post("/graph/import", whole(graph, scope)),
+            (409, owned(graph, holder.clone())),
+            "{graph} for {scope:?}"
+        );
+        // A part alone is refused like a whole graph.
+        assert_eq!(
+            writer.post(
+                "/graph/import",
+                json!({"graph": graph, "reset": true, "scope": scope, "replace": false}),
+            ),
+            (409, owned(graph, holder)),
+            "{graph} for {scope:?}"
+        );
+    }
+    assert_eq!(reader.get("/graph"), (200, before));
+    assert_eq!(
+        located(&in_widget),
+        ["locates g:shared:lib", "locates g:widget:lib"]
+    );
+    let (_, near) = reader.get(&format!("/graph/explain?node={in_widget}"));
+    assert_eq!(
+        edges_of(&near["edges"], &in_widget, "declared"),
+        ["about g:widget:parse"]
+    );
+    // The same scope again is the same graph, imported again.
+    assert_eq!(import("widget", Some(widget)), 1);
+    assert_eq!(import("shared", None), 3);
+
+    // With `replace`, the name is taken over: the graph is the other
+    // project's now, and so are the memories located in it.
+    let mut taken = whole("widget", Some(console));
+    taken["replace"] = json!(true);
+    assert_eq!(
+        writer.post("/graph/import", taken),
+        (
+            200,
+            json!({"graph": "widget", "nodes": 2, "edges": 1, "located": 1})
+        )
+    );
+    assert_eq!(located(&in_widget), ["locates g:shared:lib"]);
+    assert_eq!(
+        located(&in_console),
+        [
+            "locates g:console:lib",
+            "locates g:shared:lib",
+            "locates g:widget:lib"
+        ]
+    );
+    let (_, held) = reader.get("/graph");
+    assert_eq!(held["graphs"][3]["name"], "widget");
+    assert_eq!(held["graphs"][3]["scope"], json!(console));
+    assert_eq!(seeds(&[widget]), ["g:shared:parse"]);
+    // And a graph of no scope may take a scoped one's name the same way.
+    let mut anyones = whole("widget", None);
+    anyones["replace"] = json!(true);
+    assert_eq!(
+        writer.post("/graph/import", anyones),
+        (
+            200,
+            json!({"graph": "widget", "nodes": 2, "edges": 1, "located": 3})
+        )
+    );
+    let (_, held) = reader.get("/graph");
+    assert!(held["graphs"][3].get("scope").is_none(), "{held}");
 }
 
 #[test]

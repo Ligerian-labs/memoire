@@ -255,6 +255,7 @@ pub async fn import(
                 "graph",
                 "reset",
                 "generation",
+                "replace",
                 "scope",
                 "nodes",
                 "edges",
@@ -267,6 +268,7 @@ pub async fn import(
         graph: body.required_text("graph"),
         reset: body.flag("reset"),
         generation: body.text("generation"),
+        replace: body.flag("replace"),
         scope: body.text("scope"),
         nodes: body.objects(
             "nodes",
@@ -311,6 +313,7 @@ pub async fn import(
                 graph: input.graph,
                 reset: input.reset,
                 generation: input.generation,
+                replace: input.replace,
                 scope: input.scope,
                 nodes: input.nodes,
                 edges: input.edges,
