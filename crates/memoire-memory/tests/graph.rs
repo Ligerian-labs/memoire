@@ -1897,46 +1897,63 @@ fn a_graph_of_one_project_takes_that_projects_citations_only() {
     .unwrap();
     assert_eq!(replaced.located, 1);
     assert_eq!(located(&in_widget), ["locates g:shared:lib"]);
-    // An unlink that counted the link to the first project's node, and
-    // writes after the name changed hands and a link to the node now
-    // under that id was declared, leaves that other link alone.
-    ready(links::link(
-        &db,
-        &labels(),
-        &elsewhere,
-        &link("g:shared:lib", "about", None),
-    ))
-    .unwrap();
+    // An unlink removes the links it read, by their numbers, and no
+    // other. Here the graph is refreshed between its read and its write:
+    // the node is a new row, the link is the same one, and it goes.
+    let about_shared = || {
+        ready(links::link(
+            &db,
+            &labels(),
+            &elsewhere,
+            &link("g:shared:lib", "about", None),
+        ))
+        .unwrap();
+    };
+    let unlink_shared = || {
+        ready(links::unlink(
+            &db,
+            &labels(),
+            &elsewhere,
+            "g:shared:lib",
+            None,
+        ))
+        .unwrap()
+    };
+    about_shared();
     *db.before_write.borrow_mut() = Some(
         "DELETE FROM memoire_memory_nodes WHERE id = 'g:shared:lib';
          INSERT INTO memoire_memory_nodes (id, sort, label, graph, created_at)
          VALUES ('g:shared:lib', 'graph', 'lib.rs', 'shared', 'now')"
             .to_owned(),
     );
-    assert_eq!(
-        ready(links::unlink(
-            &db,
-            &labels(),
-            &elsewhere,
-            "g:shared:lib",
-            None
-        ))
-        .unwrap(),
-        0
-    );
+    assert_eq!(unlink_shared(), 1);
+    assert!(db.edges(&elsewhere, "declared").is_empty());
+    // Here the name changes hands between its read and its write: the
+    // link it read is deleted with the old graph, and a link declared
+    // since to the node now under that id is another link, left alone.
+    // The node being absent when the unlink read makes no difference.
+    about_shared();
+    db.conn
+        .execute_batch("DELETE FROM memoire_memory_nodes WHERE id = 'g:shared:lib'")
+        .unwrap();
+    *db.before_write.borrow_mut() = Some(format!(
+        "DELETE FROM memoire_memory_edges WHERE src = '{elsewhere}' AND dst = 'g:shared:lib';
+         INSERT INTO memoire_memory_nodes (id, sort, label, graph, created_at)
+         VALUES ('g:shared:lib', 'graph', 'lib.rs', 'shared', 'now');
+         INSERT INTO memoire_memory_edges (src, dst, relation, origin, score, created_at)
+         VALUES ('{elsewhere}', 'g:shared:lib', 'about', 'declared', 1.0, 'now')"
+    ));
+    assert_eq!(unlink_shared(), 0);
     assert_eq!(db.edges(&elsewhere, "declared"), ["about g:shared:lib"]);
-    // Unhindered, the same unlink removes it.
     assert_eq!(
-        ready(links::unlink(
-            &db,
-            &labels(),
-            &elsewhere,
-            "g:shared:lib",
-            None
-        ))
-        .unwrap(),
-        1
+        db.column(&format!(
+            "SELECT count(*) FROM memoire_memory_events \
+             WHERE verb = 'unlink' AND memory_id = '{elsewhere}'"
+        )),
+        ["1"]
     );
+    // Unhindered, the same unlink removes it.
+    assert_eq!(unlink_shared(), 1);
     // The graph changed hands: the link declared to the first project's
     // node did not follow the name into the second's code.
     assert!(db.edges(&in_widget, "declared").is_empty());

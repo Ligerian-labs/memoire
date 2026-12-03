@@ -592,11 +592,10 @@ superseded memory, so a link can still be taken off it.
 ```
 
 Nothing to remove prints `{"removed": 0}`, exits 0 and writes no event,
-also when another writer removed the link while the command ran. A link to
-a node of an imported graph is removed only while that node is the one the
-command read: when another import replaced the graph meanwhile, a link
-declared since to the node now under that id is left alone, and the answer
-is 0.
+also when another writer removed the link while the command ran. The
+command removes the links it read and no other: a link declared since under
+the same ids, to the node of a graph that took the name over meanwhile for
+instance, is another link and is left alone.
 Errors: `memory_not_found`, `memory_not_current` (`ID` forgotten).
 
 ### graph status

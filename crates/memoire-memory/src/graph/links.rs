@@ -338,7 +338,7 @@ pub async fn unlink<B: Backend>(
 ) -> Result<i64, Error<B::Error>> {
     labels.check()?;
     let id = model::memory_id("id", id)?;
-    let (sort, dst) = super::node("to", to)?;
+    let (_, dst) = super::node("to", to)?;
     let relation = relation
         .map(|r| super::relation("relation", r))
         .transpose()?;
@@ -347,46 +347,33 @@ pub async fn unlink<B: Backend>(
     if memory.status == Status::Forgotten {
         return Err(not_current(&memory).into());
     }
-    // A link to a node of an imported graph is the one to remove only
-    // while that node is the one this verb read (`?4`, its number): after
-    // another import took the name, a link declared to the node now under
-    // that id is another link.
-    let matching = "src = ?1 AND dst = ?2 AND origin = 'declared' \
-         AND (?3 IS NULL OR relation = ?3) \
-         AND (?4 IS NULL OR EXISTS (SELECT 1 FROM memoire_memory_nodes n \
-                                    WHERE n.id = ?2 AND n.seq = ?4))";
-    let params = |node: Option<i64>| {
+    // The links to remove are the ones this verb reads here, by their
+    // numbers, which are never given again. A link declared since under
+    // the same ids, to the node of a graph that took the name over for
+    // instance, is another link and is left alone; one kept across a
+    // refresh of the graph is the same link and goes.
+    let mut batch = Batch::new();
+    let found = batch.push(
+        "SELECT seq FROM memoire_memory_edges \
+         WHERE src = ?1 AND dst = ?2 AND origin = 'declared' AND (?3 IS NULL OR relation = ?3)",
+        vec![text(&id), text(&dst), opt_text(relation.as_deref())],
+    );
+    let results = Store { backend }.read(batch).await?;
+    let seqs: Vec<i64> = store::rows(&results[found])
+        .map(|row| row.int("seq"))
+        .collect::<Result<_, _>>()?;
+    if seqs.is_empty() {
+        return Ok(0);
+    }
+    let held = "seq IN (SELECT value FROM json_each(?3)) \
+         AND src = ?1 AND dst = ?2 AND origin = 'declared'";
+    let params = || {
         vec![
             text(&id),
             text(&dst),
-            opt_text(relation.as_deref()),
-            node.map_or(memoire_api::SqlValue::Null, store::int),
+            text(&serde_json::to_string(&seqs).expect("numbers serialize")),
         ]
     };
-    let mut batch = Batch::new();
-    let count = batch.push(
-        format!(
-            "SELECT count(*) AS edges, \
-             (SELECT seq FROM memoire_memory_nodes WHERE id = ?2) AS node \
-             FROM memoire_memory_edges WHERE {matching}"
-        ),
-        params(None),
-    );
-    let results = Store { backend }.read(batch).await?;
-    let row = store::rows(&results[count]).next();
-    let held = row
-        .as_ref()
-        .map(|row| row.int("edges"))
-        .transpose()?
-        .unwrap_or(0);
-    if held == 0 {
-        return Ok(0);
-    }
-    let node = match (sort, row) {
-        (Sort::Graph, Some(row)) => row.opt_int("node")?,
-        _ => None,
-    };
-    let params = || params(node);
     let author = labels.actor(backend).await?;
     let mut batch = Batch::new();
     let what = match &relation {
@@ -394,16 +381,16 @@ pub async fn unlink<B: Backend>(
         None => dst.clone(),
     };
     // The event is the guard: it has no clock, so the batch fails, unless
-    // the memory is still there and not forgotten and a link to remove is
-    // still held. An unlink never leaves an event naming a memory that was
-    // purged after it counted.
+    // the memory is still there and not forgotten and one of those links
+    // is still held. An unlink never leaves an event naming a memory that
+    // was purged after it read.
     let guarded = batch.push(
         format!(
             "INSERT INTO memoire_memory_events \
              (memory_id, verb, rev, scope, principal, agent, session, detail, created_at) \
-             SELECT m.id, 'unlink', m.rev, m.scope, ?5, ?6, ?7, ?8, \
+             SELECT m.id, 'unlink', m.rev, m.scope, ?4, ?5, ?6, ?7, \
                (SELECT {NOW} WHERE m.status <> 'forgotten' \
-                  AND EXISTS (SELECT 1 FROM memoire_memory_edges WHERE {matching})) \
+                  AND EXISTS (SELECT 1 FROM memoire_memory_edges WHERE {held})) \
              FROM (SELECT ?1 AS id) asked \
              LEFT JOIN memoire_memory_memories m ON m.id = asked.id"
         ),
@@ -419,7 +406,7 @@ pub async fn unlink<B: Backend>(
         },
     );
     let deleted = batch.push(
-        format!("DELETE FROM memoire_memory_edges WHERE {matching}"),
+        format!("DELETE FROM memoire_memory_edges WHERE {held}"),
         params(),
     );
     if dst.starts_with("ref:") {
