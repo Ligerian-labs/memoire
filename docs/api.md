@@ -867,7 +867,10 @@ answered, as `ref:src/a.rs`. `relation` is required. `note` is optional: one
 line, trimmed, 1 to 240 characters. The same `{id}`, `to` and `relation`
 again replace the note and the writer. The write checks the far end again: a
 memory or an imported node that went away after the route read it answers
-`memory_not_found` or `memory_node_not_found`, and nothing is written.
+`memory_not_found` or `memory_node_not_found`, and nothing is written. An
+imported node must still be the one that was read: when another import
+replaced the graph in between, the node of the same id is a new one and the
+answer is `memory_node_not_found`.
 Answers `201` with the edge as stored:
 
 ```json
@@ -1077,7 +1080,7 @@ these requests.
 | --- | --- |
 | `graph` | Required. The graph's name in the store, with the syntax of a tag. Its nodes are stored as `g:<graph>:<id>`. |
 | `reset` | Default `false`. Removes first what the store holds under the name: its nodes, its edges, the `locates` edges into them and the record of its import. Starts a new import of the graph, whose `generation` the route answers. |
-| `replace` | With `reset` only, default `false`: take the name over from a graph that the store holds under another scope. |
+| `replace` | With `reset` only, default `false`: take the name over from a graph that the store holds under another scope. The links that memories declared to that graph's nodes are deleted with it. |
 | `scope` | With `reset` only: the project scope the graph is of. Its files are then connected to the citations of that scope's memories only, since a relative path such as `src/lib.rs` names a different file in every repository. Without it, to those of every scope. |
 | `generation` | Required on every part without `reset`: the `generation` that the part with `reset` answered. Ignored with `reset`. One line of at most 64 characters. |
 | `nodes` | At most 1 000. `id` and `label` are required, 1 to 200 characters each. `file_type` (32 characters), `source_file` (500), `source_location` (64) and `community` (an integer) are optional. No control character anywhere. |
@@ -1102,6 +1105,13 @@ name both default to the same graph name, so the second import would
 replace the first and leave the links declared to the first's nodes in the
 second's code. A `replace` on a part without `reset` fails at `/replace`
 with `not_allowed`.
+
+A `reset` with `replace` that takes the name over from a graph of another
+scope deletes, in that transaction, the links that memories had declared to
+the first graph's nodes, whatever ids the new graph has: an id of the same
+spelling in another project's graph is another thing. A `reset` under the
+same scope keeps them for the nodes the import brings back, and `done`
+removes the others.
 
 A part without `reset` and without `generation` fails `validation_failed` at
 `/generation` (`required`). A `scope` on a part without `reset` fails at

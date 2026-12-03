@@ -165,55 +165,93 @@ fn ended_within(read: &Mutex<Read>, wait: Duration) -> bool {
     }
 }
 
-/// Kills the process group the command `leader` was started as, with the
-/// first of `kills` that can be run: the command and every process it
-/// started, so the signal reaches a model behind a pipeline or a wrapper
-/// script, and nothing else. The group's id is the command's, which the
-/// system gives to no other process while one of the group lives; when
-/// none lives, the signal finds no group. Whether a `kill` could be run.
-fn kill_group(leader: u32, kills: &[&str]) -> bool {
-    if !cfg!(unix) {
-        return false;
+/// What became of the signal sent to a command's process group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Killed {
+    /// A `kill` delivered it.
+    Delivered,
+    /// A `kill` answered that there is no such process: every process of
+    /// the group had ended already.
+    Gone,
+    /// No `kill` could be run, or each one failed for another reason: a
+    /// process of the group may still be running.
+    Failed,
+}
+
+impl Killed {
+    /// What a failure adds when the group may have outlived its command.
+    fn left(self) -> &'static str {
+        match self {
+            Self::Failed => LEFT_RUNNING,
+            Self::Delivered | Self::Gone => "",
+        }
     }
-    let group = format!("-{leader}");
-    let run = |kill: &str, arguments: &[&str]| {
-        Command::new(kill)
-            .args(arguments)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-    };
-    kills
-        .iter()
-        .any(|kill| match run(kill, &["-KILL", "--", &group]) {
-            Ok(status) if status.success() => true,
-            // It ran and killed nothing: no such group, or a `kill` that
-            // takes a group without `--`.
-            Ok(_) => {
-                let _ = run(kill, &["-KILL", &group]);
-                true
-            }
-            Err(_) => false,
-        })
 }
 
 /// What is added to a failure when the processes a command started could
 /// not be ended with it.
 const LEFT_RUNNING: &str =
-    "; no `kill` command could be run, so a process it started may still be running";
+    "; no `kill` command could end what it started, so a process may still be running";
 
-/// Ends a command that still runs, with every process it started; with
-/// no `kill` to run, the command alone, which `left` then says.
-fn end(child: &mut Child, kills: &[&str]) -> &'static str {
-    let left = if kill_group(child.id(), kills) {
-        ""
-    } else {
-        LEFT_RUNNING
+/// Kills the process group the command `leader` was started as: the
+/// command and every process it started, so the signal reaches a model
+/// behind a pipeline or a wrapper script, and nothing else. The group's
+/// id is the command's, which the system gives to no other process while
+/// one of the group lives; when none lives, the signal finds no group.
+///
+/// Each of `kills` is tried until one delivers the signal or says the
+/// group is gone; one that cannot be run, or fails for another reason
+/// with both ways of naming a group (after `--`, and without), is passed
+/// over for the next.
+fn kill_group(leader: u32, kills: &[&str]) -> Killed {
+    if !cfg!(unix) {
+        return Killed::Failed;
+    }
+    let group = format!("-{leader}");
+    // `None`: it could not be run, or failed for a reason of its own.
+    let signal = |kill: &str, arguments: &[&str]| {
+        let output = Command::new(kill)
+            .args(arguments)
+            // Its words as the C locale has them, to tell why it failed.
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .ok()?;
+        if output.status.success() {
+            return Some(Killed::Delivered);
+        }
+        String::from_utf8_lossy(&output.stderr)
+            .to_lowercase()
+            .contains("no such process")
+            .then_some(Killed::Gone)
     };
+    kills
+        .iter()
+        .find_map(|kill| {
+            signal(kill, &["-KILL", "--", &group]).or_else(|| signal(kill, &["-KILL", &group]))
+        })
+        .unwrap_or(Killed::Failed)
+}
+
+/// Ends a command that still runs, with every process it started; when
+/// no `kill` ends them, the command alone, which the answer says.
+fn end(child: &mut Child, kills: &[&str]) -> Killed {
+    let killed = kill_group(child.id(), kills);
     let _ = child.kill();
     let _ = child.wait();
-    left
+    killed
+}
+
+/// What a command that ended well left.
+#[derive(Debug, PartialEq, Eq)]
+struct Ran {
+    /// What it printed.
+    printed: String,
+    /// Whether a process it started may still be running: no `kill`
+    /// could end its group.
+    left_running: bool,
 }
 
 /// Runs `command` through `sh -c` with `input` on its standard input;
@@ -222,7 +260,7 @@ fn run_command(
     command: &str,
     input: String,
     timeout: Duration,
-) -> std::result::Result<String, Stopped> {
+) -> std::result::Result<Ran, Stopped> {
     run_command_with(command, input, timeout, &KILLS)
 }
 
@@ -236,7 +274,7 @@ fn run_command_with(
     input: String,
     timeout: Duration,
     kills: &[&str],
-) -> std::result::Result<String, Stopped> {
+) -> std::result::Result<Ran, Stopped> {
     let failed = |why: String| ("extract_command_failed", why);
     let mut shell = Command::new("sh");
     shell
@@ -283,14 +321,14 @@ fn run_command_with(
     let is_too_large = || printed.lock().expect("no reader panics").too_large;
     let status = loop {
         if is_too_large() {
-            return Err(too_large(end(&mut child, kills)));
+            return Err(too_large(end(&mut child, kills).left()));
         }
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(POLL),
-            Ok(None) => return Err(timed_out(end(&mut child, kills))),
+            Ok(None) => return Err(timed_out(end(&mut child, kills).left())),
             Err(e) => {
-                let left = end(&mut child, kills);
+                let left = end(&mut child, kills).left();
                 return Err(failed(format!("the command did not finish: {e}{left}")));
             }
         }
@@ -299,11 +337,8 @@ fn run_command_with(
     // is written, and nothing is left to hold its pipes open. A process
     // that left the group may still hold one: it is not waited for past a
     // moment, and what was read by then is the answer.
-    let left = if kill_group(child.id(), kills) {
-        ""
-    } else {
-        LEFT_RUNNING
-    };
+    let killed = kill_group(child.id(), kills);
+    let left = killed.left();
     let take = |read: &Mutex<Read>| {
         ended_within(read, LINGER);
         std::mem::take(&mut read.lock().expect("no reader panics").bytes)
@@ -324,7 +359,10 @@ fn run_command_with(
     if is_too_large() {
         return Err(too_large(left));
     }
-    Ok(String::from_utf8_lossy(&answer).into_owned())
+    Ok(Ran {
+        printed: String::from_utf8_lossy(&answer).into_owned(),
+        left_running: killed == Killed::Failed,
+    })
 }
 
 /// The JSON object in what a model printed: from the first `{` to the
@@ -437,6 +475,25 @@ fn note_dropped(ctx: &Context<'_>, id: &str, reading: &Reading) {
     }
 }
 
+/// Says on standard error that what a command started could not be ended
+/// with it, though the command itself ended well; `recorded`, whether its
+/// answer was stored.
+fn note_left_running(ctx: &Context<'_>, id: &str, recorded: bool) {
+    eprintln!("{}", left_running_note(ctx.out.json, id, recorded));
+}
+
+/// The line [`note_left_running`] prints: an object with `json`, as the
+/// note of what was dropped is.
+fn left_running_note(json: bool, id: &str, recorded: bool) -> String {
+    if json {
+        return json!({"note": {"code": "extract_cleanup_failed", "memory_id": id}}).to_string();
+    }
+    let recorded = if recorded { "recorded, but " } else { "" };
+    format!(
+        "memoire: {id}: {recorded}no `kill` command could end what the command started; a process may still be running"
+    )
+}
+
 /// `graph extract`: the model's reading of each pending memory, stored.
 /// A memory whose command fails, runs past the timeout, prints no
 /// annotation, or whose annotation the store refuses is reported and the
@@ -447,8 +504,11 @@ pub fn run(ctx: &Context<'_>, args: &ExtractArgs) -> Result<()> {
     let pending = ctx.store.pending(scopes, args.limit)?;
     let (mut annotated, mut failed) = (0, 0);
     for memory in &pending {
-        let read = run_command(&args.exec, prompt(memory), timeout)
-            .and_then(|output| answer(&output))
+        let ran = run_command(&args.exec, prompt(memory), timeout);
+        // A failure of the command says so itself.
+        let left_running = ran.as_ref().is_ok_and(|ran| ran.left_running);
+        let read = ran
+            .and_then(|ran| answer(&ran.printed))
             .map(|answer| clean(memory, answer))
             .map_err(|(code, why)| Error::local(code, exit::FAILURE, why));
         let stored = read.and_then(|reading| {
@@ -463,6 +523,7 @@ pub fn run(ctx: &Context<'_>, args: &ExtractArgs) -> Result<()> {
                 },
             )
         });
+        let stored_ok = stored.is_ok();
         match stored {
             Ok(_) => annotated += 1,
             Err(e) if stops_the_run(&e) => return Err(e),
@@ -470,6 +531,9 @@ pub fn run(ctx: &Context<'_>, args: &ExtractArgs) -> Result<()> {
                 report(ctx, &memory.id, &e);
                 failed += 1;
             }
+        }
+        if left_running {
+            note_left_running(ctx, &memory.id, stored_ok);
         }
     }
     if ctx.out.json {
@@ -667,13 +731,22 @@ mod tests {
 
     const LONG: Duration = Duration::from_secs(30);
 
+    /// What a command that printed `printed` and left nothing running
+    /// gives.
+    fn ran(printed: &str) -> Ran {
+        Ran {
+            printed: printed.to_owned(),
+            left_running: false,
+        }
+    }
+
     #[test]
     fn a_command_reads_the_prompt_and_prints_its_answer() {
         let run = |command: &str, input: &str| run_command(command, input.to_owned(), LONG);
-        assert_eq!(run("tr a-z A-Z", "a memory\n").unwrap(), "A MEMORY\n");
+        assert_eq!(run("tr a-z A-Z", "a memory\n").unwrap(), ran("A MEMORY\n"));
         // One that reads nothing, with an input larger than a pipe holds.
         let large = "x".repeat(1 << 20);
-        assert_eq!(run("echo done", &large).unwrap(), "done\n");
+        assert_eq!(run("echo done", &large).unwrap(), ran("done\n"));
         let (code, failed) = run("echo 'no model here' >&2; exit 3", "").unwrap_err();
         assert_eq!(code, "extract_command_failed");
         assert!(failed.contains("exit status: 3"), "{failed}");
@@ -697,7 +770,7 @@ mod tests {
         let started = Instant::now();
         assert_eq!(
             run_command("sleep 20 & echo early", String::new(), LONG).unwrap(),
-            "early\n"
+            ran("early\n")
         );
         assert!(started.elapsed() < Duration::from_secs(5));
     }
@@ -729,10 +802,10 @@ mod tests {
             let marker = dir.path().join(format!("late-{i}"));
             let command = command.replace("MARKER", &marker.display().to_string());
             let started = Instant::now();
-            let ran = run_command(&command, String::new(), short);
+            let got = run_command(&command, String::new(), short);
             // An answer is not held back by what the command left behind.
             assert!(started.elapsed() < Duration::from_millis(900), "{command}");
-            assert_eq!(ran.as_deref().ok(), answer, "{command}");
+            assert_eq!(got.ok(), answer.map(ran), "{command}");
             markers.push(marker);
         }
         // A producer left behind, that would print past the bound and go
@@ -743,7 +816,7 @@ mod tests {
             marker.display()
         );
         match run_command(&command, String::new(), LONG) {
-            Ok(answer) => assert!(answer.contains("{}"), "{answer}"),
+            Ok(answer) => assert!(answer.printed.contains("{}"), "{answer:?}"),
             Err((code, _)) => assert_eq!(code, "extract_invalid_answer"),
         }
         markers.push(marker);
@@ -757,17 +830,112 @@ mod tests {
         }
     }
 
+    /// A `kill` that does nothing but log its arguments, say `says` on
+    /// standard error and exit with `code`; its path and its log.
+    #[cfg(unix)]
+    fn fake_kill(
+        dir: &std::path::Path,
+        name: &str,
+        says: &str,
+        code: i32,
+    ) -> (String, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (path, log) = (dir.join(name), dir.join(format!("{name}.log")));
+        let script = format!(
+            "#!/bin/sh\necho \"$@\" >> '{}'\necho '{says}' >&2\nexit {code}\n",
+            log.display()
+        );
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (path.to_str().unwrap().to_owned(), log)
+    }
+
+    /// A command in a group of its own, as the runner starts one.
+    #[cfg(unix)]
+    fn in_its_group(seconds: &str) -> Child {
+        let mut command = Command::new("sleep");
+        command.arg(seconds);
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        command.spawn().unwrap()
+    }
+
     #[cfg(unix)]
     #[test]
-    fn a_kill_that_cannot_be_run_is_said() {
+    fn a_kill_that_fails_gives_way_to_the_next() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        // It starts, and fails for a reason of its own.
+        let (refusing, refused) = fake_kill(
+            dir.path(),
+            "refusing",
+            "kill: -1: Operation not permitted",
+            1,
+        );
+        let cannot_run = "/nonexistent/kill";
+        let mut child = in_its_group("20");
+        let group = child.id();
+        // Alone, or after one that cannot be run: nothing ended it.
+        assert_eq!(kill_group(group, &[&refusing]), Killed::Failed);
+        assert_eq!(kill_group(group, &[cannot_run, &refusing]), Killed::Failed);
+        assert_eq!(child.try_wait().unwrap(), None);
+        // Both ways of naming the group were tried, each time.
+        let asked = std::fs::read_to_string(&refused).unwrap();
+        assert_eq!(
+            asked.lines().collect::<Vec<_>>(),
+            [
+                format!("-KILL -- -{group}"),
+                format!("-KILL -{group}"),
+                format!("-KILL -- -{group}"),
+                format!("-KILL -{group}"),
+            ]
+        );
+        // The next one is tried, and delivers the signal.
+        assert_eq!(
+            kill_group(group, &[cannot_run, &refusing, KILLS[0]]),
+            Killed::Delivered
+        );
+        assert_eq!(child.wait().unwrap().signal(), Some(9));
+        assert_eq!(
+            std::fs::read_to_string(&refused).unwrap().lines().count(),
+            6
+        );
         // The system's own, by its path.
         assert!(KILLS[0].starts_with('/') && KILLS[1].starts_with('/'));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_group_that_is_gone_is_no_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        // The answer of a `kill` that found no such group, in any case of
+        // letters: taken as it is, with no second way and no next one.
+        let (gone, asked) = fake_kill(dir.path(), "gone", "kill: -77: No Such process", 1);
+        let (next, never) = fake_kill(dir.path(), "next", "kill: usage", 1);
+        assert_eq!(kill_group(77, &[&gone, &next]), Killed::Gone);
+        assert_eq!(std::fs::read_to_string(&asked).unwrap(), "-KILL -- -77\n");
+        assert!(!never.exists());
+        // Said by the second way of naming the group only.
+        let script = "#!/bin/sh\ncase \"$2\" in --) echo 'kill: illegal option' >&2;; \
+                      *) echo 'kill: No such process' >&2;; esac\nexit 1\n";
+        std::fs::write(&gone, script).unwrap();
+        assert_eq!(kill_group(77, &[&gone, &next]), Killed::Gone);
+        assert!(!never.exists());
+        // The system's own says so of a group that ended.
+        let mut child = in_its_group("0");
+        child.wait().unwrap();
+        assert_eq!(kill_group(child.id(), &KILLS), Killed::Gone);
+        assert_eq!((Killed::Gone.left(), Killed::Delivered.left()), ("", ""));
+        assert_eq!(Killed::Failed.left(), LEFT_RUNNING);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cleanup_that_failed_is_said_whatever_the_command_did() {
         let none = ["/nonexistent/kill", "/nonexistent/too"];
-        let mut child = Command::new("sleep").arg("20").spawn().unwrap();
-        assert!(!kill_group(child.id(), &none));
-        assert_eq!(end(&mut child, &none), LEFT_RUNNING);
-        // Without one, the command itself is still ended, and the failure
-        // says what may be left.
+        let mut child = in_its_group("20");
+        assert_eq!(end(&mut child, &none), Killed::Failed);
+        // Without a `kill`, the command itself is still ended, and the
+        // failure says what may be left.
         let started = Instant::now();
         let (code, why) =
             run_command_with("sleep 20", String::new(), Duration::from_millis(200), &none)
@@ -777,7 +945,15 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
         let (_, why) = run_command_with("exit 3", String::new(), LONG, &none).unwrap_err();
         assert!(why.ends_with(LEFT_RUNNING), "{why}");
-        // With the first that can be run, nothing is said.
+        // A command that answered well gives its answer, and says it too.
+        assert_eq!(
+            run_command_with("sleep 1 & echo done", String::new(), LONG, &none).unwrap(),
+            Ran {
+                printed: "done\n".into(),
+                left_running: true,
+            }
+        );
+        // With one that can be run after one that cannot, nothing is said.
         let after = ["/nonexistent/kill", KILLS[0]];
         let (_, why) = run_command_with(
             "sleep 20",
@@ -788,8 +964,30 @@ mod tests {
         .unwrap_err();
         assert!(!why.contains("may still be running"), "{why}");
         assert_eq!(
-            run_command_with("echo done", String::new(), LONG, &none).unwrap(),
-            "done\n"
+            run_command_with("sleep 20 & echo done", String::new(), LONG, &after).unwrap(),
+            ran("done\n")
+        );
+    }
+
+    #[test]
+    fn the_note_of_a_failed_cleanup_names_the_memory() {
+        assert_eq!(
+            left_running_note(false, A, true),
+            format!(
+                "memoire: {A}: recorded, but no `kill` command could end what the command \
+                 started; a process may still be running"
+            )
+        );
+        assert_eq!(
+            left_running_note(false, A, false),
+            format!(
+                "memoire: {A}: no `kill` command could end what the command started; a process \
+                 may still be running"
+            )
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&left_running_note(true, A, true)).unwrap(),
+            json!({"note": {"code": "extract_cleanup_failed", "memory_id": A}})
         );
     }
 
@@ -809,7 +1007,7 @@ mod tests {
         let chatty = "yes progress | head -c 297000 >&2;";
         assert_eq!(
             run_command(&format!("{chatty} echo '{{}}'"), String::new(), LONG).unwrap(),
-            "{}\n"
+            ran("{}\n")
         );
         let (_, failed) = run_command(
             &format!("{chatty} echo 'out of quota' >&2; exit 2"),

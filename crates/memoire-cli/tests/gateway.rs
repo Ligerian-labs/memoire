@@ -1723,6 +1723,48 @@ fn the_memory_graph_works_against_a_real_gateway() {
         assert_eq!(scopes, [&Value::Null, &Value::Null, &json!("client:acme")]);
     }
 
+    // A memory declares a link to a node of that graph. Importing the
+    // graph again for its own scope keeps the link.
+    let declared = || {
+        let count = json_of(&m, &["memory", "graph", "status"])["declared"]
+            .as_i64()
+            .unwrap();
+        let around = json_of(&m, &["memory", "graph", "explain", &lonely]);
+        let shown = around["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["origin"] == "declared" && e["dst"] == "g:scoped:snapshot_restore");
+        (count, shown)
+    };
+    let (before, _) = declared();
+    json_of(
+        &m,
+        &[
+            "memory",
+            "link",
+            &lonely,
+            "g:scoped:snapshot_restore",
+            "--relation",
+            "explains",
+        ],
+    );
+    assert_eq!(declared(), (before + 1, true));
+    json_of(
+        &m,
+        &[
+            "memory",
+            "graph",
+            "import",
+            graph,
+            "--as",
+            "scoped",
+            "--scope",
+            "client:acme",
+        ],
+    );
+    assert_eq!(declared(), (before + 1, true));
+
     // The name is that scope's graph's: an import for no scope does not
     // take it, on either path, unless told to.
     let unscoped = ["memory", "graph", "import", graph, "--as", "scoped"];
@@ -1737,9 +1779,13 @@ fn the_memory_graph_works_against_a_real_gateway() {
             )
         );
     }
+    assert_eq!(declared(), (before + 1, true));
     let mut replace = unscoped.to_vec();
     replace.push("--replace");
     assert_eq!(json_of(&m, &replace).get("scope"), None);
+    // The graph changed hands: the link declared to the first one's node
+    // is gone, though a node of that id is there again.
+    assert_eq!(declared(), (before, false));
     let mut scoped_again = unscoped.to_vec();
     scoped_again.extend_from_slice(&["--scope", "client:acme", "--replace"]);
     json_of(&a_sql, &scoped_again);

@@ -773,7 +773,12 @@ a scope and the other has none, the import is refused with
 `memory_graph_owned` (exit 6), which names the holder's scope. Two
 repositories of the same name both default to the same graph name, and the
 second import would otherwise replace the first. Pass `--as NAME` to import
-under another name, or `--replace` to take the name over.
+under another name, or `--replace` to take the name over. `--replace` also
+deletes the links that memories had declared to the nodes of the graph that
+held the name, whatever ids the new graph has: they spoke of the other
+project's code. It is the right answer when the scope named is the same
+repository under an older remote, after a move or a rename, and `--as NAME`
+when it is another repository.
 
 graphify writes each `source_file` without the leading directory that all
 its files share. A repository whose code is all under `src/` then gets bare
@@ -974,8 +979,14 @@ changed meanwhile for example. When any failed, the command exits 1 with
 answer out, it says so on standard error and still records the rest: a
 line naming the memory and how many entities and links it dropped, or with
 `--json` a `{"note": {"code": "extract_dropped", "memory_id": …,
-"entities": 1, "links": 4}}` object. A memory whose whole answer was
-dropped is recorded as read, with nothing, so it leaves the pending list. An error that every other
+"entities": 1, "links": 4}}` object. When no `kill` command could end
+what the model command started, the annotation is still recorded and a
+note says so:
+``memoire: ID: recorded, but no `kill` command could end what the command started; a process may still be running``,
+or with `--json` a
+`{"note": {"code": "extract_cleanup_failed", "memory_id": …}}` object.
+A memory whose whole answer was dropped is recorded as read, with nothing,
+so it leaves the pending list. An error that every other
 memory would meet too stops the run at once: authentication (exit 3),
 permission (exit 4) or an unavailable store (exit 8). When nothing is
 pending the command is not run.
@@ -1206,7 +1217,10 @@ declared edge has the score 1.0.
   that `TO` names went away between the check and the write, `link` answers
   `memory_not_found` or `memory_node_not_found` and writes nothing: no edge,
   no note and no event. For `remember --link`, the new memory is not written
-  either.
+  either. An imported node must still be the one the verb checked. When
+  another import replaced the graph in between, the node of the same id is a
+  new one, and the answer is `memory_node_not_found` too, so a link never
+  lands in a graph imported meanwhile.
 - A link to a `ref:` node gives the memory its `locates` edges to the code
   that text names, in the same write, as a citation does, whatever the
   link's relation is called, `locates` included. `unlink` of such
@@ -1333,6 +1347,13 @@ same name both default to the same graph name. Without the refusal the
 second import would replace the first, and the links that memories declared
 to nodes of the first would end in the code of the second wherever a node
 id is the same.
+
+A `reset` with `replace` that takes the name over from a graph of another
+scope deletes, in the same transaction, the links that memories had
+declared to the first graph's nodes, whatever ids the new graph has: an id
+of the same spelling in another project's graph is another thing. An import
+again under the same scope keeps them for the nodes it brings back, and its
+`done` removes those whose node it did not bring back.
 
 A part whose generation is no longer the graph's is refused with
 `memory_graph_conflict` and writes nothing: another `reset` replaced its
@@ -1461,7 +1482,8 @@ one end. Each hop reads every edge of the nodes it expands, in pages of
 2 000 and without the notes, since a hop cut short could miss the shortest
 path. The notes of the path's own edges are read at the end, each found by
 all that names its edge: its number, its two ends, its relation and its
-origin. An edge's number is never given to another edge, so a path never
+origin. An edge's number is never given to another edge, as a node's is
+never given to another node, so a path never
 carries the note of an edge written meanwhile. When the edge went
 meanwhile, its note is absent. When several
 edges reach the same node in one hop, it keeps the surest. A tag is where a
@@ -1891,7 +1913,7 @@ So a purged secret must still be rotated.
 | `memoire_memory_events` | The log. Its text column is `detail` since version 2; the member on the wire and in the CLI's output is still `summary`. |
 | `memoire_memory_fts` | The FTS5 search index of the current title, body, tags and scope |
 | `memoire_memory_nodes` | The graph's tag, evidence, entity and imported nodes. A memory is a node by its id and has no row here. The nullable column `norm` holds a label in lower case, to search in, when it differs from what lowering the ASCII letters gives. |
-| `memoire_memory_edges` | The graph's edges, each with its origin, its score and, for a declared or model edge, its writer. An edge's number, `seq`, is never given to another edge. Two indexes give a node's edges surest first, one per direction (`memoire_memory_edges_out`, `memoire_memory_edges_in`), and two more the same without the imported edges (`memoire_memory_edges_own_out`, `memoire_memory_edges_own_in`), for the hops that do not follow them. |
+| `memoire_memory_edges` | The graph's edges, each with its origin, its score and, for a declared or model edge, its writer. An edge's number, `seq`, is never given to another edge, and the same holds for a node's in `memoire_memory_nodes`. Two indexes give a node's edges surest first, one per direction (`memoire_memory_edges_out`, `memoire_memory_edges_in`), and two more the same without the imported edges (`memoire_memory_edges_own_out`, `memoire_memory_edges_own_in`), for the hops that do not follow them. |
 | `memoire_memory_extractions` | For each annotated memory, the revision a model read it at and who stored the reading |
 
 FTS5 keeps the index in five more tables: `memoire_memory_fts_config`,

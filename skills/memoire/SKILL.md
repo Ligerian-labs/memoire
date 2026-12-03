@@ -164,6 +164,6 @@ Errors go to standard error as `{"error": {"code": "...", "message": "...", ...}
 | 5 | `memory_not_found` | Wrong id, or the memory was purged. |
 | 5 | `memory_node_not_found` | The graph has no such node, or no label holds your words. Check the id or try other words. |
 | 6 | `memory_graph_conflict` | Another import of that graph started while yours ran. Run `graph import` again. |
-| 6 | `memory_graph_owned` | The store holds a graph of that name for another scope (`scope`). Import yours under another name with `--as NAME`. Pass `--replace` only when the user wants that graph gone. |
+| 6 | `memory_graph_owned` | The store holds a graph of that name for another scope (`scope`). When `scope` is this same repository under an older remote (it moved or was renamed), run the import again with `--replace`; it also deletes the links declared to the old graph's nodes. When it is another repository, import yours under another name with `--as NAME`. |
 | 4 | `unauthorized` | The key lacks the permission. A read-only key can recall, show, log, export and read the graph but not write; a memory-only key can use `memoire memory` and nothing else. Tell the user what you would have done. |
 | 8 | any | The store is busy or unreachable. Try again later. |

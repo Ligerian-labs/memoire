@@ -77,7 +77,7 @@ as well.
 | `memory graph query QUERY [--scope SCOPE... \| --all-scopes] [--seeds 5] [--depth 2] [--budget 2000]` | Read what surrounds the memories and nodes that match `QUERY`: ids and titles within a token budget, never a body |
 | `memory graph explain NODE [--depth 1] [--budget 2000]` | Read one node and what it links to |
 | `memory graph path FROM TO [--max-depth 6]` | Find the fewest hops from one node to another |
-| `memory graph import FILE [--as NAME] [--prefix PATH] [--scope SCOPE \| --any-scope] [--replace]` | Load a graphify `graph.json` beside the memories, in place of the graph of that name, for the memories of the checkout's project scope, of `SCOPE` or of every scope; `--prefix` puts a directory before every file of the graph |
+| `memory graph import FILE [--as NAME] [--prefix PATH] [--scope SCOPE \| --any-scope] [--replace]` | Load a graphify `graph.json` beside the memories, in place of the graph of that name, for the memories of the checkout's project scope, of `SCOPE` or of every scope; `--prefix` puts a directory before every file of the graph; `--replace` takes the name over from a graph of another scope, with the links declared to its nodes deleted |
 | `memory graph remove NAME` | Remove an imported graph and the links to it |
 | `memory graph export [--scope SCOPE]... -o FILE` | Write the memories and the graph as a graphify `graph.json` |
 | `memory graph rebuild` | Compute again the edges that every memory's own fields give |
@@ -197,7 +197,9 @@ that fails is reported and the run goes on; the command then exits 1 with
 another import of the same name starts meanwhile, it exits 6 with
 `memory_graph_conflict`: run the import again. When the store holds a
 graph of that name for another scope, it exits 6 with `memory_graph_owned`:
-pass `--as NAME`, or `--replace` to take the name over.
+pass `--as NAME`, or `--replace` to take the name over. `--replace` also
+deletes the links that memories declared to the nodes of the graph it
+replaces.
 
 ```sh
 memoire memory graph extract --exec "claude -p --model haiku" --limit 20

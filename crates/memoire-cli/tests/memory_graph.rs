@@ -2861,6 +2861,21 @@ fn a_graph_keeps_its_name_from_another_project_of_that_name() {
         ],
     );
 
+    // What the memory declares, as `graph status` counts it and `graph
+    // explain` shows it.
+    let declared = || {
+        let status = ok(&first, &["memory", "graph", "status"]);
+        let around = ok(&first, &["memory", "graph", "explain", &memory]);
+        let shown: Vec<String> = links(&around)
+            .into_iter()
+            .filter(|(.., origin)| *origin == "declared")
+            .map(|(_, relation, to, _)| format!("{relation} {to}"))
+            .collect();
+        (status["declared"].clone(), shown)
+    };
+    let linked = (json!(1), vec!["explains g:service:a_parse".to_owned()]);
+    assert_eq!(declared(), linked);
+
     // The second project's import would put its code under that link:
     // refused, and the first graph is as it was.
     let writes = edges(&fake, "imported");
@@ -2886,7 +2901,7 @@ fn a_graph_keeps_its_name_from_another_project_of_that_name() {
     );
     assert_eq!(held(), (json!(our_scope), json!("ours.rs")));
     assert_eq!(edges(&fake, "imported"), writes);
-    assert_eq!(edges(&fake, "declared"), 1);
+    assert_eq!(declared(), linked);
 
     // Under a name of its own, both are kept.
     let mut other = import.to_vec();
@@ -2897,9 +2912,11 @@ fn a_graph_keeps_its_name_from_another_project_of_that_name() {
         (&json!("other-service"), &json!(their_scope))
     );
     assert_eq!(held(), (json!(our_scope), json!("ours.rs")));
-    // Its own project imports it again without a word.
+    // Its own project imports it again without a word, and the link to
+    // a node that is still there is kept.
     ok(&first, &import);
     ok(&second, &other);
+    assert_eq!(declared(), linked);
 
     // Told to, it takes the name.
     let mut replace = import.to_vec();
@@ -2912,6 +2929,10 @@ fn a_graph_keeps_its_name_from_another_project_of_that_name() {
         )
     );
     assert_eq!(held(), (json!(their_scope), json!("theirs.rs")));
+    // The link was to a node of the first project's graph: the node of
+    // that id is now another project's code, and the link is gone.
+    assert_eq!(declared(), (json!(0), Vec::new()));
+    assert_eq!(edges(&fake, "declared"), 0);
     if !SQL_PATH {
         let sent = served(&fake, "POST", "/memory/graph/import");
         let body: Value = serde_json::from_slice(&sent.last().unwrap().body).unwrap();
