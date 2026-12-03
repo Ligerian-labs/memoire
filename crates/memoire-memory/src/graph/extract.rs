@@ -6,7 +6,8 @@
 //! match the words of its title best, so a model has candidates to relate
 //! it to;
 //! [`annotate`] stores what the model answered: entities, as `ent:` nodes
-//! the memory is `about`, and links to other memories. An annotation
+//! the memory is `about`, each named by the memory's own text, and links
+//! to other memories. An annotation
 //! replaces the memory's earlier one, and is refused when the text changed
 //! after the rev the model read.
 use super::{ABOUT, Annotated, ModelLink, Pending, PendingCandidate, Sort, sweep};
@@ -54,7 +55,7 @@ pub async fn pending<B: Backend>(
     let mut batch = Batch::new();
     let scopes = scopes.map_or(SqlValue::Null, store::json_list);
     let index = batch.push(
-        "SELECT m.id, m.rev, m.kind, m.scope, m.title, m.body, m.tags \
+        "SELECT m.id, m.rev, m.kind, m.scope, m.title, m.body \
          FROM memoire_memory_memories m \
          LEFT JOIN memoire_memory_extractions x ON x.memory_id = m.id \
          WHERE m.status IN ('inferred', 'confirmed', 'disputed') \
@@ -73,7 +74,6 @@ pub async fn pending<B: Backend>(
             scope: row.text("scope")?,
             title: row.text("title")?,
             body: row.text("body")?,
-            tags: row.list("tags")?,
             candidates: Vec::new(),
         });
     }
@@ -127,8 +127,27 @@ fn entity(index: usize, name: &str) -> Result<(String, String), Refusal> {
     Ok((format!("ent:{slug}"), name.to_owned()))
 }
 
+/// The words of `text`: its lowercase runs of letters and digits.
+fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+}
+
+/// Whether the entity `name` is named by the memory's own `title` and
+/// `body`: each of its words is one of theirs. A reading may only say
+/// what its memory says. The candidates a model was shown are other
+/// memories, and a name taken from one of them would stay on this memory
+/// after that one is purged.
+pub fn grounded(name: &str, title: &str, body: &str) -> bool {
+    let said: std::collections::HashSet<String> = words(title).chain(words(body)).collect();
+    words(name).all(|word| said.contains(&word))
+}
+
 /// `annotate`: stores a model's reading of memory `id` in place of any
-/// earlier one.
+/// earlier one. What a model reads is the title, the body and the kind:
+/// a change of any of them makes the memory pending again, and an entity
+/// must be named by the title or the body.
 pub async fn annotate<B: Backend>(
     backend: &B,
     labels: &Labels,
@@ -165,10 +184,13 @@ pub async fn annotate<B: Backend>(
         links.push(json!({"dst": to, "relation": &relation, "score": score}));
         relations.push(relation);
     }
+    // The name as given and the slug that is stored: lowercasing can make
+    // one look like a secret where the other did not.
     model::guard_secrets(
         entities
             .iter()
-            .map(|(_, name)| ("entities", name.as_str()))
+            .flat_map(|(node, name)| [name.as_str(), super::own_label(node)])
+            .map(|text| ("entities", text))
             .chain(relations.iter().map(|r| ("links", r.as_str())))
             .chain(labels.fields()),
     )?;
@@ -177,6 +199,13 @@ pub async fn annotate<B: Backend>(
         return Err(not_current(&memory).into());
     }
     let read = text_read_at(&memory, Some(args.rev))?;
+    if let Some(i) = args
+        .entities
+        .iter()
+        .position(|name| !grounded(name, &memory.title, &memory.body))
+    {
+        return Err(model::invalid_field(format!("/entities/{i}"), "not_allowed").into());
+    }
     let author = labels.actor(backend).await?;
 
     let nodes: Vec<Value> = entities

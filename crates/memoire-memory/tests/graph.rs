@@ -59,6 +59,14 @@ impl Backend for Db {
 
     async fn run(&self, mode: QueryMode, batch: Batch) -> Result<Vec<StatementResult>, Failed> {
         let (statements, _) = batch.into_parts();
+        // The gateway's own limits: a batch the engine builds passes them
+        // whatever the store holds.
+        assert!(statements.len() <= memoire_api::limits::MAX_STATEMENTS);
+        let request = serde_json::to_string(&statements).unwrap().len();
+        assert!(
+            request <= memoire_api::limits::MAX_REQUEST_BYTES,
+            "a batch of {request} bytes"
+        );
         if mode == QueryMode::Write
             && let Some(sql) = self.before_write.borrow_mut().take()
         {
@@ -124,6 +132,10 @@ impl Db {
         {
             let mut cursor = stmt.raw_query();
             while let Some(row) = cursor.next().map_err(|e| failed(i, &e))? {
+                assert!(
+                    rows.len() < memoire_api::limits::MAX_RESULT_ROWS,
+                    "more rows than a statement may return: {sql}"
+                );
                 rows.push(
                     (0..columns.len())
                         .map(|c| match row.get_ref(c).unwrap() {
@@ -366,7 +378,7 @@ fn agents_declare_links_and_take_them_back() {
     .unwrap();
     assert_eq!(db.nodes(), ["ent:swarm"]);
     assert_eq!(
-        db.column("SELECT verb || ' ' || summary FROM memoire_memory_events WHERE verb = 'link' ORDER BY seq"),
+        db.column("SELECT verb || ' ' || detail FROM memoire_memory_events WHERE verb = 'link' ORDER BY seq"),
         [
             format!("link depends_on {b}: the reason for the pin"),
             format!("link depends_on {b}"),
@@ -436,7 +448,9 @@ fn agents_declare_links_and_take_them_back() {
     // and no event about it stay.
     let gone = db.remember("Purged in between", Remember::default());
     *db.before_write.borrow_mut() = Some(format!(
-        "DELETE FROM memoire_memory_memories WHERE id = '{gone}'"
+        "DELETE FROM memoire_memory_fts WHERE rowid = \
+           (SELECT seq FROM memoire_memory_memories WHERE id = '{gone}'); \
+         DELETE FROM memoire_memory_memories WHERE id = '{gone}'"
     ));
     let raced = ready(links::link(
         &db,
@@ -447,7 +461,35 @@ fn agents_declare_links_and_take_them_back() {
     assert_eq!(refusal(raced).code(), "memory_not_found");
     assert!(db.edges(&a, "declared").is_empty());
     assert_eq!(
-        db.column("SELECT count(*) FROM memoire_memory_events WHERE summary LIKE '%quotes it%'"),
+        db.column("SELECT count(*) FROM memoire_memory_events WHERE detail LIKE '%quotes it%'"),
+        ["0"]
+    );
+
+    // An unlink that counted a link purged before it wrote: nothing is
+    // removed and no event names the purged memory.
+    let other = db.remember("Linked, then purged", Remember::default());
+    ready(links::link(
+        &db,
+        &labels(),
+        &a,
+        &link(&other, "elaborates", None),
+    ))
+    .unwrap();
+    *db.before_write.borrow_mut() = Some(format!(
+        "DELETE FROM memoire_memory_edges WHERE dst = '{other}'"
+    ));
+    assert_eq!(
+        ready(links::unlink(&db, &labels(), &a, &other, None)).unwrap(),
+        0
+    );
+    assert_eq!(
+        db.column("SELECT count(*) FROM memoire_memory_events WHERE verb = 'unlink' AND detail LIKE '%Linked%'"),
+        ["0"]
+    );
+    assert_eq!(
+        db.column(&format!(
+            "SELECT count(*) FROM memoire_memory_events WHERE verb = 'unlink' AND instr(detail, '{other}') > 0"
+        )),
         ["0"]
     );
 
@@ -505,6 +547,18 @@ fn a_remember_carries_its_links() {
     assert_eq!(
         db.column("SELECT count(*) FROM memoire_memory_memories"),
         ["2"]
+    );
+    // What is stored of a link is scanned too: here the label, the id
+    // without its prefix, is an assignment the whole id hid.
+    let hidden = format!("ref:{}=hunter2hunter2hunter2", ["API_", "TOKEN"].concat());
+    let labelled = Remember {
+        title: "The fifth".into(),
+        links: vec![link(&hidden, "cites", None)],
+        ..Remember::default()
+    };
+    assert_eq!(
+        refusal(ready(verbs::remember(&db, &labels(), labelled, || None))).code(),
+        "memory_secret_detected"
     );
     let secret = Remember {
         title: "The fourth".into(),
@@ -759,6 +813,24 @@ fn path_finds_the_fewest_hops_and_ignores_shared_tags() {
     assert_eq!(depths, [0, 1, 2, 3]);
 
     assert!(!ready(walk::path(&db, &a, &c, 2)).unwrap().found);
+    // Nor is a tag passed through by a link of another name.
+    let left = db.remember("Left of a tag", Remember::default());
+    let right = db.remember("Right of a tag", Remember::default());
+    for memory in [&left, &right] {
+        ready(links::link(
+            &db,
+            &labels(),
+            memory,
+            &link("tag:shared", "related", None),
+        ))
+        .unwrap();
+    }
+    assert!(!ready(walk::path(&db, &left, &right, 6)).unwrap().found);
+    assert!(
+        ready(walk::path(&db, &left, "tag:shared", 6))
+            .unwrap()
+            .found
+    );
     // A tag is reached as an end, never passed through.
     let to_tag = ready(walk::path(&db, &a, "tag:backup", 6)).unwrap();
     assert!(to_tag.found && to_tag.edges.len() == 1);
@@ -785,6 +857,7 @@ fn app_graph() -> Import {
     Import {
         graph: "app".into(),
         reset: true,
+        generation: None,
         nodes: vec![
             import_node(
                 "snapshot_rs",
@@ -914,6 +987,8 @@ fn an_imported_graph_meets_the_memories_that_cite_its_files() {
     part.nodes.truncate(1);
     let first = ready(import::import(&db, &labels(), part)).unwrap();
     assert_eq!((first.nodes, first.edges, first.located), (1, 0, 0));
+    let generation = first.generation.clone();
+    assert!(generation.is_some());
     assert_eq!(
         ready(import::status(&db)).unwrap().graphs[0].imported_at,
         None
@@ -933,12 +1008,52 @@ fn an_imported_graph_meets_the_memories_that_cite_its_files() {
                 confidence: None,
                 score: None,
             }],
+            generation: generation.clone(),
             done: true,
             ..Import::default()
         },
     ))
     .unwrap();
     assert_eq!((last.nodes, last.edges, last.located), (1, 0, 1));
+    assert_eq!(last.generation, None);
+    // The import is over: a part that names it again is refused, as is a
+    // part of an import another `reset` replaced, and a part that names
+    // none.
+    let late = |generation: Option<String>| {
+        ready(import::import(
+            &db,
+            &labels(),
+            Import {
+                graph: "app".into(),
+                nodes: vec![import_node("late", "late.rs", "late.rs")],
+                generation,
+                ..Import::default()
+            },
+        ))
+    };
+    assert_eq!(
+        refusal(late(generation.clone())),
+        Refusal::GraphConflict {
+            graph: "app".into()
+        }
+    );
+    let mut one = app_graph();
+    one.done = false;
+    let one = ready(import::import(&db, &labels(), one))
+        .unwrap()
+        .generation;
+    let mut two = app_graph();
+    two.done = false;
+    let two = ready(import::import(&db, &labels(), two))
+        .unwrap()
+        .generation;
+    assert_ne!(one, two);
+    assert_eq!(refusal(late(one)).code(), "memory_graph_conflict");
+    assert_eq!(late(two).unwrap().nodes, 4);
+    assert_eq!(
+        refusal(late(None)).detail(),
+        Some(("/generation".into(), "required"))
+    );
     assert!(db.edges(&vague, "declared").is_empty());
     // A `reset` and a `done` with nothing between them remove the graph.
     let removed = ready(import::import(
@@ -1078,12 +1193,12 @@ fn a_model_annotates_what_it_read() {
     assert_eq!(left, [c.clone(), b.clone()]);
 
     // A second reading replaces the first, and its entities with it.
-    let again = annotate(&a, 1, &["Snapshot"], vec![]).unwrap();
+    let again = annotate(&a, 1, &["Database"], vec![]).unwrap();
     assert_eq!(again.edges, 1);
-    assert_eq!(db.edges(&a, "model"), ["about ent:snapshot"]);
+    assert_eq!(db.edges(&a, "model"), ["about ent:database"]);
     assert_eq!(
         db.column("SELECT id FROM memoire_memory_nodes WHERE sort = 'entity'"),
-        ["ent:snapshot"]
+        ["ent:database"]
     );
 
     // A changed text is pending again, and its old rev is refused.
@@ -1105,7 +1220,7 @@ fn a_model_annotates_what_it_read() {
             .any(|p| p.id == a && p.rev == 2)
     );
     assert_eq!(
-        refusal(annotate(&a, 1, &["Snapshot"], vec![])),
+        refusal(annotate(&a, 1, &["Database"], vec![])),
         Refusal::Conflict {
             id: a.clone(),
             current_rev: 2,
@@ -1116,8 +1231,14 @@ fn a_model_annotates_what_it_read() {
     assert!(db.edges(&a, "model").is_empty());
 
     assert_eq!(
-        refusal(annotate(&a, 2, &["ok", "--"], vec![])).detail(),
+        refusal(annotate(&a, 2, &["text", "--"], vec![])).detail(),
         Some(("/entities/1".into(), "invalid"))
+    );
+    // An entity is named by the memory's own title or body: a name a model
+    // took from a candidate would stay here after that memory is purged.
+    assert_eq!(
+        refusal(annotate(&a, 2, &["new text", "Snapshots"], vec![])).detail(),
+        Some(("/entities/1".into(), "not_allowed"))
     );
     assert_eq!(
         refusal(annotate(&a, 2, &[], vec![related(&a)])).detail(),
@@ -1160,7 +1281,7 @@ fn a_purge_leaves_nothing_of_the_memory_in_the_graph() {
         Annotate {
             id: leak.clone(),
             rev: 1,
-            entities: strings(&["Leaked thing"]),
+            entities: strings(&["Leaked"]),
             links: vec![],
         },
     ))
@@ -1179,7 +1300,7 @@ fn a_purge_leaves_nothing_of_the_memory_in_the_graph() {
         ["0"]
     );
     let dump: String = [
-        "SELECT coalesce(summary, '') FROM memoire_memory_events",
+        "SELECT coalesce(detail, '') FROM memoire_memory_events",
         "SELECT id || label FROM memoire_memory_nodes",
         "SELECT coalesce(note, '') || dst || src FROM memoire_memory_edges",
     ]
@@ -1223,6 +1344,14 @@ fn a_store_from_before_the_graph_gets_its_derived_edges() {
         db.edges(id, "derived"),
         ["cites ref:src/old.rs", "tagged tag:legacy"]
     );
+    // An engine of version 1 that read before the migration cannot write
+    // after it: every write of it names the column version 2 renamed.
+    let old_write = db.conn.execute_batch(&format!(
+        "INSERT INTO memoire_memory_events \
+         (memory_id, verb, rev, scope, principal, agent, session, summary, created_at) \
+         VALUES ('{id}', 'purge', NULL, NULL, 'key_a', '', '', NULL, 'now')"
+    ));
+    assert!(old_write.unwrap_err().to_string().contains("summary"));
     let marker = "SELECT key FROM memoire_memory_meta WHERE key = 'graph_derive'";
     assert!(db.column(marker).is_empty());
     // An `init` that failed before the pass ran whole left its marker:
@@ -1241,4 +1370,364 @@ fn a_store_from_before_the_graph_gets_its_derived_edges() {
     assert_eq!(db.edges(id, "derived").len(), 2);
     assert_eq!(db.nodes(), ["ref:src/old.rs", "tag:legacy"]);
     assert_eq!(ready(schema::migrate(&db)).unwrap(), 2);
+}
+
+/// Imports `nodes` and `edges` as the graph `name`, in parts as large as
+/// the engine takes.
+fn import_all(db: &Db, name: &str, nodes: Vec<ImportNode>, edges: Vec<ImportEdge>) {
+    let mut generation = None;
+    let mut reset = true;
+    for part in nodes.chunks(memoire_api::graph::MAX_IMPORT_NODES) {
+        let imported = ready(import::import(
+            db,
+            &labels(),
+            Import {
+                graph: name.into(),
+                reset,
+                generation: generation.clone(),
+                nodes: part.to_vec(),
+                ..Import::default()
+            },
+        ))
+        .unwrap();
+        generation = imported.generation;
+        reset = false;
+    }
+    let parts: Vec<_> = edges.chunks(memoire_api::graph::MAX_IMPORT_EDGES).collect();
+    for (i, part) in parts.iter().enumerate() {
+        ready(import::import(
+            db,
+            &labels(),
+            Import {
+                graph: name.into(),
+                generation: generation.clone(),
+                edges: part.to_vec(),
+                done: i + 1 == parts.len(),
+                ..Import::default()
+            },
+        ))
+        .unwrap();
+    }
+}
+
+fn plain_node(id: String, label: &str) -> ImportNode {
+    ImportNode {
+        id,
+        label: label.into(),
+        ..ImportNode::default()
+    }
+}
+
+fn plain_edge(source: String, target: String) -> ImportEdge {
+    ImportEdge {
+        source,
+        target,
+        relation: "calls".into(),
+        confidence: None,
+        score: None,
+    }
+}
+
+#[test]
+fn a_path_stays_within_the_gateways_limits_on_a_large_graph() {
+    let db = Db::new();
+    // A hub with more neighbours than one statement may return.
+    let leaves = 10_500;
+    let mut nodes = vec![plain_node("hub".into(), "hub")];
+    nodes.extend((0..leaves).map(|i| plain_node(format!("leaf{i}"), "leaf")));
+    let edges = (0..leaves)
+        .map(|i| plain_edge("hub".into(), format!("leaf{i}")))
+        .collect();
+    import_all(&db, "star", nodes, edges);
+    let one = ready(walk::path(&db, "g:star:hub", "g:star:leaf10499", 6)).unwrap();
+    assert!(one.found && one.edges.len() == 1);
+    // Leaf to leaf: both ends go out, and meet at the hub.
+    let two = ready(walk::path(&db, "g:star:leaf3", "g:star:leaf10400", 6)).unwrap();
+    let hops: Vec<_> = two.nodes.iter().map(|n| n.id.as_str()).collect();
+    assert_eq!(hops, ["g:star:leaf3", "g:star:hub", "g:star:leaf10400"]);
+    assert_eq!(two.nodes[2].depth, 2);
+
+    // Two trees with no edge between them, each larger than half of what
+    // a search visits: it gives up and says so, where a small graph
+    // without a path says there is none.
+    let (mut nodes, mut edges) = (Vec::new(), Vec::new());
+    for tree in ["a", "b"] {
+        nodes.push(plain_node(tree.to_string(), "root"));
+        for i in 0..105 {
+            nodes.push(plain_node(format!("{tree}{i}"), "branch"));
+            edges.push(plain_edge(tree.to_string(), format!("{tree}{i}")));
+            for j in 0..105 {
+                nodes.push(plain_node(format!("{tree}{i}x{j}"), "twig"));
+                edges.push(plain_edge(format!("{tree}{i}"), format!("{tree}{i}x{j}")));
+            }
+        }
+    }
+    import_all(&db, "woods", nodes, edges);
+    let apart = ready(walk::path(&db, "g:woods:a0x0", "g:woods:b0x0", 8)).unwrap();
+    assert!(!apart.found && apart.exhausted, "{apart:?}");
+    let near = ready(walk::path(&db, "g:woods:a0x0", "g:woods:a104x104", 8)).unwrap();
+    assert!(near.found && near.edges.len() == 4);
+    let lonely = db.remember("Nothing links here", Remember::default());
+    let none = ready(walk::path(&db, &lonely, "g:woods:a", 8)).unwrap();
+    assert!(!none.found && !none.exhausted);
+}
+
+#[test]
+fn a_hop_reads_a_bounded_share_of_a_node_with_many_edges() {
+    let db = Db::new();
+    for i in 0..230 {
+        db.remember(
+            &format!("Runbook entry number {i}"),
+            Remember {
+                tags: strings(&["runbook"]),
+                force: true,
+                ..Remember::default()
+            },
+        );
+    }
+    let around = explain(&db, "tag:runbook", 1, 50_000);
+    // The tag, and the share of its memories one hop reads of one node.
+    assert_eq!(around.nodes.len(), 1 + walk::NODE_ROWS as usize);
+    assert!(around.truncated);
+    // From a memory, two hops out: the tag, then its fan-out.
+    let seed = db.remember(
+        "A runbook index",
+        Remember {
+            tags: strings(&["runbook"]),
+            ..Remember::default()
+        },
+    );
+    let wide = explain(&db, &seed, 2, 50_000);
+    assert_eq!(wide.nodes.len(), 2 + walk::FANOUT);
+    assert!(wide.truncated);
+    // The edge the tag was reached by takes none of the tag's places.
+    assert!(wide.edges.len() == 1 + walk::FANOUT);
+}
+
+#[test]
+fn a_rebuild_of_the_longest_evidence_fits_the_request_limit() {
+    let db = Db::new();
+    // Ten citations of 500 four-byte characters on every memory of a page.
+    for i in 0..memoire_api::graph::MAX_REBUILD_PAGE {
+        let evidence: Vec<String> = (0..10)
+            .map(|j| format!("{i}-{j}-{}", "\u{1F600}".repeat(490)))
+            .collect();
+        db.remember(
+            &format!("Long evidence {i}"),
+            Remember {
+                evidence,
+                force: true,
+                ..Remember::default()
+            },
+        );
+    }
+    let before = db.column("SELECT count(*) FROM memoire_memory_edges")[0].clone();
+    assert_eq!(before, "500");
+    db.conn
+        .execute_batch("DELETE FROM memoire_memory_edges; DELETE FROM memoire_memory_nodes;")
+        .unwrap();
+    // The test backend refuses a batch over the request limit.
+    assert_eq!(ready(derive::rebuild_all(&db)).unwrap(), 50);
+    assert_eq!(
+        db.column("SELECT count(*) FROM memoire_memory_edges"),
+        [before]
+    );
+    assert_eq!(
+        db.column("SELECT count(*) FROM memoire_memory_nodes"),
+        ["500"]
+    );
+}
+
+#[test]
+fn labels_are_found_whole_and_whatever_their_case() {
+    let db = Db::new();
+    import_all(
+        &db,
+        "ui",
+        vec![
+            plain_node("ui_kit".into(), "UI"),
+            plain_node("cafe".into(), "Café"),
+            plain_node("build".into(), "build()"),
+        ],
+        vec![plain_edge("ui_kit".into(), "cafe".into())],
+    );
+    // A label of two letters has no word to search by, and is still
+    // found when it is the text itself.
+    assert_eq!(explain(&db, "ui", 1, 500).seeds, ["g:ui:ui_kit"]);
+    // Case is folded by Unicode's rules, not ASCII's alone.
+    assert_eq!(explain(&db, "CAFÉ", 1, 500).seeds, ["g:ui:cafe"]);
+    assert_eq!(explain(&db, "café", 1, 500).seeds, ["g:ui:cafe"]);
+    let lost = ready(walk::explain(
+        &db,
+        Explain {
+            node: "zz",
+            depth: 1,
+            budget: 100,
+        },
+    ));
+    assert_eq!(refusal(lost).code(), "memory_node_not_found");
+    // A citation with a tab in it is a node all the same.
+    let tabbed = db.remember(
+        "Tabbed evidence",
+        Remember {
+            evidence: strings(&["make\tdeploy"]),
+            ..Remember::default()
+        },
+    );
+    assert_eq!(db.edges(&tabbed, "derived"), ["cites ref:make deploy"]);
+    // A declared citation is cut like a derived one: one node for both.
+    let cited = db.remember(
+        "Cites a line",
+        Remember {
+            evidence: strings(&["src/a.rs:12"]),
+            links: vec![link("ref:src/a.rs:40", "about", None)],
+            ..Remember::default()
+        },
+    );
+    assert_eq!(db.edges(&cited, "declared"), ["about ref:src/a.rs"]);
+    assert_eq!(db.edges(&cited, "derived"), ["cites ref:src/a.rs"]);
+}
+
+/// Timings on a store of the size the graph is meant to hold: run with
+/// `cargo test --release -p memoire-memory --test graph -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn measure_a_large_store() {
+    let timed = |what: &str, run: &mut dyn FnMut()| {
+        let start = std::time::Instant::now();
+        run();
+        println!("{what}: {:?}", start.elapsed());
+    };
+    let db = Db::new();
+    // 5 000 memories, each with two tags and two citations.
+    let mut ids = Vec::new();
+    timed("remember x 5000", &mut || {
+        for i in 0..5_000 {
+            ids.push(db.remember(
+                &format!("Finding {i} about component {}", i % 400),
+                Remember {
+                    tags: strings(&[&format!("area{}", i % 60), "shared"]),
+                    evidence: strings(&[
+                        &format!("src/dir{}/file{}.rs:{i}", i % 50, i % 2_000),
+                        &format!("docs/note{i}.md"),
+                    ]),
+                    force: true,
+                    ..Remember::default()
+                },
+            ));
+        }
+    });
+    // 100 000 imported nodes: 2 000 files and their members; 300 000
+    // edges, 150 000 of them on one hub.
+    let mut nodes = vec![plain_node("hub".into(), "registry")];
+    let mut edges = Vec::new();
+    for f in 0..2_000 {
+        let file = format!("src/dir{}/file{f}.rs", f % 50);
+        nodes.push(ImportNode {
+            source_file: Some(file.clone()),
+            ..plain_node(format!("f{f}"), &format!("file{f}.rs"))
+        });
+        for m in 0..49 {
+            nodes.push(ImportNode {
+                source_file: Some(file.clone()),
+                ..plain_node(format!("f{f}m{m}"), &format!("handler_{f}_{m}()"))
+            });
+            edges.push(plain_edge(format!("f{f}"), format!("f{f}m{m}")));
+            edges.push(plain_edge(
+                format!("f{f}m{m}"),
+                format!("f{}m{m}", (f + 1) % 2_000),
+            ));
+            if (f * 49 + m) % 2 == 0 {
+                edges.push(plain_edge("hub".into(), format!("f{f}m{m}")));
+            }
+        }
+    }
+    for i in 0..101_000 {
+        edges.push(plain_edge("hub".into(), format!("f{}", i % 2_000)).tap(i));
+    }
+    println!("graph: {} nodes, {} edges", nodes.len(), edges.len());
+    timed("import", &mut || {
+        import_all(&db, "big", nodes.clone(), edges.clone())
+    });
+    println!("{:?}", ready(import::status(&db)).unwrap().graphs);
+    timed("status", &mut || drop(ready(import::status(&db)).unwrap()));
+    timed("explain the hub, 1 hop", &mut || {
+        drop(explain(&db, "g:big:hub", 1, 2_000));
+    });
+    let words = (0..32)
+        .map(|i| format!("word{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    timed("query of 32 words, 2 hops", &mut || {
+        let query = format!("component finding handler {words}");
+        drop(
+            ready(walk::query(
+                &db,
+                Query {
+                    query: &query,
+                    scopes: None,
+                    seeds: 5,
+                    depth: 2,
+                    budget: 2_000,
+                },
+            ))
+            .unwrap(),
+        );
+    });
+    timed("explain a memory, 2 hops", &mut || {
+        drop(explain(&db, &ids[10], 2, 2_000))
+    });
+    timed("path memory to a far function", &mut || {
+        let path = ready(walk::path(&db, &ids[10], "g:big:f1500m7", 8)).unwrap();
+        println!(
+            "  found {} exhausted {} hops {}",
+            path.found,
+            path.exhausted,
+            path.edges.len()
+        );
+    });
+    timed("revise (derive again and sweep)", &mut || {
+        ready(verbs::revise(
+            &db,
+            &labels(),
+            Revise {
+                id: ids[20].clone(),
+                evidence: strings(&["src/dir3/file3.rs:9"]),
+                reason: "moved".into(),
+                ..Revise::default()
+            },
+        ))
+        .unwrap();
+    });
+    timed("purge", &mut || {
+        ready(retire::purge(&db, &labels(), &ids[30], "gone")).unwrap();
+    });
+    timed("rebuild all", &mut || {
+        let _ = ready(derive::rebuild_all(&db)).unwrap();
+    });
+    timed("remove the graph", &mut || {
+        ready(import::import(
+            &db,
+            &labels(),
+            Import {
+                graph: "big".into(),
+                reset: true,
+                done: true,
+                ..Import::default()
+            },
+        ))
+        .unwrap();
+    });
+}
+
+trait Tap {
+    /// A second edge between the same two nodes needs its own relation.
+    fn tap(self, i: usize) -> Self;
+}
+
+impl Tap for ImportEdge {
+    fn tap(mut self, i: usize) -> Self {
+        self.relation = format!("uses_{}", i / 2_000);
+        self
+    }
 }

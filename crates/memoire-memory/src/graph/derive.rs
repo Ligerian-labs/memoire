@@ -120,7 +120,18 @@ pub fn normalize_ref(item: &str) -> &str {
     path
 }
 
-/// The derived edges of memory `id` with this body, evidence and tags.
+/// What the store keeps of an evidence item beside the item itself: the
+/// citation without its line, and its file name. The secret guard reads
+/// them, since a part can look like a secret where the whole did not.
+pub fn stored_texts(item: &str) -> [&str; 2] {
+    let cited = normalize_ref(item);
+    [cited, file_name(cited)]
+}
+
+/// The derived edges of memory `id` with this body, evidence and tags. A
+/// citation that looks like a secret once cut is not derived: the verbs
+/// refuse it before they get here, and a rebuild of text written before
+/// the graph leaves it out.
 pub fn references(id: &str, body: &str, evidence: &[String], tags: &[String]) -> Vec<Reference> {
     let mut found: Vec<Reference> = Vec::new();
     let mut mentioned = mentioned_ids(body);
@@ -145,13 +156,24 @@ pub fn references(id: &str, body: &str, evidence: &[String], tags: &[String]) ->
         });
     }
     for item in evidence {
-        let cited = normalize_ref(item);
         // An item that is only a memory id is a mention, not a citation.
-        if parse_memory_id(cited).is_ok() {
+        if parse_memory_id(normalize_ref(item)).is_ok() {
             continue;
         }
+        // A tab or a line break in evidence is a space in the node's id.
+        let spaced: String = item
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        let cited = normalize_ref(&spaced);
         let node = format!("ref:{cited}");
-        if super::parse_node(&node).is_err() || found.iter().any(|f| f.dst == node) {
+        if super::parse_node(&node).is_err()
+            || found.iter().any(|f| f.dst == node)
+            || stored_texts(item)
+                .into_iter()
+                .chain(stored_texts(&spaced))
+                .any(|text| crate::secrets::scan(text).is_some())
+        {
             continue;
         }
         found.push(Reference {
@@ -246,24 +268,44 @@ pub fn locate(batch: &mut Batch, which: Located<'_>) -> usize {
     }
 }
 
-/// Writes the derived edges of `sources`. With `replace`, what the store
-/// holds of them goes first, and the nodes that leaves without an edge go
-/// last; without, for a memory this batch creates, there is nothing to
-/// replace.
-pub fn write(batch: &mut Batch, sources: &[Source<'_>], replace: bool) {
-    // Each edge carries its source's rev, so one parameter says both what
-    // to write and whether its source is still as read.
-    let edges: Vec<Value> = sources
+/// A cited text's file name, when it can be one: the last segment of a
+/// single word. A sentence or a command names no file, and gets none.
+pub fn cited_file(label: &str) -> Option<&str> {
+    (!label.chars().any(char::is_whitespace)).then(|| file_name(label))
+}
+
+/// A label as words are searched in it: lowercase, by Unicode's rules.
+/// `None` when SQLite's own `lower`, which knows ASCII only, gives the
+/// same: the store then keeps no second copy.
+pub fn norm(label: &str) -> Option<String> {
+    let lower = label.to_lowercase();
+    (lower != label.to_ascii_lowercase()).then_some(lower)
+}
+
+/// The derived edges of `source` as the write statements read them. Each
+/// carries its source's rev, so one parameter says both what to write and
+/// whether its source is still as read.
+fn edge_values(source: &Source<'_>) -> Vec<Value> {
+    source
+        .references
         .iter()
-        .flat_map(|s| {
-            s.references.iter().map(|r| {
-                json!({"src": s.id, "rev": s.rev, "dst": r.dst,
-                       "sort": r.sort.map(Sort::as_str), "relation": r.relation,
-                       "score": r.score,
-                       "file_name": (r.sort == Some(Sort::Ref)).then(|| file_name(&r.label))})
-            })
+        .map(|r| {
+            let cited = r.sort == Some(Sort::Ref);
+            json!({"src": source.id, "rev": source.rev, "dst": r.dst,
+                   "sort": r.sort.map(Sort::as_str), "relation": r.relation,
+                   "score": r.score,
+                   "file_name": cited.then(|| cited_file(&r.label)).flatten(),
+                   "norm": r.sort.and_then(|_| norm(&r.label))})
         })
-        .collect();
+        .collect()
+}
+
+/// Writes the derived edges of `sources`. With `replace`, what the store
+/// holds of them goes first; the caller then ends its batch with
+/// [`sweep`], for the nodes that leaves without an edge. Without, for a
+/// memory this batch creates, there is nothing to replace.
+pub fn write(batch: &mut Batch, sources: &[Source<'_>], replace: bool) {
+    let edges: Vec<Value> = sources.iter().flat_map(edge_values).collect();
     let cited: Vec<&str> = sources
         .iter()
         .flat_map(|s| &s.references)
@@ -284,50 +326,59 @@ pub fn write(batch: &mut Batch, sources: &[Source<'_>], replace: bool) {
             vec![text(&Value::Array(ids).to_string())],
         );
     }
-    if !edges.is_empty() {
-        let edges = text(&Value::Array(edges).to_string());
-        // A node of the store's own is labelled by its id: what follows
-        // the prefix.
-        batch.push(
-            format!(
-                "INSERT OR IGNORE INTO memoire_memory_nodes (id, sort, label, file_name, created_at) \
-                 SELECT json_extract(j.value, '$.dst'), json_extract(j.value, '$.sort'), \
-                        substr(json_extract(j.value, '$.dst'), \
-                               instr(json_extract(j.value, '$.dst'), ':') + 1), \
-                        json_extract(j.value, '$.file_name'), {NOW} \
-                 FROM json_each(?1) j WHERE json_extract(j.value, '$.sort') IS NOT NULL"
-            ),
-            vec![edges.clone()],
-        );
-        // A mention of a memory the store does not hold is not an edge.
-        batch.push(
-            format!(
-                "INSERT OR IGNORE INTO memoire_memory_edges \
-                 (src, dst, relation, origin, score, created_at) \
-                 SELECT m.id, json_extract(j.value, '$.dst'), json_extract(j.value, '$.relation'), \
-                        'derived', json_extract(j.value, '$.score'), {NOW} \
-                 FROM json_each(?1) j \
-                 JOIN memoire_memory_memories m ON m.id = json_extract(j.value, '$.src') \
-                 WHERE (json_extract(j.value, '$.rev') IS NULL \
-                        OR m.rev = json_extract(j.value, '$.rev')) \
-                   AND (json_extract(j.value, '$.sort') IS NOT NULL \
-                        OR EXISTS (SELECT 1 FROM memoire_memory_memories t \
-                                   WHERE t.id = json_extract(j.value, '$.dst')))"
-            ),
-            vec![edges],
-        );
-        if !cited.is_empty() {
-            locate(batch, Located::Nodes(&cited));
-        }
+    if edges.is_empty() {
+        return;
     }
-    if replace {
-        // Also the nodes just inserted for a source that had moved on.
-        sweep(batch);
+    let edges = text(&Value::Array(edges).to_string());
+    // A node of the store's own is labelled by its id: what follows the
+    // prefix.
+    batch.push(
+        format!(
+            "INSERT OR IGNORE INTO memoire_memory_nodes \
+             (id, sort, label, norm, file_name, created_at) \
+             SELECT json_extract(j.value, '$.dst'), json_extract(j.value, '$.sort'), \
+                    substr(json_extract(j.value, '$.dst'), \
+                           instr(json_extract(j.value, '$.dst'), ':') + 1), \
+                    json_extract(j.value, '$.norm'), json_extract(j.value, '$.file_name'), {NOW} \
+             FROM json_each(?1) j WHERE json_extract(j.value, '$.sort') IS NOT NULL"
+        ),
+        vec![edges.clone()],
+    );
+    // A mention of a memory the store does not hold, or forgot, is not
+    // an edge.
+    batch.push(
+        format!(
+            "INSERT OR IGNORE INTO memoire_memory_edges \
+             (src, dst, relation, origin, score, created_at) \
+             SELECT m.id, json_extract(j.value, '$.dst'), json_extract(j.value, '$.relation'), \
+                    'derived', json_extract(j.value, '$.score'), {NOW} \
+             FROM json_each(?1) j \
+             JOIN memoire_memory_memories m ON m.id = json_extract(j.value, '$.src') \
+             WHERE (json_extract(j.value, '$.rev') IS NULL \
+                    OR m.rev = json_extract(j.value, '$.rev')) \
+               AND (json_extract(j.value, '$.sort') IS NOT NULL \
+                    OR EXISTS (SELECT 1 FROM memoire_memory_memories t \
+                               WHERE t.id = json_extract(j.value, '$.dst') \
+                                 AND t.status <> 'forgotten'))"
+        ),
+        vec![edges],
+    );
+    if !cited.is_empty() {
+        locate(batch, Located::Nodes(&cited));
     }
 }
 
+/// The bytes of derived edges one rebuild batch carries, as JSON. The
+/// statements bind them twice and the cited ids once more, and the query
+/// route escapes them again inside its own JSON: at this size a batch of
+/// the longest evidence a memory can hold, in any characters, stays under
+/// the request limit.
+pub const REBUILD_BATCH_BYTES: usize = 150_000;
+
 /// `graph rebuild`: computes again the derived edges of one page of
-/// memories, in creation order after `seq` `after` (0 for the first).
+/// memories, in creation order after `seq` `after` (0 for the first). The
+/// page is written in as many batches as its size asks for; the last
+/// batch of the last page sweeps the nodes left without an edge.
 pub async fn rebuild<B: Backend>(
     backend: &B,
     after: i64,
@@ -335,12 +386,6 @@ pub async fn rebuild<B: Backend>(
 ) -> Result<Rebuilt, Error<B::Error>> {
     model::check_limit(limit, MAX_REBUILD_PAGE)?;
     let page = history::export(backend, None, after, limit).await?;
-    if page.memories.is_empty() {
-        return Ok(Rebuilt {
-            memories: 0,
-            next_after: None,
-        });
-    }
     let sources: Vec<Source<'_>> = page
         .memories
         .iter()
@@ -350,9 +395,29 @@ pub async fn rebuild<B: Backend>(
             references: of(memory),
         })
         .collect();
+    let sizes: Vec<usize> = sources
+        .iter()
+        .map(|source| Value::Array(edge_values(source)).to_string().len())
+        .collect();
+    let (mut from, mut bytes) = (0, 0);
+    for (i, size) in sizes.iter().enumerate() {
+        if i > from && bytes + size > REBUILD_BATCH_BYTES {
+            let mut batch = Batch::new();
+            write(&mut batch, &sources[from..i], true);
+            Store { backend }.write(batch).await?;
+            (from, bytes) = (i, 0);
+        }
+        bytes += size;
+    }
     let mut batch = Batch::new();
-    write(&mut batch, &sources, true);
-    Store { backend }.write(batch).await?;
+    write(&mut batch, &sources[from..], true);
+    if page.next.is_none() {
+        // Also the nodes a batch inserted for a source that had moved on.
+        sweep(&mut batch);
+    }
+    if !batch.is_empty() {
+        Store { backend }.write(batch).await?;
+    }
     Ok(Rebuilt {
         memories: page.memories.len() as i64,
         next_after: page.next,
@@ -491,8 +556,8 @@ mod tests {
         assert_eq!(tagged.len(), 2);
         let mut replaced = Batch::new();
         write(&mut replaced, &[source(references)], true);
-        // The delete first, the sweep's two last.
-        assert_eq!(replaced.len(), 6);
+        // The delete first; the caller sweeps.
+        assert_eq!(replaced.len(), 4);
         // A new memory without fields writes nothing.
         let mut empty = Batch::new();
         write(&mut empty, &[source(vec![])], false);

@@ -102,7 +102,8 @@ pub fn entity_slug(name: &str) -> Option<String> {
 ///
 /// - `mem_…`: a memory;
 /// - `tag:<tag>`;
-/// - `ref:<text>`: 1 to 500 characters;
+/// - `ref:<text>`: 1 to 500 characters, without the line a path ends
+///   with;
 /// - `ent:<slug>`: lowercase letters and digits joined by `-`;
 /// - `g:<graph>:<id>`: a node of the imported graph `<graph>`.
 pub fn parse_node(text: &str) -> Result<(Sort, String), String> {
@@ -115,8 +116,10 @@ pub fn parse_node(text: &str) -> Result<(Sort, String), String> {
         return Ok((Sort::Tag, format!("tag:{}", parse_tag(tag)?)));
     }
     if let Some(reference) = text.strip_prefix("ref:") {
-        return if plain(reference, model::EVIDENCE_MAX_CHARS) {
-            Ok((Sort::Ref, text.to_owned()))
+        // Without its line, as a derived citation is, so both are one node.
+        let cited = derive::normalize_ref(reference);
+        return if plain(cited, model::EVIDENCE_MAX_CHARS) {
+            Ok((Sort::Ref, format!("ref:{cited}")))
         } else {
             Err(invalid())
         };

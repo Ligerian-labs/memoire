@@ -22,13 +22,19 @@ pub struct Checked {
 }
 
 impl Checked {
-    /// The text this link stores, for the secret guard.
+    /// Every text this link stores, for the secret guard: the id as
+    /// given, and what the store keeps of it on its own, a node's label
+    /// (the id without its prefix) and a cited file's name, since a part
+    /// can look like a secret where the whole did not.
     pub fn fields(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        let own = (self.sort != Sort::Memory).then(|| super::own_label(&self.dst));
         [
             ("to", self.dst.as_str()),
             ("relation", self.relation.as_str()),
         ]
         .into_iter()
+        .chain(own.map(|label| ("to", label)))
+        .chain(own.map(|label| ("to", derive::file_name(label))))
         .chain(self.note.iter().map(|n| ("note", n.as_str())))
     }
 }
@@ -144,13 +150,19 @@ pub fn insert(
             batch.push(
                 format!(
                     "INSERT OR IGNORE INTO memoire_memory_nodes \
-                     (id, sort, label, file_name, created_at) VALUES (?1, ?2, ?3, ?4, {NOW})"
+                     (id, sort, label, norm, file_name, created_at) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, {NOW})"
                 ),
                 vec![
                     text(&link.dst),
                     text(link.sort.as_str()),
                     text(label),
-                    opt_text((link.sort == Sort::Ref).then(|| derive::file_name(label))),
+                    opt_text(derive::norm(label).as_deref()),
+                    opt_text(
+                        (link.sort == Sort::Ref)
+                            .then(|| derive::cited_file(label))
+                            .flatten(),
+                    ),
                 ],
             );
         }
@@ -326,7 +338,31 @@ pub async fn unlink<B: Backend>(
         Some(relation) => format!("{relation} {dst}"),
         None => dst.clone(),
     };
-    let guarded = store::append_guarded_event(&mut batch, &id, "unlink", &author, &what, "1");
+    // The event is the guard: it has no clock, so the batch fails, unless
+    // the memory is still there and not forgotten and a link to remove is
+    // still held. An unlink never leaves an event naming a memory that was
+    // purged after it counted.
+    let guarded = batch.push(
+        format!(
+            "INSERT INTO memoire_memory_events \
+             (memory_id, verb, rev, scope, principal, agent, session, detail, created_at) \
+             SELECT m.id, 'unlink', m.rev, m.scope, ?4, ?5, ?6, ?7, \
+               (SELECT {NOW} WHERE m.status <> 'forgotten' \
+                  AND EXISTS (SELECT 1 FROM memoire_memory_edges WHERE {matching})) \
+             FROM (SELECT ?1 AS id) asked \
+             LEFT JOIN memoire_memory_memories m ON m.id = asked.id"
+        ),
+        {
+            let mut params = params();
+            params.extend([
+                text(&author.principal),
+                text(&author.agent),
+                text(&author.session),
+                text(&what),
+            ]);
+            params
+        },
+    );
     let deleted = batch.push(
         format!("DELETE FROM memoire_memory_edges WHERE {matching}"),
         params(),
@@ -334,7 +370,13 @@ pub async fn unlink<B: Backend>(
     sweep(&mut batch);
     match (Store { backend }).write(batch).await {
         Ok(results) => Ok(i64::try_from(results[deleted].rows_affected).unwrap_or(i64::MAX)),
-        Err(e) if store::guard_failed(&e, guarded) => Err(moved(backend, &id).await),
+        Err(e) if store::guard_failed(&e, guarded) => match read_memory(backend, &id).await {
+            Ok(memory) if memory.status == Status::Forgotten => Err(not_current(&memory).into()),
+            // Someone else removed the link first: nothing to do, and
+            // nothing said.
+            Ok(_) => Ok(0),
+            Err(gone) => Err(gone),
+        },
         Err(e) => Err(e),
     }
 }

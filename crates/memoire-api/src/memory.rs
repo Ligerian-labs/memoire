@@ -173,6 +173,10 @@ pub struct StoreInfo {
     pub schema_version: i64,
     pub supported_version: i64,
     pub store_id: String,
+    /// Whether a migration left work for `init` to finish: the derived
+    /// edges of the memories written before the graph. Absent when not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub init_pending: bool,
 }
 
 /// `POST …/memory/init`.

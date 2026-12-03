@@ -132,6 +132,12 @@ pub async fn remember<B: Backend>(
                 .chain(scope.map(|s| ("scope", s)))
                 .chain(tags.iter().map(|t| ("tags", t.as_str())))
                 .chain(evidence.iter().map(|e| ("evidence", e.as_str())))
+                .chain(
+                    evidence
+                        .iter()
+                        .flat_map(|e| derive::stored_texts(e))
+                        .map(|e| ("evidence", e)),
+                )
                 .chain(reason.iter().map(|r| ("reason", r.as_str())))
                 .chain(declared.iter().flat_map(links::Checked::fields))
                 .chain(labels.fields()),
@@ -431,6 +437,13 @@ pub async fn revise<B: Backend>(
                     .chain(&add_evidence)
                     .map(|e| ("evidence", e.as_str())),
             )
+            .chain(
+                evidence
+                    .iter()
+                    .chain(&add_evidence)
+                    .flat_map(|e| derive::stored_texts(e))
+                    .map(|e| ("evidence", e)),
+            )
             .chain([("reason", reason.as_str())])
             .chain(args.kind.iter().map(|k| ("kind", k.as_str())))
             .chain(args.scope.iter().map(|s| ("scope", s.as_str())))
@@ -503,6 +516,7 @@ pub async fn revise<B: Backend>(
         }],
         true,
     );
+    crate::graph::sweep(&mut batch);
     store::append_event(&mut batch, id, "revise", &author, &reason);
     store::select_memory(&mut batch, id);
     let results = match (Store { backend }).write(batch).await {

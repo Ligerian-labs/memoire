@@ -249,7 +249,8 @@ pub struct Annotated {
 }
 
 /// A memory a model has not read at its current text, with the memories,
-/// of any scope, that match the words of its title best.
+/// of any scope, that match the words of its title best. What a model
+/// reads is `kind`, `title` and `body`; `scope` only says where it lives.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pending {
     pub id: String,
@@ -258,7 +259,6 @@ pub struct Pending {
     pub scope: String,
     pub title: String,
     pub body: String,
-    pub tags: Vec<String>,
     pub candidates: Vec<PendingCandidate>,
 }
 
@@ -303,15 +303,21 @@ pub struct ImportEdge {
 }
 
 /// `POST …/memory/graph/import`: one part of a graph. A graph larger than
-/// one request travels as several: the first with `reset`, the last with
-/// `done`.
+/// one request travels as several: the first with `reset`, which answers
+/// a `generation`, the others with that `generation`, the last with
+/// `done`. A part of an import that another `reset` replaced is refused.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ImportRequest {
     /// The graph's name in the store.
     pub graph: String,
-    /// Remove what the store holds of this graph first.
+    /// Remove what the store holds of this graph first, and start a new
+    /// import of it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reset: bool,
+    /// The import this part continues: what the part with `reset`
+    /// answered. Required on every part without `reset`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nodes: Vec<ImportNode>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -327,6 +333,10 @@ pub struct ImportRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Imported {
     pub graph: String,
+    /// The import under way, to send with its next part; absent once
+    /// `done`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<String>,
     pub nodes: i64,
     pub edges: i64,
     /// Edges from cited files to the graph's file nodes, once `done`.

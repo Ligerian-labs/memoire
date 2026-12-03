@@ -53,6 +53,9 @@ pub enum Refusal {
     },
     /// `memory_node_not_found`: the graph has no node `node`.
     NodeNotFound { node: String },
+    /// `memory_graph_conflict`: another import of `graph` started, or this
+    /// one finished, after the part's own began.
+    GraphConflict { graph: String },
     /// `memory_self_confirm`: the confirmer wrote the text, in the same
     /// session; `without_session` when that session is the empty one.
     SelfConfirm { id: String, without_session: bool },
@@ -141,6 +144,7 @@ impl Refusal {
             Self::Cycle { .. } => "memory_cycle",
             Self::NotFound { .. } => "memory_not_found",
             Self::NodeNotFound { .. } => "memory_node_not_found",
+            Self::GraphConflict { .. } => "memory_graph_conflict",
             Self::SelfConfirm { .. } => "memory_self_confirm",
             Self::SecretDetected { .. } => "memory_secret_detected",
             Self::TooLarge { .. } => "memory_too_large",
@@ -160,7 +164,8 @@ impl Refusal {
             | Self::Duplicate { .. }
             | Self::NotCurrent { .. }
             | Self::NoOpenDispute { .. }
-            | Self::Cycle { .. } => RefusalClass::Conflict,
+            | Self::Cycle { .. }
+            | Self::GraphConflict { .. } => RefusalClass::Conflict,
             Self::SelfConfirm { .. }
             | Self::SecretDetected { .. }
             | Self::TooLarge { .. }
@@ -208,6 +213,7 @@ impl Refusal {
             ],
             Self::NotFound { id, .. } => vec![("id", json!(id))],
             Self::NodeNotFound { node } => vec![("node", json!(node))],
+            Self::GraphConflict { graph } => vec![("graph", json!(graph))],
             Self::SecretDetected { pattern, field } => {
                 vec![("pattern", json!(pattern)), ("field", json!(field))]
             }
@@ -369,6 +375,9 @@ impl Refusal {
                 id: text("id")?,
                 purged_at: opt_text("purged_at")?,
             },
+            "memory_graph_conflict" => Self::GraphConflict {
+                graph: text("graph")?,
+            },
             "memory_node_not_found" => Self::NodeNotFound {
                 node: text("node")?,
             },
@@ -482,6 +491,9 @@ impl Refusal {
                 purged_at: None,
             } => format!("no memory {id} in this store"),
             Self::NodeNotFound { node } => format!("no node {node} in this store's graph"),
+            Self::GraphConflict { graph } => format!(
+                "another import of the graph {graph} started while this one ran; import it again from the start"
+            ),
             Self::SelfConfirm {
                 id,
                 without_session: true,
@@ -586,6 +598,12 @@ mod tests {
             },
             Refusal::NoOpenDispute { id: id() },
             Refusal::Cycle { id: id(), by: id() },
+            Refusal::NodeNotFound {
+                node: "g:app:gone".into(),
+            },
+            Refusal::GraphConflict {
+                graph: "app".into(),
+            },
             Refusal::NotFound {
                 id: id(),
                 purged_at: None,

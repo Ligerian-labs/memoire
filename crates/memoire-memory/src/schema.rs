@@ -63,13 +63,18 @@ pub const MIGRATIONS: &[&[&str]] = &[&[
   title, body, tags, scope, tokenize = 'porter unicode61 remove_diacritics 2'
 )",
 ], &[
-    // Version 2, the graph: what memories link to besides each other, and
-    // the links. A memory is a node by its id and has no row here.
+    // Version 2, the graph. First the fence: every write of a version 1
+    // engine names the events' `summary`, so renaming it makes a write
+    // that read the store before this migration fail whole after it,
+    // where it would have purged or revised a memory without its graph.
+    "ALTER TABLE memoire_memory_events RENAME COLUMN summary TO detail",
+    // What memories link to besides each other, and the links. A memory
+    // is a node by its id and has no row here.
     "CREATE TABLE memoire_memory_nodes (
   seq INTEGER PRIMARY KEY,
   id TEXT NOT NULL UNIQUE,
   sort TEXT NOT NULL CHECK (sort IN ('tag','ref','entity','graph')),
-  label TEXT NOT NULL,
+  label TEXT NOT NULL, norm TEXT,
   graph TEXT, file_type TEXT, source_file TEXT, source_location TEXT, community INTEGER,
   file_name TEXT, anchor INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
@@ -88,7 +93,10 @@ pub const MIGRATIONS: &[&[&str]] = &[&[
   created_at TEXT NOT NULL,
   UNIQUE (src, dst, relation, origin)
 )",
-    "CREATE INDEX memoire_memory_edges_dst ON memoire_memory_edges (dst)",
+    // A node's edges, surest first, in each direction: a traversal reads
+    // the first few of a node that has many.
+    "CREATE INDEX memoire_memory_edges_out ON memoire_memory_edges (src, score DESC, seq)",
+    "CREATE INDEX memoire_memory_edges_in ON memoire_memory_edges (dst, score DESC, seq)",
     "CREATE INDEX memoire_memory_edges_graph ON memoire_memory_edges (graph)",
     "CREATE TABLE memoire_memory_extractions (
   memory_id TEXT PRIMARY KEY, rev INTEGER NOT NULL,
@@ -213,12 +221,7 @@ pub async fn migrate<B: Backend>(backend: &B) -> Result<i64, Error<B::Error>> {
     // A store that had memories before it had a graph: the edges their
     // own fields give. The marker stays until the pass has run whole, so
     // an `init` that failed part way is finished by the next one.
-    let mut batch = Batch::new();
-    let marker = batch.push(
-        format!("SELECT value FROM memoire_memory_meta WHERE key = '{DERIVE_MARKER}'"),
-        vec![],
-    );
-    if !store.read(batch).await?[marker].rows.is_empty() {
+    if init_pending(backend).await? {
         crate::graph::derive::rebuild_all(backend).await?;
         let mut batch = Batch::new();
         batch.push(
@@ -228,6 +231,17 @@ pub async fn migrate<B: Backend>(backend: &B) -> Result<i64, Error<B::Error>> {
         store.write(batch).await?;
     }
     Ok(from)
+}
+
+/// Whether an `init` stopped before the derived edges of the memories
+/// written before the graph were all computed: the next `init` finishes.
+pub async fn init_pending<B: Backend>(backend: &B) -> Result<bool, Error<B::Error>> {
+    let mut batch = Batch::new();
+    let marker = batch.push(
+        format!("SELECT value FROM memoire_memory_meta WHERE key = '{DERIVE_MARKER}'"),
+        vec![],
+    );
+    Ok(!Store { backend }.read(batch).await?[marker].rows.is_empty())
 }
 
 /// The store's id, fixed when version 1 was applied.

@@ -41,6 +41,12 @@ pub const FANOUT: usize = 12;
 pub const PATH_PAGE: i64 = memoire_api::limits::MAX_RESULT_ROWS as i64;
 pub const PATH_EDGES: usize = 200_000;
 pub const PATH_VISITS: usize = 20_000;
+/// Most words a label search reads every label for: the longest of the
+/// text.
+pub const LABEL_WORDS: usize = 8;
+/// Most ids, and most bytes of ids, one statement binds.
+pub const PART_IDS: usize = 500;
+pub const PART_BYTES: usize = 100_000;
 /// Characters a token is estimated at, as graphify estimates it.
 pub const CHARS_PER_TOKEN: usize = 3;
 
@@ -53,19 +59,29 @@ fn json_ids<'a>(ids: impl IntoIterator<Item = &'a String>) -> SqlValue {
 /// direction, its [`NODE_ROWS`] surest, and of those the [`HOP_ROWS`]
 /// surest, `imported` ones only when `imported` says so: an imported
 /// graph is where memories meet the code, and a traversal that reached a
-/// file does not go on to list what the file holds.
-fn select_hop(batch: &mut Batch, frontier: &[String], imported: bool) -> usize {
+/// file does not go on to list what the file holds. The edges already in
+/// the answer (`seen`) are left out before the counting, so the edge a
+/// node was reached by takes none of its places.
+fn select_hop(
+    batch: &mut Batch,
+    frontier: &[String],
+    imported: bool,
+    seen: &HashSet<i64>,
+) -> usize {
     let within = if imported {
         ""
     } else {
-        " WHERE e.origin <> 'imported'"
+        " AND k.origin <> 'imported'"
     };
+    // Each node's surest edges are read off an index in that order, so a
+    // node with hundreds of thousands of edges costs its first few.
     let arm = |end: &str| {
         format!(
-            "SELECT {EDGE_COLUMNS} FROM (SELECT {EDGE_COLUMNS}, row_number() OVER \
-               (PARTITION BY f.value ORDER BY e.score DESC, e.seq) AS nth \
-             FROM json_each(?1) f JOIN memoire_memory_edges e ON e.{end} = f.value{within}) e \
-             WHERE e.nth <= ?3"
+            "SELECT {EDGE_COLUMNS} FROM json_each(?1) f \
+             JOIN memoire_memory_edges e ON e.seq IN ( \
+               SELECT k.seq FROM memoire_memory_edges k WHERE k.{end} = f.value{within} \
+                 AND k.seq NOT IN (SELECT value FROM json_each(?4)) \
+               ORDER BY k.score DESC, k.seq LIMIT ?3)"
         )
     };
     batch.push(
@@ -74,21 +90,25 @@ fn select_hop(batch: &mut Batch, frontier: &[String], imported: bool) -> usize {
             arm("src"),
             arm("dst")
         ),
-        vec![json_ids(frontier), int(HOP_ROWS), int(NODE_ROWS)],
+        vec![
+            json_ids(frontier),
+            int(HOP_ROWS),
+            int(NODE_ROWS),
+            SqlValue::Text(serde_json::to_string(seen).expect("numbers serialize")),
+        ],
     )
 }
 
 /// Selects one page, in `seq` order after `after`, of the edges with an
-/// end among `frontier`. `tagged` edges are left out, but for those of
-/// the path's own `ends`: a path may start or end at a tag, not pass
-/// through one.
+/// end among `frontier`. Edges that end on a tag are left out, whatever
+/// their relation, but for the path's own `ends`: a path may start or end
+/// at a tag, not pass through one.
 fn select_path_page(batch: &mut Batch, frontier: &SqlValue, after: i64, ends: [&str; 2]) -> usize {
     let arm = |end: &str| {
         format!(
             "SELECT {EDGE_COLUMNS} FROM json_each(?1) f \
              JOIN memoire_memory_edges e ON e.{end} = f.value \
-             WHERE (e.relation <> '{}' OR e.dst IN (?4, ?5)) AND e.seq > ?2",
-            super::TAGGED
+             WHERE (substr(e.dst, 1, 4) <> 'tag:' OR e.dst IN (?4, ?5)) AND e.seq > ?2"
         )
     };
     batch.push(
@@ -138,6 +158,29 @@ impl Visible<'_> {
     }
 }
 
+/// `ids` in parts that one statement can bind and answer: at most
+/// [`PART_IDS`] ids and [`PART_BYTES`] bytes each, so neither a request
+/// nor a result passes the gateway's limits however long the ids are.
+fn parts(ids: &[String]) -> impl Iterator<Item = &[String]> {
+    let mut rest = ids;
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let (mut count, mut bytes) = (0, 0);
+        for id in rest {
+            bytes += id.len() + 3;
+            if count > 0 && (count == PART_IDS || bytes > PART_BYTES) {
+                break;
+            }
+            count += 1;
+        }
+        let (part, tail) = rest.split_at(count);
+        rest = tail;
+        Some(part)
+    })
+}
+
 /// The nodes `ids` name that the traversal may reach, at `depth`.
 async fn describe<B: Backend>(
     backend: &B,
@@ -146,9 +189,19 @@ async fn describe<B: Backend>(
     depth: i64,
 ) -> Result<HashMap<String, Node>, Error<B::Error>> {
     let mut found = HashMap::new();
-    if ids.is_empty() {
-        return Ok(found);
+    for part in parts(ids) {
+        describe_part(backend, part, visible, depth, &mut found).await?;
     }
+    Ok(found)
+}
+
+async fn describe_part<B: Backend>(
+    backend: &B,
+    ids: &[String],
+    visible: Visible<'_>,
+    depth: i64,
+    found: &mut HashMap<String, Node>,
+) -> Result<(), Error<B::Error>> {
     let mut batch = Batch::new();
     let (memories, nodes) = select_described(&mut batch, &json_ids(ids));
     let results = Store { backend }.read(batch).await?;
@@ -190,7 +243,7 @@ async fn describe<B: Backend>(
             },
         );
     }
-    Ok(found)
+    Ok(())
 }
 
 /// The tokens a node costs a reader, estimated on its printed line.
@@ -245,13 +298,17 @@ async fn walk<B: Backend>(
             break;
         }
         let mut batch = Batch::new();
-        let index = select_hop(&mut batch, &frontier, into_imported && hop == 1);
+        let index = select_hop(
+            &mut batch,
+            &frontier,
+            into_imported && hop == 1,
+            &seen_edges,
+        );
         let results = Store { backend }.read(batch).await?;
-        let mut edges = store::all(&results[index], |row| row.stored_edge())?;
+        let edges = store::all(&results[index], |row| row.stored_edge())?;
         if edges.len() as i64 == HOP_ROWS || reads_a_capped_node(&edges, &frontier) {
             graph.truncated = true;
         }
-        edges.retain(|edge| !seen_edges.contains(&edge.seq));
         let mut unknown: Vec<String> = Vec::new();
         let mut asked: HashSet<&str> = HashSet::new();
         for edge in &edges {
@@ -376,9 +433,6 @@ async fn resolve<B: Backend>(
             .ok_or_else(|| node_not_found(&id).into());
     }
     let tokens = label_tokens(text_);
-    if tokens.is_empty() {
-        return Err(node_not_found(text_).into());
-    }
     let mut batch = Batch::new();
     let index = select_labelled(&mut batch, text_, &tokens, None, 1);
     let results = Store { backend }.read(batch).await?;
@@ -393,12 +447,16 @@ async fn resolve<B: Backend>(
 }
 
 /// The words of `text` a label is searched for: those of three characters
-/// or more that say something.
+/// or more that say something, the [`LABEL_WORDS`] longest of them.
 fn label_tokens(text_: &str) -> Vec<String> {
-    search::title_tokens(text_)
+    let mut words: Vec<String> = search::title_tokens(text_)
         .into_iter()
         .filter(|t| t.chars().count() >= 3)
-        .collect()
+        .collect();
+    // The longest say the most, and every label is read for each word.
+    words.sort_by(|a, b| b.chars().count().cmp(&a.chars().count()).then(a.cmp(b)));
+    words.truncate(LABEL_WORDS);
+    words
 }
 
 /// Selects the ids of the nodes whose label is `exact`, whatever its
@@ -415,16 +473,18 @@ fn select_labelled(
     limit: i64,
 ) -> usize {
     batch.push(
-        "SELECT id FROM (SELECT n.id, n.label, \
-           (SELECT count(*) FROM json_each(?1) t WHERE instr(lower(n.label), t.value) > 0) AS hits \
-           FROM memoire_memory_nodes n \
-           WHERE n.graph IS NOT NULL OR EXISTS ( \
+        "SELECT x.id FROM ( \
+           SELECT c.id, c.label, c.graph, c.low, \
+             (SELECT count(*) FROM json_each(?1) t WHERE instr(c.low, t.value) > 0) AS hits \
+           FROM (SELECT n.id, n.label, n.graph, coalesce(n.norm, lower(n.label)) AS low \
+                 FROM memoire_memory_nodes n) c) x \
+         WHERE (x.hits > 0 OR x.low = ?4) \
+           AND (x.graph IS NOT NULL OR EXISTS ( \
              SELECT 1 FROM memoire_memory_edges e \
              JOIN memoire_memory_memories m ON m.id = e.src \
-             WHERE e.dst = n.id AND m.status IN ('inferred', 'confirmed', 'disputed') \
+             WHERE e.dst = x.id AND m.status IN ('inferred', 'confirmed', 'disputed') \
                AND (?3 IS NULL OR m.scope IN (SELECT value FROM json_each(?3))))) \
-         WHERE hits > 0 \
-         ORDER BY lower(label) = ?4 DESC, hits DESC, length(label), id LIMIT ?2",
+         ORDER BY x.low = ?4 DESC, x.hits DESC, length(x.label), x.id LIMIT ?2",
         vec![
             json_ids(tokens),
             int(limit),
@@ -499,15 +559,13 @@ pub async fn query<B: Backend>(backend: &B, args: Query<'_>) -> Result<Subgraph,
             limit: args.seeds,
         },
     );
-    let labelled = (!tokens.is_empty()).then(|| {
-        select_labelled(
-            &mut batch,
-            args.query,
-            &tokens,
-            args.scopes,
-            (args.seeds / 2).max(1),
-        )
-    });
+    let labelled = Some(select_labelled(
+        &mut batch,
+        args.query,
+        &tokens,
+        args.scopes,
+        (args.seeds / 2).max(1),
+    ));
     let results = Store { backend }.read(batch).await?;
     let mut seeds = Vec::new();
     for row in store::rows(&results[ranked]) {
@@ -537,11 +595,90 @@ pub async fn query<B: Backend>(backend: &B, args: Query<'_>) -> Result<Subgraph,
     walk(backend, seeds, args.depth, args.budget, visible, false).await
 }
 
+/// One side of a path search: what it reached, how far each node is from
+/// the side's own end, and the edge each was reached by with the node it
+/// was reached from.
+struct Side {
+    reached: HashMap<String, Node>,
+    distance: HashMap<String, i64>,
+    came: HashMap<String, (StoredEdge, String)>,
+    frontier: Vec<String>,
+    radius: i64,
+}
+
+impl Side {
+    fn from(end: &Node) -> Self {
+        Self {
+            reached: HashMap::from([(end.id.clone(), end.clone())]),
+            distance: HashMap::from([(end.id.clone(), 0)]),
+            came: HashMap::new(),
+            frontier: vec![end.id.clone()],
+            radius: 0,
+        }
+    }
+
+    /// The nodes and edges from this side's end to `node`, end first.
+    fn chain(&self, node: &str) -> (Vec<Node>, Vec<StoredEdge>) {
+        let (mut nodes, mut edges) = (vec![self.reached[node].clone()], Vec::new());
+        let mut at = node;
+        while let Some((edge, previous)) = self.came.get(at) {
+            nodes.push(self.reached[previous].clone());
+            edges.push(edge.clone());
+            at = previous;
+        }
+        nodes.reverse();
+        edges.reverse();
+        (nodes, edges)
+    }
+}
+
+/// Every edge of `frontier` a path may follow, a page at a time: a hop
+/// cut short could miss the shortest path. `None` once `read`, the edges
+/// read by the whole search, passes [`PATH_EDGES`].
+async fn path_edges<B: Backend>(
+    backend: &B,
+    frontier: &[String],
+    ends: [&str; 2],
+    read: &mut usize,
+) -> Result<Option<Vec<StoredEdge>>, Error<B::Error>> {
+    let mut edges: Vec<StoredEdge> = Vec::new();
+    let mut seen: HashSet<i64> = HashSet::new();
+    for part in parts(frontier) {
+        let ids = json_ids(part);
+        let mut after = 0;
+        loop {
+            let mut batch = Batch::new();
+            let index = select_path_page(&mut batch, &ids, after, ends);
+            let results = Store { backend }.read(batch).await?;
+            let page = store::all(&results[index], |row| row.stored_edge())?;
+            let full = page.len() as i64 == PATH_PAGE;
+            after = page.last().map_or(after, |edge| edge.seq);
+            *read += page.len();
+            // An edge between two parts of the frontier comes twice.
+            edges.extend(page.into_iter().filter(|edge| seen.insert(edge.seq)));
+            if *read > PATH_EDGES {
+                return Ok(None);
+            }
+            if !full {
+                break;
+            }
+        }
+    }
+    // Among the edges that reach a node this hop, the surest.
+    edges.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.seq.cmp(&b.seq)));
+    Ok(Some(edges))
+}
+
 /// `graph path`: the fewest hops from one node to another, at most
-/// `max_depth`. A shared tag is not a path: `tagged` edges are left out,
-/// unless the path starts or ends at the tag itself. A search that reads [`PATH_EDGES`] edges or visits [`PATH_VISITS`]
-/// nodes without arriving gives up, and says so with `exhausted`: there
-/// may be a path it did not find.
+/// `max_depth`. A tag is where a path starts or ends, never a node it
+/// passes through: edges that end on a tag are left out but for the
+/// path's own ends.
+///
+/// The search goes out from both ends, a hop at a time from the side
+/// with the smaller frontier, until an edge joins them: far fewer nodes
+/// than a search from one end reads. A search that reads [`PATH_EDGES`]
+/// edges or reaches [`PATH_VISITS`] nodes without arriving gives up, and
+/// says so with `exhausted`: there may be a path it did not find.
 pub async fn path<B: Backend>(
     backend: &B,
     from: &str,
@@ -568,90 +705,91 @@ pub async fn path<B: Backend>(
         });
     }
     let visible = Visible { scopes: None };
-    let target = to.id.clone();
-    // Each node reached, with the edge and the node it was reached by.
-    let mut nodes: HashMap<String, Node> = HashMap::from([(from.id.clone(), from.clone())]);
-    let mut came: HashMap<String, (StoredEdge, String)> = HashMap::new();
-    let mut frontier = vec![from.id.clone()];
+    let ends = [from.id.as_str(), to.id.as_str()];
+    let mut sides = [Side::from(&from), Side::from(&to)];
     let mut read = 0;
-    for hop in 1..=max_depth {
-        if frontier.is_empty() {
+    while sides[0].radius + sides[1].radius < max_depth {
+        if sides.iter().any(|side| side.frontier.is_empty()) {
             return Ok(none(false));
         }
-        if nodes.len() > PATH_VISITS {
+        // The side with less to read goes; the start, when they are even.
+        let turn = usize::from(sides[1].frontier.len() < sides[0].frontier.len());
+        let (side, other) = match turn {
+            0 => {
+                let (a, b) = sides.split_at_mut(1);
+                (&mut a[0], &b[0])
+            }
+            _ => {
+                let (a, b) = sides.split_at_mut(1);
+                (&mut b[0], &a[0])
+            }
+        };
+        let Some(edges) = path_edges(backend, &side.frontier, ends, &mut read).await? else {
             return Ok(none(true));
-        }
-        // Every edge of the frontier, a page at a time: a hop cut short
-        // could miss the shortest path.
-        let ids = json_ids(&frontier);
-        let mut edges: Vec<StoredEdge> = Vec::new();
-        let mut after = 0;
-        loop {
-            let mut batch = Batch::new();
-            let index = select_path_page(&mut batch, &ids, after, [&from.id, &target]);
-            let results = Store { backend }.read(batch).await?;
-            let page = store::all(&results[index], |row| row.stored_edge())?;
-            let full = page.len() as i64 == PATH_PAGE;
-            after = page.last().map_or(after, |edge| edge.seq);
-            edges.extend(page);
-            if !full {
-                break;
-            }
-            if read + edges.len() > PATH_EDGES {
-                return Ok(none(true));
-            }
-        }
-        read += edges.len();
-        // Among the edges that reach a node this hop, the surest.
-        edges.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.seq.cmp(&b.seq)));
-        let near_side: HashSet<&str> = frontier.iter().map(String::as_str).collect();
-        let mut stepped: HashSet<String> = HashSet::new();
-        let mut steps: Vec<(String, StoredEdge, String)> = Vec::new();
+        };
+        let near_side: HashSet<&str> = side.frontier.iter().map(String::as_str).collect();
+        let mut stepped: HashSet<&str> = HashSet::new();
+        let mut steps: Vec<(&String, &StoredEdge, &String)> = Vec::new();
+        // The join of fewest hops this hop finds: an edge from the
+        // frontier to a node the other side reached, nearest its end.
+        let mut join: Option<(&StoredEdge, &String, &String, i64)> = None;
         for edge in &edges {
             for (near, far) in [(&edge.src, &edge.dst), (&edge.dst, &edge.src)] {
-                if near_side.contains(near.as_str())
-                    && !nodes.contains_key(far)
-                    && stepped.insert(far.clone())
-                {
-                    steps.push((far.clone(), edge.clone(), near.clone()));
+                if !near_side.contains(near.as_str()) || side.reached.contains_key(far) {
+                    continue;
+                }
+                if let Some(&beyond) = other.distance.get(far) {
+                    if join.is_none_or(|(.., best)| beyond < best) {
+                        join = Some((edge, near, far, beyond));
+                    }
+                } else if stepped.insert(far) {
+                    steps.push((far, edge, near));
                 }
             }
         }
-        let ids: Vec<String> = steps.iter().map(|(far, ..)| far.clone()).collect();
-        let mut found = describe(backend, &ids, visible, hop).await?;
-        // The target as `resolve` found it, whatever its status.
-        if stepped.contains(&target) {
-            found.insert(target.clone(), to.clone());
-        }
-        frontier = Vec::new();
-        for (far, edge, near) in steps {
-            if let Some(node) = found.remove(&far) {
-                nodes.insert(far.clone(), node);
-                came.insert(far.clone(), (edge, near));
-                frontier.push(far);
+        if let Some((edge, near, far, beyond)) = join {
+            if side.radius + 1 + beyond > max_depth {
+                return Ok(none(false));
             }
-        }
-        if nodes.contains_key(&target) {
-            let mut path = GraphPath {
+            let (mut nodes, mut hops) = side.chain(near);
+            let (mut rest, mut rest_hops) = other.chain(far);
+            rest.reverse();
+            rest_hops.reverse();
+            hops.push(edge.clone());
+            nodes.append(&mut rest);
+            hops.append(&mut rest_hops);
+            // From the start: the side that went may have been the end's.
+            if turn == 1 {
+                nodes.reverse();
+                hops.reverse();
+            }
+            for (depth, node) in nodes.iter_mut().enumerate() {
+                node.depth = depth as i64;
+            }
+            return Ok(GraphPath {
                 found: true,
                 exhausted: false,
-                nodes: Vec::new(),
-                edges: Vec::new(),
-            };
-            let mut at = target.clone();
-            while let Some((edge, previous)) = came.remove(&at) {
-                path.nodes.push(nodes[&at].clone());
-                path.edges.push(printed(edge));
-                at = previous;
-            }
-            path.nodes.push(from);
-            path.nodes.reverse();
-            path.edges.reverse();
-            for (hops, node) in path.nodes.iter_mut().enumerate() {
-                node.depth = hops as i64;
-            }
-            return Ok(path);
+                nodes,
+                edges: hops.into_iter().map(printed).collect(),
+            });
         }
+        if side.reached.len() + other.reached.len() + steps.len() > PATH_VISITS {
+            return Ok(none(true));
+        }
+        let ids: Vec<String> = steps.iter().map(|(far, ..)| (*far).clone()).collect();
+        let mut found = describe(backend, &ids, visible, 0).await?;
+        let mut frontier = Vec::new();
+        for (far, edge, near) in steps {
+            // A memory recall hides is not passed through.
+            if let Some(node) = found.remove(far) {
+                side.reached.insert(far.clone(), node);
+                side.distance.insert(far.clone(), side.radius + 1);
+                side.came.insert(far.clone(), (edge.clone(), near.clone()));
+                frontier.push(far.clone());
+            }
+        }
+        side.frontier = frontier;
+        side.radius += 1;
     }
     Ok(none(false))
 }
@@ -730,7 +868,7 @@ mod tests {
     fn label_words_are_the_ones_that_say_something() {
         assert_eq!(
             label_tokens("What calls the purge of a memory?"),
-            vec!["call", "memory", "purge", "what"]
+            vec!["memory", "purge", "call", "what"]
         );
         assert!(label_tokens("is it on").is_empty());
     }

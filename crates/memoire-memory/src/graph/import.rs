@@ -35,6 +35,8 @@ pub const CONFIDENCES: [(&str, f64); 3] =
 pub struct Import {
     pub graph: String,
     pub reset: bool,
+    /// The import a part without `reset` continues.
+    pub generation: Option<String>,
     pub nodes: Vec<ImportNode>,
     pub edges: Vec<ImportEdge>,
     pub done: bool,
@@ -97,6 +99,7 @@ pub async fn import<B: Backend>(
             "source_location": node.source_location, "community": node.community,
             "anchor": i64::from(is_anchor(node)),
             "file_name": node.source_file.as_deref().filter(|_| is_anchor(node)).map(derive::file_name),
+            "norm": derive::norm(&node.label),
         }));
     }
     let mut edges = Vec::with_capacity(part.edges.len());
@@ -151,26 +154,53 @@ pub async fn import<B: Backend>(
             }))
             .chain(labels.fields()),
     )?;
+    // A `reset` starts a new import under a generation of its own; any
+    // other part continues the one it names.
+    let generation = if part.reset {
+        crate::model::fresh_ulid().map_err(Error::NoRandomness)?
+    } else {
+        match part.generation.as_deref() {
+            None => return Err(model::invalid_field("/generation", "required").into()),
+            Some(given) if !plain(given, 64) => {
+                return Err(model::invalid_field("/generation", "invalid").into());
+            }
+            Some(given) => given.to_owned(),
+        }
+    };
     let author = labels.actor(backend).await?;
 
     let mut batch = Batch::new();
     batch.timeout_ms(IMPORT_TIMEOUT_MS);
     let name = || vec![text(&graph)];
+    let mut guarded = None;
     if part.reset {
         batch.push("DELETE FROM memoire_memory_edges WHERE graph = ?1", name());
         batch.push("DELETE FROM memoire_memory_nodes WHERE graph = ?1", name());
         batch.push(
-            "DELETE FROM memoire_memory_meta WHERE key = 'graph:' || ?1",
-            name(),
+            "INSERT OR REPLACE INTO memoire_memory_meta (key, value) \
+             VALUES ('graph:' || ?1, json_object('generation', ?2))",
+            vec![text(&graph), text(&generation)],
         );
+    } else {
+        // The guard: a row without a value, so a refused insert, unless
+        // the graph's import is still the one this part belongs to.
+        // Another `reset`, or this import's own `done`, ends it.
+        guarded = Some(batch.push(
+            "INSERT INTO memoire_memory_meta (key, value) \
+             SELECT 'graph_guard', NULL WHERE NOT EXISTS ( \
+               SELECT 1 FROM memoire_memory_meta WHERE key = 'graph:' || ?1 \
+                 AND json_extract(value, '$.generation') = ?2)",
+            vec![text(&graph), text(&generation)],
+        ));
     }
     if !nodes.is_empty() {
         batch.push(
             format!(
                 "INSERT OR REPLACE INTO memoire_memory_nodes \
-                 (id, sort, label, graph, file_type, source_file, source_location, community, \
-                  anchor, file_name, created_at) \
-                 SELECT json_extract(j.value, '$.id'), '{}', json_extract(j.value, '$.label'), ?1, \
+                 (id, sort, label, norm, graph, file_type, source_file, source_location, \
+                  community, anchor, file_name, created_at) \
+                 SELECT json_extract(j.value, '$.id'), '{}', json_extract(j.value, '$.label'), \
+                        json_extract(j.value, '$.norm'), ?1, \
                         json_extract(j.value, '$.file_type'), json_extract(j.value, '$.source_file'), \
                         json_extract(j.value, '$.source_location'), \
                         json_extract(j.value, '$.community'), json_extract(j.value, '$.anchor'), \
@@ -228,13 +258,14 @@ pub async fn import<B: Backend>(
             ],
         );
         derive::locate(&mut batch, derive::Located::Graph(&graph));
-        // A graph without a node is no graph: removing one leaves no row.
+        // The import is over: its record says when and by whom, and no
+        // longer holds a generation a late part could continue. A graph
+        // without a node is no graph: removing one leaves no record.
         batch.push(
             format!(
-                "INSERT OR REPLACE INTO memoire_memory_meta (key, value) \
-                 SELECT 'graph:' || ?1, \
+                "UPDATE memoire_memory_meta SET value = \
                  json_object('imported_at', {NOW}, 'principal', ?2, 'agent', ?3, 'session', ?4) \
-                 WHERE EXISTS (SELECT 1 FROM memoire_memory_nodes WHERE graph = ?1)"
+                 WHERE key = 'graph:' || ?1"
             ),
             vec![
                 text(&graph),
@@ -242,6 +273,11 @@ pub async fn import<B: Backend>(
                 text(&author.agent),
                 text(&author.session),
             ],
+        );
+        batch.push(
+            "DELETE FROM memoire_memory_meta WHERE key = 'graph:' || ?1 \
+             AND NOT EXISTS (SELECT 1 FROM memoire_memory_nodes WHERE graph = ?1)",
+            name(),
         );
     }
     let counts = batch.push(
@@ -253,12 +289,19 @@ pub async fn import<B: Backend>(
     let store = Store { backend };
     // A read first: it carries the schema version check a write has not.
     store.read(Batch::new()).await?;
-    let results = store.write(batch).await?;
+    let results = match store.write(batch).await {
+        Ok(results) => results,
+        Err(e) if guarded.is_some_and(|index| store::guard_failed(&e, index)) => {
+            return Err(Refusal::GraphConflict { graph }.into());
+        }
+        Err(e) => return Err(e),
+    };
     let row = store::rows(&results[counts])
         .next()
         .ok_or_else(|| store::invalid_response("the graph's counts"))?;
     Ok(Imported {
         graph,
+        generation: (!part.done).then_some(generation),
         nodes: row.int("nodes")?,
         edges: row.int("edges")?,
         located: row.int("located")?,
@@ -314,30 +357,37 @@ pub async fn edges_page<B: Backend>(
 pub async fn status<B: Backend>(backend: &B) -> Result<GraphStatus, Error<B::Error>> {
     let recalled = "status IN ('inferred', 'confirmed', 'disputed')";
     let mut batch = Batch::new();
+    // One pass over each table: the memories, the store's own nodes
+    // (through the index on `graph`), the edges.
     let counts = batch.push(
         format!(
-            "SELECT \
-             (SELECT count(*) FROM memoire_memory_memories WHERE {recalled}) AS memories, \
-             (SELECT count(*) FROM memoire_memory_memories m \
+            "SELECT * FROM \
+             (SELECT count(*) AS memories, \
+                     coalesce(sum(x.rev IS NULL OR x.rev < m.content_rev), 0) AS pending \
+              FROM memoire_memory_memories m \
               LEFT JOIN memoire_memory_extractions x ON x.memory_id = m.id \
-              WHERE m.{recalled} AND (x.rev IS NULL OR x.rev < m.content_rev)) AS pending, \
-             (SELECT count(*) FROM memoire_memory_nodes WHERE sort = 'tag') AS tags, \
-             (SELECT count(*) FROM memoire_memory_nodes WHERE sort = 'ref') AS refs, \
-             (SELECT count(*) FROM memoire_memory_nodes WHERE sort = 'entity') AS entities, \
-             (SELECT count(*) FROM memoire_memory_edges WHERE origin = 'declared') AS declared, \
-             (SELECT count(*) FROM memoire_memory_edges WHERE origin = 'derived') AS derived, \
-             (SELECT count(*) FROM memoire_memory_edges WHERE origin = 'model') AS model, \
-             (SELECT count(*) FROM memoire_memory_edges WHERE origin = 'imported') AS imported"
+              WHERE m.{recalled}), \
+             (SELECT coalesce(sum(sort = 'tag'), 0) AS tags, \
+                     coalesce(sum(sort = 'ref'), 0) AS refs, \
+                     coalesce(sum(sort = 'entity'), 0) AS entities \
+              FROM memoire_memory_nodes WHERE graph IS NULL), \
+             (SELECT coalesce(sum(origin = 'declared'), 0) AS declared, \
+                     coalesce(sum(origin = 'derived'), 0) AS derived, \
+                     coalesce(sum(origin = 'model'), 0) AS model, \
+                     coalesce(sum(origin = 'imported'), 0) AS imported \
+              FROM memoire_memory_edges)"
         ),
         vec![],
     );
     let graphs = batch.push(
-        "SELECT n.graph AS name, count(*) AS nodes, \
-         (SELECT count(*) FROM memoire_memory_edges e \
-          WHERE e.graph = n.graph AND e.origin = 'imported') AS edges, \
+        "SELECT n.name, n.nodes, coalesce(e.edges, 0) AS edges, \
          (SELECT json_extract(value, '$.imported_at') FROM memoire_memory_meta \
-          WHERE key = 'graph:' || n.graph) AS imported_at \
-         FROM memoire_memory_nodes n WHERE n.graph IS NOT NULL GROUP BY n.graph ORDER BY n.graph",
+          WHERE key = 'graph:' || n.name) AS imported_at \
+         FROM (SELECT graph AS name, count(*) AS nodes FROM memoire_memory_nodes \
+               WHERE graph IS NOT NULL GROUP BY graph) n \
+         LEFT JOIN (SELECT graph AS name, count(*) AS edges FROM memoire_memory_edges \
+                    WHERE origin = 'imported' GROUP BY graph) e ON e.name = n.name \
+         ORDER BY n.name",
         vec![],
     );
     let results = Store { backend }.read(batch).await?;

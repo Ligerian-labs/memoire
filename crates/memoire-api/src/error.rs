@@ -39,6 +39,7 @@ pub const CODES: &[ErrorCode] = &[
     code("memory_not_current", 409),
     code("memory_no_open_dispute", 409),
     code("memory_cycle", 409),
+    code("memory_graph_conflict", 409),
     code("database_expired", 410),
     code("database_too_large", 413),
     code("database_limit", 422),
