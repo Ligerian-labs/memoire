@@ -273,7 +273,9 @@ repeat. An expired database is created again, as a new store.
 `database` is the API's database object. `migrated_from` is the version the
 store had: `0` for a new store, `1` for a store from before the graph, and
 `2` when it was already current. A store that comes from version 1 also gets
-the derived edges of the memories it holds (see
+the derived edges of the memories it holds. When an earlier `init` stopped
+before that pass was whole, the store says so and `init` runs it to its
+end, through the API as on the SQL path (see
 [Schema and migrations](#schema-and-migrations)).
 
 ### remember
@@ -587,7 +589,8 @@ superseded memory, so a link can still be taken off it.
 {"removed": 1}
 ```
 
-Nothing to remove prints `{"removed": 0}`, exits 0 and writes no event.
+Nothing to remove prints `{"removed": 0}`, exits 0 and writes no event,
+also when another writer removed the link while the command ran.
 Errors: `memory_not_found`, `memory_not_current` (`ID` forgotten).
 
 ### graph status
@@ -617,9 +620,11 @@ memoire memory graph query QUERY [--scope SCOPE... | --all-scopes] [--seeds N] \
 ```
 
 Finds the memories and nodes that the words of `QUERY` match, then reads
-what they link to (see [Traversals](#traversals)). Scopes work as for
-`recall`. `--seeds` takes 1 to 20, default 5; `--depth` 1 to 4, default 2;
-`--budget` 1 to 50000 estimated tokens, default 2000.
+what they link to (see [Traversals](#traversals)). It reaches the nodes of
+an imported graph, such as the file a memory cites, and follows none of that
+graph's own edges. Scopes work as for `recall`. `--seeds` takes 1 to 20,
+default 5; `--depth` 1 to 4, default 2; `--budget` 1 to 50000 estimated
+tokens, default 2000.
 
 ```json
 {"seeds": ["mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8"],
@@ -677,12 +682,15 @@ memoire memory graph explain NODE [--depth N] [--budget N]
 ```
 
 Reads one node and what it links to, in every scope. `NODE` is a memory id,
-a node id, or words: the tag, evidence, entity or imported node whose label
-holds the most of them. `--depth` takes 1 to 4, default 1; `--budget` as
-for `graph query`. Prints the same object as `graph query`, with the node
-as its only seed. Errors: `memory_not_found` (a memory id the store does
-not hold, or a forgotten memory), `memory_node_not_found` (no such node, or
-no label holds any of the words).
+a node id, or text: the tag, evidence, entity or imported node whose label
+is that text, else the one whose label holds the most of its words (see
+[Traversals](#traversals)). It follows the edges of an imported graph on the
+hop that leaves `NODE` and on no later hop, so `explain` of a file lists
+what the file holds and goes no further into the code. `--depth` takes 1 to
+4, default 1; `--budget` as for `graph query`. Prints the same object as
+`graph query`, with the node as its only seed. Errors: `memory_not_found` (a
+memory id the store does not hold, or a forgotten memory),
+`memory_node_not_found` (no such node, or no label matches the text).
 
 ### graph path
 
@@ -692,8 +700,8 @@ memoire memory graph path FROM TO [--max-depth N]
 
 The fewest hops from one node to another, each given as for
 `graph explain`. `--max-depth` takes 1 to 8, default 6. A shared tag does
-not count as a path, so `tagged` edges are left out, unless `FROM` or `TO`
-is the tag itself.
+not count as a path: an edge that ends on a tag is left out, whatever its
+relation, unless `FROM` or `TO` is that tag.
 
 ```json
 {"found": true,
@@ -731,7 +739,7 @@ may be one.` Errors: as `graph explain`.
 ### graph import
 
 ```sh
-memoire memory graph import FILE [--as NAME]
+memoire memory graph import FILE [--as NAME] [--prefix PATH]
 ```
 
 Loads a graphify `graph.json` into the store under a name, in
@@ -743,10 +751,23 @@ checkout, in the syntax of a tag (`widgets` for
 `--as` is required (exit 2, `graph_name_required`). A file that is not JSON
 or has no `nodes` list exits 2 with `invalid_graph`.
 
+graphify writes each `source_file` without the leading directory that all
+its files share. A repository whose code is all under `src/` then gets bare
+names, which match no citation. `--prefix PATH` puts `PATH` before every
+node's `source_file`. Without it the CLI looks for the directory that was
+dropped. It samples up to 20 files of the graph and takes the directory
+that holds `graphify-out/` as the base. When the files exist under the
+base as written, nothing was dropped. When they exist only under exactly
+one subdirectory of the base, that subdirectory was. The prefix is the
+base's own path from the top of the git checkout, then the dropped
+directory. When the files are not found beside the graph, the CLI applies
+no prefix. `--prefix ""` applies none either.
+
 The CLI checks every part, the secret scan included, before it sends the
-first one, which is the one that removes the earlier import. Then it prints
-what the store holds of the graph once the last part is in, and what it
-left out of the file:
+first one, which is the one that removes the earlier import. Each later
+part carries the generation that the first one answered (see
+[Imported graphs](#imported-graphs)). Then it prints what the store holds
+of the graph once the last part is in, and what it left out of the file:
 
 ```json
 {"graph": "widgets", "nodes": 912, "edges": 1840, "located": 14,
@@ -755,9 +776,18 @@ left out of the file:
 
 `located` counts the `locates` edges from cited files to the graph's nodes.
 `skipped_nodes` and `skipped_edges` count what the file held that the store
-cannot take (see [Imported graphs](#imported-graphs)). Error:
-`memory_secret_detected` (a string of the graph looks like a secret; `field`
-is `graph`, `nodes` or `edges`). A file that cannot be read exits 1 with
+cannot take (see [Imported graphs](#imported-graphs)). The object has a
+`prefix` member when one was applied, and the text output names it.
+
+Errors: `memory_secret_detected` (a string of the graph looks like a secret;
+`field` is `graph`, `nodes` or `edges`), and `memory_graph_conflict` (exit
+6) when another import of the same name started while this one ran: import
+the graph again. When a part after the first fails, the error is
+`graph_import_partial`, with the exit code of its cause: it carries
+`graph`, `part`, `parts` and the cause's own error as `cause`, and says
+that the store holds the graph in part. `graph status` shows such a graph
+as under way until it is imported again. A first part that fails is
+reported as itself, since nothing was written. A file that cannot be read exits 1 with
 `io_error`.
 
 ### graph remove
@@ -783,9 +813,11 @@ memoire memory graph export -o FILE [--scope SCOPE]...
 
 Writes the memories and the graph as one graphify `graph.json` (see
 [Exporting to graphify](#exporting-to-graphify)): the memories recall finds
-in the scopes, every scope unless `--scope`, every stored node, and the
-edges between them. Like `export`, it writes a private temporary file
-beside `FILE` and renames it over `FILE` once complete.
+in the scopes, every scope unless `--scope`, the tag, evidence and entity
+nodes, the imported graphs, and one link for each pair of nodes that an
+edge joins.
+Like `export`, it writes a private temporary file beside `FILE` and renames
+it over `FILE` once complete.
 
 ```json
 {"file": "graph.json", "nodes": 99, "links": 1210}
@@ -821,11 +853,13 @@ first, every scope unless `--scope` (see
 {"memories": [{"id": "mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8", "rev": 2, "kind": "pitfall",
                "scope": "project:github.com/acme/widgets",
                "title": "Widgets deploys fail with a timeout unless the VPN is connected",
-               "body": "", "tags": ["deploy"],
+               "body": "",
                "candidates": [{"id": "mem_01JD0RB2C3D4E5F6G7H8J9K0M1",
                                "title": "The staging VPN drops idle connections after ten minutes"}]}]}
 ```
 
+The object holds what a model reads of a memory, its kind, title and body.
+`scope` only says where the memory lives, and tags are not part of it.
 `rev` is the revision to pass to `graph annotate`. `candidates` are up to 6
 other memories that match the words of the title best, for the model to
 relate this one to.
@@ -838,13 +872,14 @@ memoire memory graph annotate ID --rev N [--entity NAME]... \
 ```
 
 Stores what a model read in memory `ID` at revision `N`, in place of any
-earlier reading of it. `--entity` names something the memory is about, at
-most 12. `--link` relates it to another memory, at most 12, with a score
-from 0 to 1 after `@`, 0.7 without. `--file FILE` gives both as one JSON
-object instead of the flags, and `-` reads it from standard input:
+earlier reading of it. `--entity` names something the memory is about, in
+words of the memory's own title or body, at most 12. `--link` relates it to
+another memory, at most 12, with a score from 0 to 1 after `@`, 0.7 without.
+`--file FILE` gives both as one JSON object instead of the flags, and `-`
+reads it from standard input:
 
 ```json
-{"entities": ["VPN", "Widgets deploy"],
+{"entities": ["VPN", "Widgets deploys"],
  "links": [{"to": "mem_01JD0RB2C3D4E5F6G7H8J9K0M1", "relation": "caused_by", "score": 0.8}]}
 ```
 
@@ -859,19 +894,21 @@ Errors: `memory_conflict` (the title, body or kind changed after revision
 `N`), `memory_not_current` (superseded or forgotten), `memory_not_found`,
 `memory_secret_detected`, `memory_too_large` (more than 12 entities or
 links). A `--rev` above the current revision exits 2 with
-`invalid_argument`.
+`invalid_argument`, and so does an entity with a word that is neither in
+the title nor in the body (see [Model annotations](#model-annotations)).
 
 ### graph extract
 
 ```sh
-memoire memory graph extract --exec CMD [--limit N] [--scope SCOPE]...
+memoire memory graph extract --exec CMD [--limit N] [--scope SCOPE]... \
+  [--timeout SECONDS]
 ```
 
 Has a model read the memories of `graph pending`, at most `--limit` of
 them (1 to 50, default 10), every scope unless `--scope`. For each memory
 the CLI runs `CMD` through `sh -c` and writes a prompt on its standard
-input: the instructions, then the memory's id, kind, scope, title, tags and
-body, then its candidates. The memory's text never goes in an argument,
+input: the instructions, then the memory's id, kind, title and body, then
+its candidates. The memory's text never goes in an argument,
 where other processes could read it. `MEMOIRE_EXTRACT_CMD` gives the
 command when `--exec` is absent.
 
@@ -879,9 +916,12 @@ The prompt asks for one JSON object, the one `graph annotate --file` takes,
 with at most 8 entities and links to the candidates only, under one of
 `depends_on`, `elaborates`, `contradicts`, `same_topic`, `example_of` and
 `caused_by`. The CLI takes the command's output from its first `{` to its
-last `}`, so prose or a code fence around the object does no harm. It drops
-the links to anything but a candidate and stores the rest with
-`graph annotate` at the revision the pending list gave.
+last `}`, so prose or a code fence around the object does no harm. It keeps
+of the answer what the store takes and drops the rest without failing: an
+entity whose words are not all in the memory's title or body, an invalid or
+repeated name, a link to anything but a candidate, and what passes the
+limits of an annotation. It stores what is left with `graph annotate` at
+the revision the pending list gave.
 
 ```json
 {"annotated": 9, "failed": 1}
@@ -891,14 +931,20 @@ A memory that fails is reported on standard error, with `--json` as one
 error object per line that carries its `memory_id`, and the run goes on to
 the next. The code is `extract_command_failed` when the command exits with
 a failure (the message ends with the last line it wrote on standard error),
+`extract_command_timeout` when it has not answered after `--timeout`
+seconds (1 to 3600, default 120) and the CLI killed it,
 `extract_invalid_answer` when its output holds no such object, and the
 store's own code when the store refuses the annotation, because the text
 changed meanwhile for example. When any failed, the command exits 1 with
-`extract_failed` after it printed the counts. An error that every other
+`extract_failed` after it printed the counts. When the CLI left part of an
+answer out, it says so on standard error and still records the rest: a
+line naming the memory and how many entities and links it dropped, or with
+`--json` a `{"note": {"code": "extract_dropped", "memory_id": …,
+"entities": 1, "links": 4}}` object. A memory whose whole answer was
+dropped is recorded as read, with nothing, so it leaves the pending list. An error that every other
 memory would meet too stops the run at once: authentication (exit 3),
 permission (exit 4) or an unavailable store (exit 8). When nothing is
-pending the command is not run. The CLI sets no time limit on the command,
-so give the model's own command one when it can hang.
+pending the command is not run.
 
 Any command line that reads a prompt and prints the answer works, such as
 `claude -p --model haiku` or `codex exec`. memoire calls no model itself
@@ -915,7 +961,7 @@ forms shown above. The other verbs print one line, or a short table:
 | `link` | `Linked ID -RELATION-> TO`, followed by `  # NOTE` when it has a note |
 | `unlink` | `Removed 1 link`, `Removed 2 links` |
 | `graph status` | `memories  42, pending 3`, `nodes     tags 11, refs 27, entities 19`, `edges     declared 8, derived 96, model 61, imported 1840`, then one line per graph, `graph     widgets: nodes 912, edges 1840, imported 2026-11-19T10:00:00.000Z`, with `import under way` in place of the time while `imported_at` is `null` |
-| `graph import` | `Imported graph widgets: nodes 912, edges 1840, located 14; skipped: nodes 0, edges 3` |
+| `graph import` | One line that names the graph and the prefix applied, then the counts: nodes, edges, located, and the nodes and edges skipped |
 | `graph remove` | `Removed graph widgets` |
 | `graph export` | `Exported nodes 99, links 1210 to graph.json` |
 | `graph rebuild` | `Rebuilt the links of 42 memories` |
@@ -991,7 +1037,9 @@ write that removes edges also removes the nodes it leaves without one, so
 such a node never outlives the memories that reached it.
 
 `link`, `unlink`, `graph explain` and `graph path` take these ids, a memory
-id in either case.
+id in either case. A `ref:` id is cut as a citation is (see
+[Derived edges](#derived-edges)), so `ref:src/a.rs:12` names the node
+`ref:src/a.rs`, the one the citations of that file end on.
 
 ### Edges and origins
 
@@ -1033,12 +1081,13 @@ out of date. A `revise` replaces all of them, whichever field changed.
 A mention is a memory id that stands alone: `mem_` and its 26 characters,
 in either case, with no letter, digit or `_` right before or after. The
 title is not read. The memory's own id is skipped, the first 20 other ids
-are kept, and an id that the store does not hold makes no edge.
+are kept, and an id that the store does not hold, or the id of a forgotten
+memory, makes no edge.
 
 A citation is one evidence item, normalised so that every citation of one
 file ends on one node. The rules apply in this order:
 
-1. The item is trimmed.
+1. The item is trimmed, and a tab or a line break in it becomes a space.
 2. An item that holds a space is kept whole. It is a command or a sentence.
 3. A line anchor after a `#` at the end is dropped: `#L12`, `#L12-L20` or
    `#L12-20`. Any other fragment stays.
@@ -1078,7 +1127,8 @@ case included. The store first finds the two sides by their file name, the
 last segment of each path, through an index, then compares them as paths.
 The edge is written with the
 memory when the graph is already imported, with a declared link to a `ref:`
-node, and for every evidence node when an import of the graph finishes.
+node, and for every evidence node when an import of the graph finishes. A
+citation that holds a space names no file and gets no `locates` edge.
 
 ### Declared links
 
@@ -1091,7 +1141,9 @@ declared edge has the score 1.0.
 - `ID` must be current. A superseded or forgotten memory takes no new link.
 - `TO` may be a memory of any status but forgotten, or a node. A `tag:`,
   `ref:` or `ent:` node that does not exist yet is created by the link. A
-  `g:` node must exist, so link to code after its graph is imported.
+  `ref:` id is cut as a citation is, so a link to `ref:src/a.rs:12` ends on
+  `ref:src/a.rs`. A `g:` node must exist, so link to code after its graph
+  is imported.
 - A memory cannot link to itself.
 - The write checks the far end again. When the memory or the imported node
   that `TO` names went away between the check and the write, `link` answers
@@ -1118,14 +1170,20 @@ be read, and it stores what a model answered.
 `graph pending` lists the memories recall finds (`inferred`, `confirmed`,
 `disputed`) that no annotation covers at their current text: those never
 annotated, and those whose title, body or kind changed after the revision
-their annotation was made at. A change of scope, tags or evidence does not
-put a memory back on the list. Each entry carries the memory's text and up
+their annotation was made at. What a model reads of a memory is its kind,
+its title and its body, so a change of scope, tags or evidence does not put
+a memory back on the list, by design. Each entry carries those three and up
 to 6 candidates, the other memories that match the words of its title best.
 
 `graph annotate ID --rev N` stores a reading:
 
 - Each entity becomes an `ent:<slug>` node and an `about` edge to it, score
   0.8. Two names with the same slug count once.
+- An entity must be named by the memory itself: every word of its name must
+  be a word of the memory's title or body, whatever the case. `annotate`
+  refuses another name, exit 2 (`/entities/N` `not_allowed` through the
+  API). The candidates a model was shown are other memories, and a name it
+  took from one of them would stay on this memory after that one is purged.
 - Each link becomes an edge to another memory under its relation, with its
   score, 0.7 when it gives none. A link to a memory that the store does not
   hold, or to a forgotten one, is dropped without an error. A link to the
@@ -1138,8 +1196,8 @@ to 6 candidates, the other memories that match the words of its title best.
   or kind changed after it, `annotate` exits 6 with `memory_conflict` and
   stores nothing, as `confirm` does, so a reading never lands on text the
   model did not see. Run `graph pending` again and read the new text.
-- The entity names and the relations of the links go through the secret
-  scan of [Guards](#guards).
+- The entity names, the slugs stored for them and the relations of the
+  links go through the secret scan of [Guards](#guards).
 - The reading records its writer's principal, agent and session, and the
   log gets an `annotate` event.
 
@@ -1173,23 +1231,33 @@ graph's name, each node's id, label, `file_type`, `source_file` and
 `source_location`, and each edge's `source`, `target` and `relation`.
 
 One request carries at most 1 000 nodes and 2 000 edges, so a large graph
-travels in parts:
+travels in parts, and the parts of one import share a generation:
 
-- The first part carries `reset`, which removes what the store holds under
-  the name: the nodes, the imported edges, the `locates` edges into them
-  and the record of the import.
-- Each part adds its nodes and edges. A node or an edge sent again replaces
-  the one stored.
+- The first part carries `reset`. It removes what the store holds under the
+  name (the nodes, the imported edges, the `locates` edges into them and
+  the record of the earlier import), starts a new import and answers its
+  `generation`.
+- Every later part sends that `generation` and adds its nodes and edges. A
+  node or an edge sent again replaces the one stored. A part without
+  `reset` and without a `generation` is refused as malformed.
 - The last part carries `done`, which says that the graph is whole. It
   removes the graph's edges whose source or target the graph does not
   hold, and the links that memories declared to a `g:<name>:…` node the
   graph no longer holds. Then it writes the `locates` edges from the cited
   files to the graph's file nodes, and records when the import finished
-  and who ran it. That record is written only when the graph holds a node.
+  and who ran it. That record is kept only when the graph holds a node.
+  The import is then over, and its answer carries no `generation`.
+
+A part whose generation is no longer the graph's is refused with
+`memory_graph_conflict` and writes nothing: another `reset` replaced its
+import, or its import already finished. So two agents that import the same
+name at once cannot leave a mix of two files in the store. One of them is
+refused, and it imports again from the start.
 
 Each part is one transaction and the import as a whole is not, so a
-traversal that runs meanwhile can see part of the graph. Between `reset`
-and `done`, `graph status` shows the graph with `imported_at: null`.
+traversal that runs meanwhile can see part of the graph. An import that
+stops before `done` leaves the graph partial, and `graph status` shows it
+with `imported_at: null` until it is imported again.
 
 Importing again under the same name replaces the graph. Import it again
 after graphify rebuilds it, so the store follows the code. A declared link
@@ -1216,12 +1284,11 @@ otherwise:
 | A relation that is not a slug | makes it one: lower case, `_` for any other character, `r_` in front when it does not start with a letter, cut at 48 characters; `related` when there is none |
 | A `confidence` that is not one of the three words, a `confidence_score` outside 0 to 1, or a `file_type`, `source_file` or `source_location` over its limit | leaves the field out |
 
-It sends the nodes first, at most 1 000 to a part, then the edges, at most
-2 000 to a part. The first edges share the last part of nodes when they
-fit, and each part stays under 600 KiB. A graph that fits in one part
-travels as one request with both `reset` and `done`. Through the API
-directly, an edge whose `source` or `target` names no node of the graph is
-stored with its part and removed by `done`.
+It sends the nodes first, then the edges, in parts within the two limits
+and sized so that each fits one request on the SQL path as through the API.
+A graph that fits in one part travels as one request with both `reset` and
+`done`. Through the API directly, an edge whose `source` or `target` names
+no node of the graph is stored with its part and removed by `done`.
 
 ### Traversals
 
@@ -1232,16 +1299,19 @@ ids, titles and relations, never a body.
 | --- | --- | --- |
 | `graph query QUERY` | The best `--seeds` memories that `recall` would rank for `QUERY` in the scopes, then half as many tag, evidence, entity and imported nodes, at least one, whose labels hold the most of its words | Memories of the scopes |
 | `graph explain NODE` | One node | Memories of every scope |
-| `graph path FROM TO` | `FROM`, towards `TO` | Memories of every scope |
+| `graph path FROM TO` | `FROM` and `TO`, towards each other | Memories of every scope |
 
-A node given by words, or a label seed of `graph query`, is found by the
-words of three characters or more, without stopwords and with a plural `s`
-dropped as for [Near-duplicates](#near-duplicates). The node whose label
-is the text itself, whatever its case, wins; then the one whose label
-holds the most of the words, the shortest label among equals. A tag,
+A node given by text, or a label seed of `graph query`, is searched among
+the labels with case folded by Unicode's rules, so `CAFÉ` finds `Café`. A
+node whose label is the text itself comes first, whatever its length: a
+two-letter label such as `UI` is found by its own text. After it come the
+nodes whose labels hold the most of the text's words. The words are those
+of three characters or more, without stopwords and with a plural `s`
+dropped as for [Near-duplicates](#near-duplicates), and only the eight
+longest are used. The shortest label wins among equals. A tag,
 evidence or entity node counts only while a memory that recall finds links
 to it: a memory of the scopes for `graph query`, of any scope for a node
-given by words. What only a superseded memory said, or a memory of another
+given by text. What only a superseded memory said, or a memory of another
 scope, is not found by its words; its id still names it. Imported nodes
 always count. Words never match a memory's title here: only `graph query`
 finds memories by their text.
@@ -1252,7 +1322,11 @@ time, up to `--depth`:
 1. The hop reads the edges that touch the nodes reached by the hop before,
    in either direction, surest first and oldest first among equals: at most
    200 per node in each direction, so one node with thousands of edges does
-   not take the hop from the others, and 2 000 in all.
+   not take the hop from the others, and 2 000 in all. Each node's surest
+   edges are read off an index, so a node with hundreds of thousands of
+   edges costs its first few. The edges already in the answer are left out
+   before the 200 are counted, so the edge a node was reached by takes none
+   of its places.
 2. An edge is left out when its far end is a memory the traversal may not
    reach, or a node that the store does not hold. It does not count in the
    next step.
@@ -1280,6 +1354,9 @@ edges or the 200 edges of one node in one direction, when the 12 edges per
 node or the budget left an edge out, and when the budget ran out with
 nodes still to expand.
 
+What a hop reached is read in parts of at most 500 ids, so no statement
+passes the gateway's limits on rows or on the size of a request.
+
 The budget is in estimated tokens, 3 characters per token on the text form
 that the CLI prints. A node costs the length of its id, label, kind,
 status, scope and source file plus 8, divided by 3. An edge costs the
@@ -1287,14 +1364,17 @@ length of its relation and note plus 12, divided by 3. The seeds are always
 in the answer and their cost counts. The `--json` form repeats the ids on
 every edge, so it is larger than the estimate.
 
-`graph path` searches breadth first from `FROM`, up to `--max-depth` hops,
-and returns a path of the fewest hops to `TO`. Each hop reads every edge of
-the nodes it reached, in pages of 10 000, since a hop cut short could miss
-the shortest path. When several edges reach the same node in one hop, it
-keeps the surest. It leaves `tagged` edges out, except those of a tag that
-is `FROM` or `TO` itself: a path may start or end at a tag and never passes
-through one. A search that has read 200 000 edges or visited 20 000 nodes
-without arriving gives up. It answers `found: false` with
+`graph path` searches from both ends, a hop at a time from the side that
+has fewer nodes to expand, and joins the two sides at the fewest hops, at
+most `--max-depth` in all. That reads far fewer nodes than a search from
+one end. Each hop reads every edge of the nodes it expands, in pages of
+10 000, since a hop cut short could miss the shortest path. When several
+edges reach the same node in one hop, it keeps the surest. A tag is where a
+path starts or ends and never a node it passes through: an edge that ends
+on a `tag:` node is left out, whatever its relation, unless that tag is
+`FROM` or `TO`. A search that has read 200 000 edges or reached 20 000
+nodes, both sides together, without joining gives up; the two caps are
+checked as the work is added. It answers `found: false` with
 `exhausted: true`, which says that a path may exist that it did not find.
 
 No traversal reaches a superseded or a forgotten memory, or passes through
@@ -1316,9 +1396,16 @@ meant to open the file as they open their own, so the memories can be
 looked at beside the code they cite.
 
 The file holds the memories recall finds (`inferred`, `confirmed`,
-`disputed`) of the scopes, every stored node whatever the scopes, and each
-stored edge whose two ends are both in the file. So the edges of a
-superseded or forgotten memory are left out with it.
+`disputed`) of the scopes, the tag, evidence and entity nodes, the imported
+nodes, and the stored edges whose two ends are both in the file. So the
+edges of a superseded or forgotten memory are left out with it. With
+`--scope`, a tag, evidence or entity node is written only when an exported
+memory links to it.
+
+The file says `multigraph: false`, so it holds one link for each pair of
+nodes, whichever way their edges go: the edge of the highest score, and
+among equals a declared one before a model's, a derived and an imported
+one.
 
 | Node | `file_type` | `source_file` | Also |
 | --- | --- | --- | --- |
@@ -1364,6 +1451,37 @@ imported nodes, so `memoire memory export` stays the copy of the memories.
 | `--budget` | 1 to 50000, default 2000 | exit 2 |
 | `--max-depth` | 1 to 8, default 6 | exit 2 |
 | `graph pending --limit`, `graph extract --limit` | 1 to 50, default 10 | exit 2 |
+| `graph extract --timeout` | 1 to 3600 seconds, default 120 | exit 2 |
+| a part of an import | the generation of the import under way | `memory_graph_conflict` (6) |
+| edges read by one hop of `graph query` and `graph explain` | 200 per node in each direction, 2 000 in all | `truncated` |
+| edges followed from a node reached on the way | 12 | `truncated` |
+| a `graph path` search | 200 000 edges read and 20 000 nodes reached, both sides together | `found: false` with `exhausted: true` |
+
+### Timings of one run
+
+These are measurements of one run, on one machine, and no guarantee. The
+store held 5 000 memories and an imported graph of 100 001 nodes and
+346 000 edges, in an in-memory SQLite, with a release build on Apple
+Silicon and no gateway or network in the way.
+
+| Operation | Time |
+| --- | --- |
+| `graph explain` of a node with 250 000 edges | 1 ms |
+| `graph explain` of a memory, two hops out | 2 ms |
+| `graph path` of five hops | 1 ms |
+| `graph query` of 35 words | 360 ms |
+| `graph status` | 77 ms |
+| `revise` | 3 ms |
+| `forget --purge` | 7 ms |
+| `graph rebuild` of the 5 000 memories | 0.4 s |
+| `graph import` of the graph | 7.7 s |
+| `graph remove` of the graph | 0.5 s |
+
+To run it again:
+
+```sh
+cargo test --release -p memoire-memory --test graph -- --ignored --nocapture
+```
 
 ### Retired memories
 
@@ -1458,7 +1576,15 @@ transaction they check that the memory is still as the CLI read it:
 since `--rev`, else `memory_conflict`. `link` and `remember --link` also
 check in the write that the memory or the imported node they link to is
 still there, else `memory_not_found` or `memory_node_not_found`, so no link
-is left on a memory purged in between. A `revise` and a `graph rebuild` of
+is left on a memory purged in between. `unlink` checks in the write that
+the memory is not forgotten, else `memory_not_current`, and that a link is
+still there to remove. When another writer removed it first, it answers 0
+and writes no event.
+
+Two imports of one graph name cannot mix. Each part names the generation
+of its import, and a part of an import that another `reset` replaced, or
+that already finished, is refused with `memory_graph_conflict` (see
+[Imported graphs](#imported-graphs)). A `revise` and a `graph rebuild` of
 the same memory cannot undo each other: the rebuild writes a memory's
 derived edges only while the memory is still at the revision it read.
 
@@ -1571,7 +1697,10 @@ taken from the git remote. A link's target, relation and note, the entity
 names and link relations of an annotation, and every string of an imported
 graph (its name, each node's id, label, file type, source file and
 location, each edge's source, target and relation) are scanned the same
-way:
+way. The scan also reads what the store keeps of an input on its own, since
+a part can look like a secret where the whole did not: a node's label,
+which is its id without the prefix, a cited file's name, an entity's slug
+and a citation without its line.
 
 | Pattern | Catches |
 | --- | --- |
@@ -1655,7 +1784,7 @@ So a purged secret must still be rotated.
 | `memoire_memory_revisions` | Every revision |
 | `memoire_memory_confirmations` | Confirmations, each on a revision |
 | `memoire_memory_disputes` | Disputes, each on a revision, and their resolution |
-| `memoire_memory_events` | The log |
+| `memoire_memory_events` | The log. Its text column is `detail` since version 2; the member on the wire and in the CLI's output is still `summary`. |
 | `memoire_memory_fts` | The FTS5 search index of the current title, body, tags and scope |
 | `memoire_memory_nodes` | The graph's tag, evidence, entity and imported nodes. A memory is a node by its id and has no row here. |
 | `memoire_memory_edges` | The graph's edges, each with its origin, its score and, for a declared or model edge, its writer |
@@ -1677,16 +1806,31 @@ is left as it is.
 | Version | Adds |
 | --- | --- |
 | 1 | The memories, their revisions, confirmations, disputes, events and search index |
-| 2 | The graph: `memoire_memory_nodes`, `memoire_memory_edges` and `memoire_memory_extractions` |
+| 2 | The graph: `memoire_memory_nodes`, `memoire_memory_edges` and `memoire_memory_extractions`. It also renames the column `summary` of `memoire_memory_events` to `detail`. |
 
 `init` on a version 1 store creates the three tables, then computes the
-derived edges of the memories the store already holds, 50 memories per
-transaction, forgotten ones excepted. No memory gets a revision or an event
-from it. Version 2 leaves a row `graph_derive` in `memoire_memory_meta`
-until that pass has run whole, so when an `init` stops part way, the next
-`init` finishes it. `graph rebuild` runs the pass again at any time. Every
-memory then waits on the list of `graph pending`, since no model has read
-it.
+derived edges of the memories the store already holds, forgotten ones
+excepted. It reads them 50 at a time and writes each page in as many
+transactions as its size asks for, about 150 KB of derived edges each, so
+that the longest evidence a memory can hold fits a request on the SQL path.
+The last write removes the nodes left without an edge. No memory gets a
+revision or an event from it. `graph rebuild` runs the pass again at any
+time. Every memory then waits on the list of `graph pending`, since no
+model has read it.
+
+Version 2 leaves a row `graph_derive` in `memoire_memory_meta` until that
+pass has run whole. While the row is there, the store answers
+`init_pending: true` (see [api.md](api.md#get-namememory)), and
+`memoire memory init` runs the pass to its end, through the API as on the
+SQL path. A read-only key cannot run it and is shown the store as it is.
+
+The rename of `summary` to `detail` is a fence against a version 1 engine.
+Every write of such an engine names that column, so a version 1 write that
+read the store before the migration fails whole after it. Without the
+fence it would have purged or revised a memory and left the memory's edges
+in the graph. The events keep their member `summary` on the wire and in the
+CLI's output. SQL of your own that reads the table names `detail` from
+version 2 on.
 
 Upgrade in this order: deploy the gateway first, then upgrade the CLIs,
 then run `memoire memory init` once. Out of that order:
@@ -1730,7 +1874,9 @@ the graph `graph status`, `graph query`, `graph explain`, `graph path`,
 `graph remove`, `graph rebuild`, `graph annotate` and `graph extract` write,
 so they need a key that may write. `init` works only on a store that
 already exists at this version: it reads the store's version and writes
-nothing. Every other verb exits 4 with `unauthorized`.
+nothing. It cannot finish a derive pass that an earlier `init` left
+unfinished, and prints the store as it is. Every other verb exits 4 with
+`unauthorized`.
 
 Through the memory API the gateway checks the permission before it reads
 anything, so every write verb exits 4 at once. On the SQL path a verb can
@@ -1777,6 +1923,7 @@ its own. The codes, messages and members are the same either way.
 | `memory_not_current` | 6 | `id`, `status`, `superseded_by` |
 | `memory_no_open_dispute` | 6 | |
 | `memory_cycle` | 6 | |
+| `memory_graph_conflict` | 6 | `graph` |
 | `skill_exists` | 6 | `path` |
 | `memory_not_found` | 5 | `id` |
 | `memory_node_not_found` | 5 | `node`: the node id, or the words that matched no label |
@@ -1787,7 +1934,9 @@ its own. The codes, messages and members are the same either way.
 | `invalid_query` | 2 | |
 | `graph_name_required` | 2 | |
 | `invalid_graph` | 2 | |
+| `graph_import_partial` | the cause's | `graph`, `part`, `parts`, `cause`: a part of an import after the first failed, and the graph is left partial |
 | `extract_command_failed` | 1 | `memory_id`: the command of `graph extract` failed on that memory |
+| `extract_command_timeout` | 1 | `memory_id`: the command did not answer within `--timeout` |
 | `extract_invalid_answer` | 1 | `memory_id`: the command printed no annotation for that memory |
 | `extract_failed` | 1 | The last error of a `graph extract` in which a memory failed |
 | `insecure_cursors` | 1 | |

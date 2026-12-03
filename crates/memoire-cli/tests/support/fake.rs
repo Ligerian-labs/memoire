@@ -1463,6 +1463,7 @@ mod memory {
                     schema_version: schema::SCHEMA_VERSION,
                     supported_version: schema::SCHEMA_VERSION,
                     store_id,
+                    init_pending: engine(ready(schema::init_pending(&plane)))?,
                 })
             }
             ("POST", ["init"]) => {
@@ -1701,6 +1702,7 @@ mod memory {
                     Import {
                         graph: input.graph,
                         reset: input.reset,
+                        generation: input.generation,
                         nodes: input.nodes,
                         edges: input.edges,
                         done: input.done,

@@ -358,7 +358,13 @@ impl Store {
     /// before it sends the first, which removes the graph's earlier
     /// import.
     pub fn check_import(&self, labels: &Labels, part: &Import) -> Result<()> {
-        local(import::import(&Local, labels, part.clone())).map_err(|e| self.gateway.error(e))
+        let mut part = part.clone();
+        if !part.reset {
+            // The store names the import when it takes the first part;
+            // any name passes the check of the others.
+            part.generation.get_or_insert_with(|| "unsent".to_owned());
+        }
+        local(import::import(&Local, labels, part)).map_err(|e| self.gateway.error(e))
     }
 
     /// Stores one part of an imported graph, which [`Store::check_import`]

@@ -127,11 +127,20 @@ fn entity(index: usize, name: &str) -> Result<(String, String), Refusal> {
     Ok((format!("ent:{slug}"), name.to_owned()))
 }
 
-/// The words of `text`: its lowercase runs of letters and digits.
+/// The words of `text`: its lowercase runs of letters and digits, a
+/// plural `s` folded as for near-duplicate titles, so "restore" is a word
+/// of a text that says "restores".
 fn words(text: &str) -> impl Iterator<Item = String> + '_ {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
+        .map(|word| {
+            let word = word.to_lowercase();
+            if word.chars().count() > 3 && word.ends_with('s') && !word.ends_with("ss") {
+                word[..word.len() - 1].to_owned()
+            } else {
+                word
+            }
+        })
 }
 
 /// Whether the entity `name` is named by the memory's own `title` and
@@ -319,6 +328,23 @@ pub async fn annotate<B: Backend>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_entity_is_grounded_in_the_memorys_own_words() {
+        let title = "Restores replace the database file";
+        assert!(grounded("Database file", title, ""));
+        assert!(grounded("restore", title, ""));
+        assert!(grounded("DATABASE-FILES", title, ""));
+        assert!(grounded(
+            "the reader",
+            title,
+            "It closes the readers first."
+        ));
+        assert!(!grounded("Snapshot", title, ""));
+        assert!(!grounded("database server", title, ""));
+        // A name without a word is refused elsewhere; here it says nothing.
+        assert!(grounded("--", title, ""));
+    }
 
     #[test]
     fn an_entity_is_named_in_one_line_with_a_letter() {

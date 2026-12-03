@@ -77,13 +77,13 @@ as well.
 | `memory graph query QUERY [--scope SCOPE... \| --all-scopes] [--seeds 5] [--depth 2] [--budget 2000]` | Read what surrounds the memories and nodes that match `QUERY`: ids and titles within a token budget, never a body |
 | `memory graph explain NODE [--depth 1] [--budget 2000]` | Read one node and what it links to |
 | `memory graph path FROM TO [--max-depth 6]` | Find the fewest hops from one node to another |
-| `memory graph import FILE [--as NAME]` | Load a graphify `graph.json` beside the memories, in place of the graph of that name |
+| `memory graph import FILE [--as NAME] [--prefix PATH]` | Load a graphify `graph.json` beside the memories, in place of the graph of that name; `--prefix` puts a directory before every file of the graph |
 | `memory graph remove NAME` | Remove an imported graph and the links to it |
 | `memory graph export [--scope SCOPE]... -o FILE` | Write the memories and the graph as a graphify `graph.json` |
 | `memory graph rebuild` | Compute again the edges that every memory's own fields give |
 | `memory graph pending [--scope SCOPE]... [--limit 10]` | List the memories no model has read at their current text |
 | `memory graph annotate ID --rev N [--entity NAME]... [--link RELATION=MEM_ID[@SCORE]]... [--file FILE]` | Record what a model read in a memory, in place of any earlier reading |
-| `memory graph extract --exec CMD [--limit 10] [--scope SCOPE]...` | Run a command on each pending memory and record the JSON it prints |
+| `memory graph extract --exec CMD [--limit 10] [--scope SCOPE]... [--timeout 120]` | Run a command on each pending memory and record the JSON it prints |
 | `skill install --claude \| --codex \| --dir PATH [--force]` | Install the memoire skill for coding agents |
 
 Durations are a whole number and a unit: `90s`, `30m`, `24h`, `7d`.
@@ -187,9 +187,14 @@ memoire memory graph import graphify-out/graph.json
 `memory graph extract` runs `CMD` through `sh -c`, once per pending memory,
 with a prompt on standard input, and stores the JSON object the command
 prints. `MEMOIRE_EXTRACT_CMD` gives the command when `--exec` is absent.
-memoire calls no model, holds no model key and sets no time limit on the
-command. A memory that fails is reported and the run goes on; the command
-then exits 1 with `extract_failed`.
+memoire calls no model and holds no model key. A command that has not
+answered after `--timeout` seconds, 120 by default, is killed. A memory
+that fails is reported and the run goes on; the command then exits 1 with
+`extract_failed`.
+
+`memory graph import` sends a graph in parts under one generation. When
+another import of the same name starts meanwhile, it exits 6 with
+`memory_graph_conflict`: run the import again.
 
 ```sh
 memoire memory graph extract --exec "claude -p --model haiku" --limit 20
@@ -219,6 +224,7 @@ The CLI's own failures use the same envelope, with codes such as
 `not_logged_in`, `connection_failed`, `timeout` and `invalid_param`.
 The memory commands add codes such as `memory_conflict`,
 `memory_duplicate`, `memory_not_initialized`, `memory_node_not_found`,
+`memory_graph_conflict`,
 `memory_self_confirm`, `memory_secret_detected` and `memory_too_large`, some
 with extra members;
 [memory.md](memory.md#errors) lists them all.

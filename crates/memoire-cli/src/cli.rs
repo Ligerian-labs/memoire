@@ -382,6 +382,12 @@ pub enum GraphCommand {
         /// from the git checkout's project scope.
         #[arg(long = "as", value_name = "NAME", value_parser = graph::parse_graph)]
         name: Option<String>,
+        /// A directory to put before every node's source file. graphify
+        /// drops the directory all the files share, and memories cite
+        /// paths from the repository's root. Default: found by looking
+        /// for the files around FILE; `--prefix ""` puts none.
+        #[arg(long, value_name = "PATH", value_parser = crate::memory::graphify::parse_prefix)]
+        prefix: Option<String>,
     },
     /// Remove an imported graph and the links to it.
     Remove {
@@ -476,6 +482,10 @@ pub struct ExtractArgs {
     /// Only this scope; repeatable. Default: every scope.
     #[arg(long = "scope", value_name = "SCOPE", value_parser = model::parse_scope)]
     pub scopes: Vec<String>,
+    /// Seconds one run of the command may take, 1 to 3600. Past it the
+    /// command is killed and its memory counts as failed.
+    #[arg(long, value_name = "SECONDS", default_value_t = 120, value_parser = clap::value_parser!(u64).range(1..=3600))]
+    pub timeout: u64,
 }
 
 #[derive(Debug, Args)]
@@ -1340,15 +1350,25 @@ mod tests {
 
     #[test]
     fn graph_import_remove_and_export_name_graphs_and_files() {
-        let GraphCommand::Import { file, name } =
+        let GraphCommand::Import { file, name, prefix } =
             graph(&["import", "graphify-out/graph.json"]).unwrap()
         else {
             panic!("import");
         };
         assert_eq!(
-            (file, name),
-            (PathBuf::from("graphify-out/graph.json"), None)
+            (file, name, prefix),
+            (PathBuf::from("graphify-out/graph.json"), None, None)
         );
+        // A directory, without the `/` it ends with; empty says none.
+        for (given, taken) in [("crates/", "crates"), ("a/b", "a/b"), ("", "")] {
+            let GraphCommand::Import { prefix, .. } =
+                graph(&["import", "graph.json", "--prefix", given]).unwrap()
+            else {
+                panic!("import");
+            };
+            assert_eq!(prefix.as_deref(), Some(taken), "{given:?}");
+        }
+        assert!(graph(&["import", "graph.json", "--prefix", "a\nb"]).is_err());
         let GraphCommand::Import { name, .. } =
             graph(&["import", "graph.json", "--as", "app.v2"]).unwrap()
         else {
@@ -1444,6 +1464,19 @@ mod tests {
             (args.exec.as_str(), args.limit, args.scopes.len()),
             ("llm -m small", DEFAULT_PENDING_LIMIT, 1)
         );
+        assert_eq!(args.timeout, 120);
+        let GraphCommand::Extract(args) =
+            graph(&["extract", "--exec", "true", "--timeout", "3600"]).unwrap()
+        else {
+            panic!("extract");
+        };
+        assert_eq!(args.timeout, 3_600);
+        for bad in ["0", "3601", "soon"] {
+            assert!(
+                graph(&["extract", "--exec", "true", "--timeout", bad]).is_err(),
+                "{bad}"
+            );
+        }
         assert!(graph(&["extract", "--exec", " "]).is_err());
         assert!(graph(&["extract", "--exec", "true", "--limit", "0"]).is_err());
     }

@@ -1147,12 +1147,24 @@ fn an_import_is_named_after_the_repository_and_travels_in_parts() {
 
 #[test]
 fn export_writes_a_graph_json_graphify_reads() {
-    let (_fake, dir, a) = world();
+    let (fake, dir, a) = world();
     let (first, second) = two_about_restores(&a);
     let client = remember(
         &a,
         "A restore needs the client's approval",
-        &["--scope", "client:acme", "--tag", "backup"],
+        &[
+            "--scope",
+            "client:acme",
+            "--tag",
+            "backup",
+            "--evidence",
+            "contracts/acme.md",
+        ],
+    );
+    remember(
+        &a,
+        "Backups are kept thirty days",
+        &["--evidence", "notes/global-only.md"],
     );
     ok(
         &a,
@@ -1163,6 +1175,24 @@ fn export_writes_a_graph_json_graphify_reads() {
             &first,
             "--relation",
             "depends_on",
+        ],
+    );
+    // More links between the same two memories: the file keeps one.
+    ok(
+        &a,
+        &["memory", "link", &first, &client, "--relation", "informs"],
+    );
+    ok(
+        &a,
+        &[
+            "memory",
+            "graph",
+            "annotate",
+            &client,
+            "--rev",
+            "1",
+            "--link",
+            &format!("same_topic={first}@0.5"),
         ],
     );
     let replaced = remember(&a, "Restores are instant", &[]);
@@ -1190,7 +1220,7 @@ fn export_writes_a_graph_json_graphify_reads() {
             "--rev",
             "1",
             "--entity",
-            "Snapshot Store",
+            "database file",
             "--link",
             &format!("elaborates={second}@0.9"),
         ],
@@ -1241,20 +1271,30 @@ fn export_writes_a_graph_json_graphify_reads() {
     sorted.sort_unstable();
     sorted.dedup();
     assert_eq!(sorted.len(), node_ids.len(), "every node once");
-    // Three memories recall finds, the tag, the file, the entity and the
-    // imported graph's two nodes; not the superseded memory.
-    let mut expected = vec![
-        first.as_str(),
-        second.as_str(),
-        client.as_str(),
-        "tag:backup",
-        CITED,
-        "ent:snapshot-store",
-        "g:app:snapshot_rs",
-        "g:app:snapshot_restore",
-    ];
-    expected.sort_unstable();
-    assert_eq!(sorted, expected);
+    // Four memories recall finds, the tag, what they cite, the entity
+    // and the imported graph's two nodes; not the superseded memory.
+    let kept: Vec<&str> = sorted
+        .iter()
+        .copied()
+        .filter(|id| !id.starts_with("mem_"))
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            "ent:database-file",
+            "g:app:snapshot_restore",
+            "g:app:snapshot_rs",
+            "ref:contracts/acme.md",
+            CITED,
+            "ref:notes/global-only.md",
+            "tag:backup",
+        ]
+    );
+    assert_eq!(sorted.len(), kept.len() + 4);
+    for id in [&first, &second, &client] {
+        assert!(sorted.contains(&id.as_str()));
+    }
+    assert!(!sorted.contains(&replaced.as_str()));
     for node in nodes {
         for field in ["id", "label", "file_type", "source_file"] {
             assert!(node[field].is_string(), "{field} of {node}");
@@ -1282,8 +1322,8 @@ fn export_writes_a_graph_json_graphify_reads() {
         &json!({"id": CITED, "label": FILE, "file_type": "document", "source_file": ""})
     );
     assert_eq!(
-        node("ent:snapshot-store"),
-        &json!({"id": "ent:snapshot-store", "label": "snapshot-store", "file_type": "concept",
+        node("ent:database-file"),
+        &json!({"id": "ent:database-file", "label": "database-file", "file_type": "concept",
                 "source_file": ""})
     );
     for link in links {
@@ -1332,6 +1372,25 @@ fn export_writes_a_graph_json_graphify_reads() {
     );
     // The superseded memory's edges stay in the store, not in the file.
     assert!(!links.iter().any(|l| l["source"] == replaced.as_str()));
+    // One link between two nodes, whatever the direction: of the three
+    // between these two memories, the first of the surest.
+    let mut pairs: Vec<(&str, &str)> = links
+        .iter()
+        .map(|l| {
+            let (a, b) = (l["source"].as_str().unwrap(), l["target"].as_str().unwrap());
+            if a <= b { (a, b) } else { (b, a) }
+        })
+        .collect();
+    pairs.sort_unstable();
+    let before = pairs.len();
+    pairs.dedup();
+    assert_eq!(pairs.len(), before, "one link for each pair of nodes");
+    assert!(
+        !links
+            .iter()
+            .any(|l| l["relation"] == "informs" || l["relation"] == "same_topic")
+    );
+    assert_eq!(edges(&fake, "declared"), 2);
 
     // One scope's memories, with the nodes and the links between them.
     let run = a
@@ -1361,18 +1420,38 @@ fn export_writes_a_graph_json_graphify_reads() {
             links.len()
         )
     );
-    let memories: Vec<&Value> = nodes
+    // Its memory, what that memory links to, and the imported graph:
+    // nothing of what the other scopes' memories cite or are about.
+    let mut scoped_ids: Vec<&str> = nodes.iter().map(|n| n["id"].as_str().unwrap()).collect();
+    scoped_ids.sort_unstable();
+    let mut expected = [
+        client.as_str(),
+        "tag:backup",
+        "ref:contracts/acme.md",
+        "g:app:snapshot_rs",
+        "g:app:snapshot_restore",
+    ];
+    expected.sort_unstable();
+    assert_eq!(scoped_ids, expected);
+    let written = std::fs::read_to_string(&target).unwrap();
+    for other in ["global-only", "database-file", "ref:crates", first.as_str()] {
+        assert!(!written.contains(other), "{other} in {written}");
+    }
+    let mut scoped_links: Vec<(&str, &str, &str)> = links
         .iter()
-        .filter(|n| n["file_type"] == "rationale")
+        .map(|l| {
+            let field = |name: &str| l[name].as_str().unwrap();
+            (field("source"), field("relation"), field("target"))
+        })
         .collect();
-    assert_eq!(memories.len(), 1);
-    assert_eq!(memories[0]["id"], client.as_str());
-    assert!(!links.iter().any(|l| l["relation"] == "depends_on"));
-    assert!(
-        links
-            .iter()
-            .any(|l| l["source"] == client.as_str() && l["target"] == "tag:backup")
-    );
+    scoped_links.sort_unstable();
+    let mut expected = [
+        (client.as_str(), "cites", "ref:contracts/acme.md"),
+        (client.as_str(), "tagged", "tag:backup"),
+        ("g:app:snapshot_rs", "contains", "g:app:snapshot_restore"),
+    ];
+    expected.sort_unstable();
+    assert_eq!(scoped_links, expected);
 
     // What was written is a graph `import` reads back whole.
     let again = ok(&a, &["memory", "graph", "export", "-o", target_text]);
@@ -1470,7 +1549,7 @@ fn pending_lists_what_no_model_read_and_annotate_records_a_reading() {
         listed[0],
         json!({"id": first, "rev": 1, "kind": "pitfall", "scope": "global",
                "title": "The gateway rate limiter drops bursts",
-               "body": "Bursts above 50 requests.", "tags": ["gateway"],
+               "body": "Bursts above 50 requests.",
                "candidates": [{"id": second, "title": "Tuning the rate limiter of the gateway"}]})
     );
     assert_eq!(listed[2]["candidates"], json!([]));
@@ -1540,7 +1619,7 @@ fn pending_lists_what_no_model_read_and_annotate_records_a_reading() {
     );
 
     // From a file, here standard input; it replaces the earlier reading.
-    let answer = json!({"entities": ["Token Bucket"],
+    let answer = json!({"entities": ["Bursts"],
                         "links": [{"to": second, "relation": "same_topic"}]});
     let run = a
         .run(
@@ -1569,6 +1648,31 @@ fn pending_lists_what_no_model_read_and_annotate_records_a_reading() {
         )["edges"],
         1
     );
+
+    // By hand, an annotation is taken whole or refused: an entity the
+    // memory's own text does not name is not one.
+    let error = refused(
+        &a,
+        &[
+            "memory",
+            "graph",
+            "annotate",
+            &first,
+            "--rev",
+            "1",
+            "--entity",
+            "Gateway",
+            "--entity",
+            "Token Bucket",
+        ],
+        2,
+    );
+    assert_eq!(error["code"], "invalid_argument");
+    assert!(
+        error["message"].as_str().unwrap().starts_with("entity 2 "),
+        "{error}"
+    );
+    assert_eq!(edges(&fake, "model"), 1);
 
     // Flags and a file together, and what is no annotation.
     let requests = fake.requests().len();
@@ -1660,12 +1764,24 @@ fn pending_lists_what_no_model_read_and_annotate_records_a_reading() {
     assert_eq!(error["code"], "memory_not_found");
 }
 
-/// The lines of standard error, each a JSON error envelope.
-fn errors(run: &Run) -> Vec<Value> {
+/// The members named `name` of the lines of standard error, each a JSON
+/// object.
+fn said(run: &Run, name: &str) -> Vec<Value> {
     run.stderr
         .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap()["error"].clone())
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter_map(|line| line.get(name).cloned())
         .collect()
+}
+
+/// The error envelopes on standard error.
+fn errors(run: &Run) -> Vec<Value> {
+    said(run, "error")
+}
+
+/// The notes on standard error.
+fn notes(run: &Run) -> Vec<Value> {
+    said(run, "note")
 }
 
 #[test]
@@ -1753,32 +1869,38 @@ fn extract_runs_a_command_on_each_pending_memory() {
     assert_eq!(edges(&fake, "model"), 0);
     assert_eq!(ok(&a, &["memory", "graph", "status"])["pending"], 3);
 
-    // One memory's failure does not stop the others; an annotation the
-    // store refuses is one.
-    let long = "x".repeat(90);
-    let script = format!(
-        "if grep -q 'Title: Invoices'; then echo '{{\"entities\": [\"{long}\"]}}'; \
-         else echo '{{\"entities\": [\"Rate Limiter\"]}}'; fi"
-    );
+    // One memory's failure does not stop the others. What the store
+    // would refuse of an answer is left out and said, not a failure.
+    let script = "if grep -q 'Title: Invoices'; then exit 4; \
+                  else echo '{\"entities\": [\"Rate Limiter\", \"Bastion\"]}'; fi";
     let run = a.run(
-        &["memory", "graph", "extract", "--exec", &script, "--json"],
+        &["memory", "graph", "extract", "--exec", script, "--json"],
         "",
     );
     assert_eq!(run.code, 1, "{}", run.stderr);
     assert_eq!(run.json(), json!({"annotated": 2, "failed": 1}));
+    assert_eq!(
+        notes(&run),
+        [
+            json!({"code": "extract_dropped", "memory_id": first, "entities": 1, "links": 0}),
+            json!({"code": "extract_dropped", "memory_id": second, "entities": 1, "links": 0}),
+        ]
+    );
     let failures = errors(&run);
     assert_eq!(failures.len(), 2);
     assert_eq!(
         (&failures[0]["memory_id"], &failures[0]["code"]),
-        (&json!(third), &json!("invalid_argument")),
+        (&json!(third), &json!("extract_command_failed")),
         "{}",
         failures[0]
     );
     assert_eq!(ok(&a, &["memory", "graph", "status"])["pending"], 1);
 
     // A fixed answer wrapped in prose, read from `MEMOIRE_EXTRACT_CMD`:
-    // the prompt arrives on standard input, and a link to anything but a
-    // candidate of the memory is dropped.
+    // the prompt arrives on standard input, with what a model reads of
+    // the memory, its kind, title and body. Each memory keeps what of the
+    // answer is about itself: the names its own text holds, the links to
+    // its own candidates.
     ok(
         &a,
         &[
@@ -1787,8 +1909,6 @@ fn extract_runs_a_command_on_each_pending_memory() {
             &first,
             "--body",
             "Bursts above 60 requests.",
-            "--add-tag",
-            "limits",
             "--reason",
             "measured again",
         ],
@@ -1807,11 +1927,13 @@ fn extract_runs_a_command_on_each_pending_memory() {
     );
     let prompts = dir.path().join("prompts.txt");
     let answer = json!({
-        "entities": ["Token Bucket"],
+        "entities": ["Rate Limiter", "Token Bucket", "rate limiter"],
         "links": [
             {"to": second, "relation": "same_topic", "score": 0.9},
             {"to": third, "relation": "same_topic"},
             {"to": "mem_nowhere", "relation": "same_topic"},
+            {"to": second, "relation": "Same Topic"},
+            {"to": second, "relation": "caused_by", "score": 7},
         ],
     });
     let script = format!(
@@ -1824,7 +1946,20 @@ fn extract_runs_a_command_on_each_pending_memory() {
         .run(&["memory", "graph", "extract", "--scope", "global"], "")
         .ok();
     assert_eq!(run.stdout, "Annotated 3, failed 0\n");
-    assert_eq!(run.stderr, "");
+    let left_out = |id: &str, entities: usize, links: usize| {
+        format!(
+            "memoire: {id}: left out of the answer, which the store would refuse: \
+             entities {entities}, links {links}"
+        )
+    };
+    assert_eq!(
+        run.stderr.lines().collect::<Vec<_>>(),
+        [
+            left_out(&first, 1, 4),
+            left_out(&second, 1, 5),
+            left_out(&third, 3, 5)
+        ]
+    );
     let prompt = std::fs::read_to_string(&prompts).unwrap();
     assert!(
         prompt.starts_with("You read one memory from a team's shared memory"),
@@ -1832,23 +1967,22 @@ fn extract_runs_a_command_on_each_pending_memory() {
     );
     assert!(
         prompt.contains(&format!(
-            "\n\nMemory {first} (fact, global)\n\
+            "\n\nMemory {first} (fact)\n\
              Title: The gateway rate limiter drops bursts\n\
-             Tags: gateway, limits\n\
              Body:\nBursts above 60 requests.\n\n\
              Candidates:\n- {second}: Tuning the rate limiter of the gateway\n"
         )),
         "{prompt}"
     );
     assert!(
-        prompt.contains(
-            "Title: Invoices are numbered per year\nTags: none\nBody:\n\n\nCandidates:\nnone\n"
-        ),
+        prompt.contains("Title: Invoices are numbered per year\nBody:\n\n\nCandidates:\nnone\n"),
+        "{prompt}"
+    );
+    assert!(
+        !prompt.contains("Tags") && !prompt.contains("global"),
         "{prompt}"
     );
     assert_eq!(prompt.matches("You read one memory").count(), 3);
-    // The first memory's candidate is the second; the second's is the
-    // first, which the answer does not name.
     let said = |id: &str| -> Vec<(String, String)> {
         let around = ok(&a, &["memory", "graph", "explain", id]);
         links(&around)
@@ -1861,16 +1995,19 @@ fn extract_runs_a_command_on_each_pending_memory() {
         said(&first),
         [
             ("same_topic".to_owned(), second.clone()),
-            ("about".to_owned(), "ent:token-bucket".to_owned()),
+            ("about".to_owned(), "ent:rate-limiter".to_owned()),
         ]
     );
     assert_eq!(
         said(&second),
-        [("about".to_owned(), "ent:token-bucket".to_owned())]
+        [("about".to_owned(), "ent:rate-limiter".to_owned())]
     );
+    // Nothing of the answer was about the third: read all the same, so
+    // it is not given to the model again.
+    assert_eq!(said(&third), []);
     assert_eq!(
-        said(&third),
-        [("about".to_owned(), "ent:token-bucket".to_owned())]
+        ok(&a, &["memory", "graph", "pending"]),
+        json!({"memories": []})
     );
     let log = ok(&a, &["memory", "log", "--limit", "1"]);
     assert_eq!(
@@ -1892,5 +2029,532 @@ fn extract_runs_a_command_on_each_pending_memory() {
         ],
     ] {
         assert_eq!(refused(&a, bad, 2)["code"], "invalid_usage", "{bad:?}");
+    }
+}
+
+#[test]
+fn a_link_to_a_cited_file_is_to_the_file_without_its_line() {
+    let (_fake, _dir, a) = world();
+    let from = remember(
+        &a,
+        "The purge erases the history",
+        &["--evidence", "src/retire.rs:120"],
+    );
+    // The stored id: one node for the file, however it is cited.
+    assert_eq!(
+        text(
+            &a,
+            &[
+                "memory",
+                "link",
+                &from,
+                "ref:src/retire.rs:14",
+                "--relation",
+                "explains"
+            ]
+        ),
+        format!("Linked {from} -explains-> ref:src/retire.rs\n")
+    );
+    let around = ok(&a, &["memory", "graph", "explain", &from]);
+    assert_eq!(ids(&around), [&from, "ref:src/retire.rs"]);
+    assert_eq!(
+        links(&around),
+        [
+            (from.as_str(), "explains", "ref:src/retire.rs", "declared"),
+            (from.as_str(), "cites", "ref:src/retire.rs", "derived"),
+        ]
+    );
+    assert_eq!(
+        ok(&a, &["memory", "unlink", &from, "ref:src/retire.rs:99"]),
+        json!({"removed": 1})
+    );
+    // Already gone: nothing to do, and nothing written.
+    let events = ok(&a, &["memory", "log"])["events"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert_eq!(
+        ok(&a, &["memory", "unlink", &from, "ref:src/retire.rs"]),
+        json!({"removed": 0})
+    );
+    assert_eq!(
+        ok(&a, &["memory", "log"])["events"]
+            .as_array()
+            .unwrap()
+            .len(),
+        events
+    );
+}
+
+#[test]
+fn init_finishes_what_an_interrupted_migration_left() {
+    let (fake, dir, a) = world();
+    two_about_restores(&a);
+    let derived = edges(&fake, "derived");
+    assert_eq!(derived, 4);
+    // A migration to version 2 that stopped before its last step: the
+    // store is at its version, the derived edges are not all there, and
+    // the marker says so.
+    let db = rusqlite::Connection::open(fake.database_path("memory")).unwrap();
+    db.execute(
+        "INSERT INTO memoire_memory_meta (key, value) VALUES ('graph_derive', 'pending')",
+        [],
+    )
+    .unwrap();
+    db.execute("DELETE FROM memoire_memory_edges", []).unwrap();
+    drop(db);
+    let marker = || {
+        count(
+            &fake,
+            "SELECT count(*) FROM memoire_memory_meta WHERE key = 'graph_derive'",
+        )
+    };
+    let inits = || served(&fake, "POST", "/memory/init").len();
+
+    if !SQL_PATH {
+        // A key that only reads is told the store as it is.
+        fake.add_key_as(
+            "mzk_fake_reader_key",
+            "key_fake_reader",
+            Some(TEAM),
+            &["memoire.databases.read", "memoire.memory.read"],
+        );
+        let reader = agent_with(&fake, dir.path(), "mzk_fake_reader_key", "reader", "r-1");
+        let before = inits();
+        let seen = ok(&reader, &["memory", "init"]);
+        assert_eq!(
+            (&seen["schema_version"], &seen["migrated_from"]),
+            (&json!(2), &json!(2))
+        );
+        assert_eq!(inits(), before + 1, "it asked, and was refused");
+        assert_eq!((marker(), edges(&fake, "derived")), (1, 0));
+    }
+
+    let before = inits();
+    let done = ok(&a, &["memory", "init"]);
+    assert_eq!(
+        (
+            &done["created"],
+            &done["schema_version"],
+            &done["migrated_from"]
+        ),
+        (&json!(false), &json!(2), &json!(2))
+    );
+    assert_eq!((marker(), edges(&fake, "derived")), (0, derived));
+    if !SQL_PATH {
+        assert_eq!(inits(), before + 1);
+    }
+    // Nothing is left: the next init writes nothing.
+    let (before, writes) = (inits(), write_queries(&fake));
+    ok(&a, &["memory", "init"]);
+    assert_eq!((inits(), write_queries(&fake)), (before, writes));
+    assert_eq!(edges(&fake, "derived"), derived);
+}
+
+#[test]
+fn a_graph_of_long_names_fits_the_request_limit() {
+    let (fake, dir, a) = world();
+    // What the SQL path adds to a request is largest here: the longest
+    // graph name before every id, and nodes that stand for their file, so
+    // each label travels twice.
+    let name = "g".repeat(48);
+    let nodes: Vec<Value> = (0..999)
+        .map(|i| {
+            let label = format!("{i:w>200}");
+            json!({"id": format!("n{i}"), "label": label, "source_file": label})
+        })
+        .collect();
+    let links: Vec<Value> = (0..2_000)
+        .map(|i| {
+            let from = i % 999;
+            json!({"source": format!("n{from}"), "relation": "calls",
+                   "target": format!("n{}", (from + 1 + i / 999) % 999)})
+        })
+        .collect();
+    let file = write_json(
+        dir.path(),
+        "long.json",
+        &json!({"nodes": nodes, "links": links}),
+    );
+    let before = fake.requests().len();
+    let imported = ok(&a, &["memory", "graph", "import", &file, "--as", &name]);
+    assert_eq!(
+        imported,
+        json!({"graph": name, "nodes": 999, "edges": 2_000, "located": 0,
+               "skipped_nodes": 0, "skipped_edges": 0})
+    );
+    let requests = fake.requests();
+    let largest = requests[before..]
+        .iter()
+        .map(|r| r.body.len())
+        .max()
+        .unwrap();
+    assert!(largest <= 1 << 20, "{largest}");
+    // In more than one part: as one, it would pass the limit over SQL.
+    let parts = if SQL_PATH {
+        requests[before..]
+            .iter()
+            .filter(|r| {
+                r.path.ends_with("/query")
+                    && serde_json::from_slice::<Value>(&r.body).is_ok_and(|b| b["mode"] == "write")
+            })
+            .count()
+    } else {
+        requests[before..]
+            .iter()
+            .filter(|r| r.path.ends_with("/memory/graph/import"))
+            .count()
+    };
+    assert!(parts > 1, "{parts}");
+    let status = ok(&a, &["memory", "graph", "status"]);
+    assert_eq!(status["graphs"][0]["nodes"], 999);
+    assert!(status["graphs"][0]["imported_at"].is_string());
+}
+
+/// A `graph.json` of one file and a function in it, the file written as
+/// graphify writes it: `source_file`.
+fn file_graph(source_file: &str) -> Value {
+    json!({
+        "nodes": [
+            {"id": "a_rs", "label": "a.rs", "file_type": "code", "source_file": source_file},
+            {"id": "a_parse", "label": "parse()", "file_type": "code",
+             "source_file": source_file, "source_location": "L3"},
+        ],
+        "links": [{"source": "a_rs", "target": "a_parse", "relation": "contains"}],
+    })
+}
+
+/// Writes `graph` as `graphify-out/graph.json` under `dir`.
+fn graphify_out(dir: &Path, graph: &Value) {
+    std::fs::create_dir_all(dir.join("graphify-out")).unwrap();
+    std::fs::write(dir.join("graphify-out/graph.json"), graph.to_string()).unwrap();
+}
+
+#[test]
+fn import_puts_back_the_directory_graphify_dropped() {
+    let (_fake, dir, a) = world();
+    // graphify ran on a repository whose code is all under `src/`: it
+    // wrote `a.rs`, where the memory cites the file from the root.
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("src/a.rs"), "fn parse() {}\n").unwrap();
+    graphify_out(dir.path(), &file_graph("a.rs"));
+    let cites = remember(
+        &a,
+        "The parser keeps comments",
+        &["--evidence", "src/a.rs:3"],
+    );
+    let import = ["memory", "graph", "import", "graphify-out/graph.json"];
+    let with = |extra: &[&'static str]| {
+        let mut args = import.to_vec();
+        args.extend_from_slice(&["--as", "app"]);
+        args.extend_from_slice(extra);
+        args
+    };
+
+    // Found: the one directory that holds the graph's files.
+    assert_eq!(
+        ok(&a, &with(&[])),
+        json!({"graph": "app", "nodes": 2, "edges": 1, "located": 1,
+               "skipped_nodes": 0, "skipped_edges": 0, "prefix": "src"})
+    );
+    assert_eq!(
+        text(&a, &with(&[])),
+        "Imported graph app: nodes 2, edges 1, located 1; skipped: nodes 0, edges 0; \
+         source files under src/\n"
+    );
+    let reached = format!(
+        "{cites} fact inferred [global] The parser keeps comments\n  \
+         -cites-> ref:src/a.rs\n  \
+         -locates-> g:app:a_rs a.rs (src/a.rs)\n"
+    );
+    let path = ["memory", "graph", "path", cites.as_str(), "g:app:a_rs"];
+    assert_eq!(text(&a, &path), reached);
+
+    // None, when told so: the bare name matches no citation.
+    assert_eq!(
+        ok(&a, &with(&["--prefix", ""])),
+        json!({"graph": "app", "nodes": 2, "edges": 1, "located": 0,
+               "skipped_nodes": 0, "skipped_edges": 0})
+    );
+    assert_eq!(
+        text(&a, &with(&["--prefix", ""])),
+        "Imported graph app: nodes 2, edges 1, located 0; skipped: nodes 0, edges 0\n"
+    );
+    assert_eq!(ok(&a, &path)["found"], false);
+    // The one given, whatever is on the disk.
+    assert_eq!(ok(&a, &with(&["--prefix", "lib/"]))["prefix"], json!("lib"));
+    assert_eq!(
+        ok(&a, &["memory", "graph", "explain", "g:app:a_rs"])["nodes"][0]["source_file"],
+        "lib/a.rs"
+    );
+    let given = ok(&a, &with(&["--prefix", "src"]));
+    assert_eq!(
+        (&given["located"], &given["prefix"]),
+        (&json!(1), &json!("src"))
+    );
+    assert_eq!(text(&a, &path), reached);
+
+    // Nothing found: the files are in two directories, or in none.
+    std::fs::create_dir_all(dir.path().join("docs")).unwrap();
+    std::fs::write(dir.path().join("docs/a.rs"), "").unwrap();
+    let unsure = ok(&a, &with(&[]));
+    assert_eq!(
+        (&unsure["located"], unsure.get("prefix")),
+        (&json!(0), None)
+    );
+    graphify_out(dir.path(), &file_graph("gone/b.rs"));
+    assert_eq!(ok(&a, &with(&[])).get("prefix"), None);
+    // As written from the root: nothing was dropped.
+    graphify_out(dir.path(), &file_graph("src/a.rs"));
+    let whole = ok(&a, &with(&[]));
+    assert_eq!((&whole["located"], whole.get("prefix")), (&json!(1), None));
+    assert_eq!(text(&a, &path), reached);
+}
+
+#[test]
+fn an_import_in_a_checkout_names_files_from_its_top() {
+    let fake = Fake::start();
+    let repo = checkout();
+    // graphify ran in `svc/`, a directory of the checkout, whose code is
+    // under `svc/src/`; memories cite files from the checkout's top.
+    let service = repo.path().join("svc");
+    std::fs::create_dir_all(service.join("src")).unwrap();
+    std::fs::write(service.join("src/a.rs"), "fn parse() {}\n").unwrap();
+    graphify_out(&service, &file_graph("a.rs"));
+    let a = agent(&fake, repo.path(), "agent-a", "s-1");
+    ok(&a, &["memory", "init"]);
+    let cites = remember(
+        &a,
+        "The parser keeps comments",
+        &["--evidence", "svc/src/a.rs:3"],
+    );
+    let imported = ok(
+        &a,
+        &["memory", "graph", "import", "svc/graphify-out/graph.json"],
+    );
+    assert_eq!(
+        imported,
+        json!({"graph": "widgets", "nodes": 2, "edges": 1, "located": 1,
+               "skipped_nodes": 0, "skipped_edges": 0, "prefix": "svc/src"})
+    );
+    let path = ok(
+        &a,
+        &["memory", "graph", "path", &cites, "g:widgets:a_parse"],
+    );
+    assert_eq!(
+        ids(&path),
+        [
+            cites.as_str(),
+            "ref:svc/src/a.rs",
+            "g:widgets:a_rs",
+            "g:widgets:a_parse"
+        ]
+    );
+    // Written whole from graphify's directory: only its place in the
+    // checkout is missing.
+    graphify_out(&service, &file_graph("src/a.rs"));
+    let from_service = agent(&fake, &service, "agent-a", "s-2");
+    assert_eq!(
+        text(
+            &from_service,
+            &["memory", "graph", "import", "graphify-out/graph.json"]
+        ),
+        "Imported graph widgets: nodes 2, edges 1, located 1; skipped: nodes 0, edges 0; \
+         source files under svc/\n"
+    );
+}
+
+/// What `graph status` says of the graph `name`.
+fn graph_named(memoire: &Memoire, name: &str) -> Option<Value> {
+    ok(memoire, &["memory", "graph", "status"])["graphs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["name"] == name)
+        .cloned()
+}
+
+/// A `graph.json` of `count` nodes and one edge: more than one request
+/// carries from 1 001 nodes on.
+fn many_nodes(dir: &Path, count: usize) -> String {
+    let nodes: Vec<Value> = (0..count)
+        .map(|i| json!({"id": format!("n{i}"), "label": format!("node {i}")}))
+        .collect();
+    let links = json!([{"source": "n0", "target": "n1", "relation": "calls"}]);
+    write_json(dir, "many.json", &json!({"nodes": nodes, "links": links}))
+}
+
+#[test]
+fn a_part_that_fails_leaves_a_partial_graph_and_says_so() {
+    let (fake, dir, a) = world();
+    let file = many_nodes(dir.path(), 1_001);
+    let import = ["memory", "graph", "import", file.as_str(), "--as", "app"];
+    ok(&a, &import);
+    let whole = graph_named(&a, "app").unwrap();
+    assert_eq!(whole["nodes"], 1_001);
+
+    // The gateway is busy when the second part of two arrives.
+    let busy = json!({"error": {"code": "sqlite_busy", "classification": "transient"}});
+    let refuse_next = {
+        let fake = fake.clone();
+        move |path: &'static str| {
+            fake.answer_once(
+                "POST",
+                &format!("/v1/memoire/databases/memory/{path}"),
+                503,
+                busy,
+            );
+        }
+    };
+    if SQL_PATH {
+        // Before the first part's write, wait for the second's: the
+        // answer set aside there is the one that write gets.
+        let later = fake.clone();
+        fake.before_next_write(move || later.before_next_write(move || refuse_next("query")));
+    } else {
+        // Before the first part's write: the next import request is the
+        // second part's.
+        fake.before_next_write(move || refuse_next("memory/graph/import"));
+    }
+    let error = refused(&a, &import, 8);
+    assert_eq!(
+        (
+            &error["code"],
+            &error["classification"],
+            &error["graph"],
+            &error["part"],
+            &error["parts"],
+            &error["cause"]["code"],
+        ),
+        (
+            &json!("graph_import_partial"),
+            &json!("transient"),
+            &json!("app"),
+            &json!(2),
+            &json!(2),
+            &json!("sqlite_busy"),
+        )
+    );
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("part 2 of 2 of the import failed (")
+            && message.contains("the graph app is left partial")
+            && message.ends_with("import it again"),
+        "{message}"
+    );
+    // What the first part stored is there, and said to be unfinished.
+    let partial = graph_named(&a, "app").unwrap();
+    assert_eq!(
+        (&partial["nodes"], &partial["imported_at"]),
+        (&json!(1_000), &Value::Null)
+    );
+    assert!(
+        text(&a, &["memory", "graph", "status"])
+            .contains("graph     app: nodes 1000, edges 0, import under way\n")
+    );
+    // Importing it again makes it whole.
+    ok(&a, &import);
+    let again = graph_named(&a, "app").unwrap();
+    assert_eq!(again["nodes"], 1_001);
+    assert!(again["imported_at"].is_string());
+
+    // A first part that fails wrote nothing: the failure is its own.
+    fake.answer_once(
+        "POST",
+        if SQL_PATH {
+            "/v1/memoire/databases/memory/query"
+        } else {
+            "/v1/memoire/databases/memory/memory/graph/import"
+        },
+        503,
+        json!({"error": {"code": "sqlite_busy", "classification": "transient"}}),
+    );
+    let error = refused(&a, &import, 8);
+    assert_eq!(error["code"], "sqlite_busy");
+    assert_eq!(graph_named(&a, "app").unwrap()["nodes"], 1_001);
+}
+
+#[test]
+fn an_import_that_another_one_replaced_stops() {
+    let (fake, dir, a) = world();
+    let file = many_nodes(dir.path(), 1_001);
+    let other = agent(&fake, dir.path(), "agent-b", "s-2");
+    let small = write_json(dir.path(), "small.json", &graph_json());
+    // Between the two parts of one import, another import of the graph
+    // starts and finishes.
+    let later = fake.clone();
+    fake.before_next_write(move || {
+        later.before_next_write(move || {
+            ok(
+                &other,
+                &["memory", "graph", "import", &small, "--as", "app"],
+            );
+        });
+    });
+    let error = refused(&a, &["memory", "graph", "import", &file, "--as", "app"], 6);
+    assert_eq!(
+        (&error["code"], &error["classification"], &error["graph"]),
+        (
+            &json!("memory_graph_conflict"),
+            &json!("conflict"),
+            &json!("app")
+        )
+    );
+    // The other import's graph is whole; nothing of the first is in it.
+    let kept = graph_named(&a, "app").unwrap();
+    assert_eq!((&kept["nodes"], &kept["edges"]), (&json!(2), &json!(1)));
+    assert!(kept["imported_at"].is_string());
+}
+
+#[test]
+fn extract_kills_a_command_that_runs_past_its_timeout() {
+    let (fake, _dir, a) = world();
+    let hangs = remember(&a, "The gateway rate limiter drops bursts", &[]);
+    let started = std::time::Instant::now();
+    let run = a.run(
+        &[
+            "memory",
+            "graph",
+            "extract",
+            "--exec",
+            "sleep 60",
+            "--timeout",
+            "1",
+            "--json",
+        ],
+        "",
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    assert_eq!(run.code, 1, "{}", run.stderr);
+    assert_eq!(run.json(), json!({"annotated": 0, "failed": 1}));
+    let failures = errors(&run);
+    assert_eq!(
+        (&failures[0]["code"], &failures[0]["memory_id"]),
+        (&json!("extract_command_timeout"), &json!(hangs))
+    );
+    assert!(
+        failures[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("--timeout"),
+        "{}",
+        failures[0]
+    );
+    assert_eq!(edges(&fake, "model"), 0);
+    for bad in ["0", "3601"] {
+        let error = refused(
+            &a,
+            &[
+                "memory",
+                "graph",
+                "extract",
+                "--exec",
+                "true",
+                "--timeout",
+                bad,
+            ],
+            2,
+        );
+        assert_eq!(error["code"], "invalid_usage", "{bad}");
     }
 }

@@ -26,6 +26,31 @@ pub fn project_scope(dir: &Path) -> Option<String> {
     from_remote(text.lines().next()?)
 }
 
+/// Where `dir` is in the git checkout that contains it: its path from the
+/// checkout's top level, without the `/` it ends with, empty at the top.
+/// `None` when git is missing or `dir` is in no checkout.
+pub fn path_in_checkout(dir: &Path) -> Option<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "--show-prefix"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?;
+    Some(
+        text.lines()
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches('/')
+            .to_owned(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -61,6 +86,22 @@ mod tests {
         let sub = dir.path().join("src/deep");
         std::fs::create_dir_all(&sub).unwrap();
         assert_eq!(project_scope(&sub), expected);
+    }
+
+    #[test]
+    fn a_directory_knows_its_path_in_its_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        init(dir.path());
+        assert_eq!(path_in_checkout(dir.path()).as_deref(), Some(""));
+        let sub = dir.path().join("crates/memoire memory");
+        std::fs::create_dir_all(&sub).unwrap();
+        assert_eq!(
+            path_in_checkout(&sub).as_deref(),
+            Some("crates/memoire memory")
+        );
+        let plain = tempfile::tempdir().unwrap();
+        assert_eq!(path_in_checkout(plain.path()), None);
+        assert_eq!(path_in_checkout(&plain.path().join("missing")), None);
     }
 
     #[test]

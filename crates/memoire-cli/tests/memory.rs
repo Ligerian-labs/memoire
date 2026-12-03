@@ -844,7 +844,7 @@ fn a_writer_that_read_a_stale_rev_conflicts_and_leaves_nothing() {
     assert_eq!(
         count(
             &fake,
-            "SELECT count(*) FROM memoire_memory_events WHERE summary = 'zanzibar edit'"
+            "SELECT count(*) FROM memoire_memory_events WHERE detail = 'zanzibar edit'"
         ),
         0
     );
@@ -1524,7 +1524,7 @@ fn confirmations_count_once_per_principal_and_session() {
     assert_eq!(
         count(
             &fake,
-            "SELECT count(*) FROM memoire_memory_events WHERE verb = 'confirm' AND summary = 'confirmed rev 1'"
+            "SELECT count(*) FROM memoire_memory_events WHERE verb = 'confirm' AND detail = 'confirmed rev 1'"
         ),
         3
     );
@@ -2117,7 +2117,7 @@ fn purge_leaves_no_trace_of_the_memory() {
     let db = sqlite(&fake, "memory");
     type EventRow = (String, Option<i64>, Option<String>, Option<String>);
     let events: Vec<EventRow> = db
-        .prepare("SELECT verb, rev, scope, summary FROM memoire_memory_events WHERE memory_id = ?1")
+        .prepare("SELECT verb, rev, scope, detail FROM memoire_memory_events WHERE memory_id = ?1")
         .unwrap()
         .query_map([&leaked], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
@@ -2133,7 +2133,7 @@ fn purge_leaves_no_trace_of_the_memory() {
     // What other memories said about linking to it is cut to the link.
     let summary: String = db
         .query_row(
-            "SELECT summary FROM memoire_memory_events WHERE memory_id = ?1 AND verb = 'supersede'",
+            "SELECT detail FROM memoire_memory_events WHERE memory_id = ?1 AND verb = 'supersede'",
             [&older],
             |r| r.get(0),
         )
@@ -2902,7 +2902,7 @@ fn confirm_and_dispute_judge_only_the_text_that_was_read() {
         count(
             &fake,
             &format!(
-                "SELECT count(*) FROM memoire_memory_events WHERE memory_id = '{id}' AND summary = 'confirmed rev 1'"
+                "SELECT count(*) FROM memoire_memory_events WHERE memory_id = '{id}' AND detail = 'confirmed rev 1'"
             )
         ),
         1
@@ -4114,7 +4114,7 @@ fn a_purge_after_a_replace_clears_the_link_both_ways() {
     assert_eq!(reason_of(&old, 2), "purged");
     let summary: String = sqlite(&fake, "memory")
         .query_row(
-            "SELECT summary FROM memoire_memory_events WHERE memory_id = ?1 AND verb = 'supersede'",
+            "SELECT detail FROM memoire_memory_events WHERE memory_id = ?1 AND verb = 'supersede'",
             [&old],
             |r| r.get(0),
         )

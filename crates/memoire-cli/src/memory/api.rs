@@ -19,7 +19,7 @@ use memoire_memory::graph::{
     Annotated, GraphPath, GraphStatus, Imported, Pending, Rebuilt, StoredEdge, StoredNode, Subgraph,
 };
 use memoire_memory::history::{ExportPage, Unseen};
-use memoire_memory::model::Event;
+use memoire_memory::model::{self, Event};
 use memoire_memory::store::Cursor;
 use memoire_memory::verbs::{Recall, Remember, Revise, Shown};
 use memoire_memory::{Invalid, Labels, Refusal};
@@ -31,11 +31,18 @@ pub type Verb<T> = Result<T, memoire_memory::Error<Error>>;
 
 /// The refusal a memory route answered with `code`, its first `details`
 /// entry (path and code) and `data`; `None` when they make none. A
-/// `validation_failed` is rebuilt only when it carries `data`, which the
-/// contract gives to the one input refusal that needs the store (a `rev`
-/// past the current one); the CLI checks every other input before it
-/// sends, so any other field problem stays the API error it is.
+/// `validation_failed` is rebuilt only for the input refusals that need
+/// the store: a `rev` past the current one, to which the contract gives
+/// `data`, and an entity the memory's own text does not name. The CLI
+/// checks every other input before it sends, so any other field problem
+/// stays the API error it is.
 fn rebuild(code: &str, detail: Option<(&str, &str)>, data: &Map<String, Value>) -> Option<Refusal> {
+    if code == "validation_failed"
+        && let Some((path, "not_allowed")) = detail
+        && path.starts_with("/entities/")
+    {
+        return Some(model::invalid_field(path, "not_allowed"));
+    }
     if code == "validation_failed" && data.is_empty() {
         return None;
     }
@@ -92,12 +99,22 @@ impl Api<'_> {
     }
 
     /// `GET …/memory`, then `POST …/memory/init` unless the store is at
-    /// the gateway's version: the store's version now (the gateway's
-    /// engine's), the version it had and its id. A current store is not
-    /// written to, so a read-only key can run this.
+    /// the gateway's version with nothing left to finish: the store's
+    /// version now (the gateway's engine's), the version it had and its
+    /// id. A current store is not written to, so a read-only key can run
+    /// this; it reads the store as it is when an init is left to finish.
     pub fn init(&self) -> Verb<(i64, i64, String)> {
         let client = &self.gateway.client;
         match self.answer(client.memory_store(self.db())) {
+            // At its version, but an earlier init stopped before the end:
+            // this one finishes, when the key may write.
+            Ok(store) if store.init_pending => match self.answer(client.memory_init(self.db())) {
+                Ok(done) => Ok((done.schema_version, done.migrated_from, done.store_id)),
+                Err(memoire_memory::Error::Backend(e)) if e.code() == "unauthorized" => {
+                    Ok((store.schema_version, store.schema_version, store.store_id))
+                }
+                Err(e) => Err(e),
+            },
             Ok(store) => Ok((store.schema_version, store.schema_version, store.store_id)),
             Err(memoire_memory::Error::Refused(
                 Refusal::NotInitialized | Refusal::SchemaOlder { .. },
@@ -388,6 +405,7 @@ impl Api<'_> {
         let body = ImportRequest {
             graph: part.graph,
             reset: part.reset,
+            generation: part.generation,
             nodes: part.nodes,
             edges: part.edges,
             done: part.done,

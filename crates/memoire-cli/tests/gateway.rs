@@ -1536,12 +1536,32 @@ fn the_memory_graph_works_against_a_real_gateway() {
                 "--rev",
                 "1",
                 "--entity",
-                "Snapshot Store",
+                "database file",
                 "--link",
                 &format!("same_topic={second}@0.8"),
             ]
         ),
         json!({"id": first, "rev": 1, "edges": 2})
+    );
+    // An entity the memory's own text does not name is refused, by hand.
+    let error = failing(
+        &m,
+        &[
+            "memory",
+            "graph",
+            "annotate",
+            &first,
+            "--rev",
+            "1",
+            "--entity",
+            "Snapshot Store",
+        ],
+        2,
+    );
+    assert_eq!(error["code"], "invalid_argument");
+    assert!(
+        error["message"].as_str().unwrap().starts_with("entity 1 "),
+        "{error}"
     );
     let error = failing(
         &m,
@@ -1557,13 +1577,27 @@ fn the_memory_graph_works_against_a_real_gateway() {
             "graph",
             "extract",
             "--exec",
-            "cat > /dev/null; echo 'I read it: {\"entities\": [\"Restore\"]}'",
+            "cat > /dev/null; echo 'I read it: {\"entities\": [\"readers\", \"Nothing\"]}'",
             "--json",
         ],
         "",
     );
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert_eq!(run.json(), json!({"annotated": 2, "failed": 0}));
+    // Each memory kept the name its own text holds; the other was left
+    // out, and said.
+    let notes: Vec<Value> = run
+        .stderr
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["note"].clone())
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            json!({"code": "extract_dropped", "memory_id": second, "entities": 1, "links": 0}),
+            json!({"code": "extract_dropped", "memory_id": lonely, "entities": 1, "links": 0}),
+        ]
+    );
     assert_eq!(
         json_of(&m, &["memory", "graph", "pending"]),
         json!({"memories": []})
@@ -1602,8 +1636,9 @@ fn the_memory_graph_works_against_a_real_gateway() {
         (&done["nodes"], &done["links"]),
         (&json!(nodes.len()), &json!(links.len()))
     );
-    // Three memories, a tag, a file, two entities and both graphs' nodes.
-    assert_eq!(nodes.len(), 3 + 1 + 1 + 2 + 2 + 1_001);
+    // Three memories, a tag, a file, three entities and both graphs'
+    // nodes.
+    assert_eq!(nodes.len(), 3 + 1 + 1 + 3 + 2 + 1_001);
     let known: std::collections::HashSet<&str> =
         nodes.iter().map(|n| n["id"].as_str().unwrap()).collect();
     assert!(
@@ -1614,7 +1649,19 @@ fn the_memory_graph_works_against_a_real_gateway() {
     );
     assert!(links.iter().any(|l| l["origin"] == "model"
         && l["confidence"] == "INFERRED"
-        && l["relation"] == "same_topic"));
+        && l["relation"] == "about"));
+    // One link between two nodes: of the two between these memories, the
+    // declared one, which is the surer.
+    let between: Vec<&str> = links
+        .iter()
+        .filter(|l| {
+            [&l["source"], &l["target"]]
+                .iter()
+                .all(|end| **end == first.as_str() || **end == second.as_str())
+        })
+        .map(|l| l["relation"].as_str().unwrap())
+        .collect();
+    assert_eq!(between, ["elaborates"]);
     assert_eq!(
         json_of(&m, &["memory", "graph", "rebuild"]),
         json!({"memories": 3})

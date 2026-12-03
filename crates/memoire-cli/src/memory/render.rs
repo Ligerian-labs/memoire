@@ -736,7 +736,6 @@ mod tests {
             scope: "global".into(),
             title: "Deploys need the VPN".into(),
             body: "Connect first.".into(),
-            tags: Vec::new(),
             candidates: vec![PendingCandidate {
                 id: B.into(),
                 title: "The VPN drops at night".into(),
