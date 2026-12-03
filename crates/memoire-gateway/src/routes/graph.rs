@@ -251,7 +251,15 @@ pub async fn import(
         write_body(
             &routes,
             request,
-            &["graph", "reset", "generation", "nodes", "edges", "done"]
+            &[
+                "graph",
+                "reset",
+                "generation",
+                "scope",
+                "nodes",
+                "edges",
+                "done"
+            ]
         )
         .await
     );
@@ -259,6 +267,7 @@ pub async fn import(
         graph: body.required_text("graph"),
         reset: body.flag("reset"),
         generation: body.text("generation"),
+        scope: body.text("scope"),
         nodes: body.objects(
             "nodes",
             &[
@@ -302,6 +311,7 @@ pub async fn import(
                 graph: input.graph,
                 reset: input.reset,
                 generation: input.generation,
+                scope: input.scope,
                 nodes: input.nodes,
                 edges: input.edges,
                 done: input.done,

@@ -803,19 +803,45 @@ fn an_imported_graph_arrives_in_parts_and_is_read_in_pages() {
         (json!(0.5), Value::Null)
     );
 
-    // From the memory to the function, through the file.
+    // The memory that cites the file is located at the node that stands
+    // for it, and from there reaches the function.
+    let locates = edges.iter().find(|e| e["relation"] == "locates").unwrap();
+    assert_eq!(
+        *locates,
+        json!({"src": memory, "dst": "g:app:snapshot_rs", "relation": "locates",
+               "origin": "derived", "score": locates["score"], "confidence": null,
+               "graph": "app", "note": null})
+    );
     let (_, path) = reader.get(&format!(
         "/graph/path?from={memory}&to=g%3Aapp%3Asnapshot_restore"
     ));
     assert_eq!(path["found"], true, "{path}");
     assert_eq!(
-        each(&path["edges"], "relation"),
-        ["cites", "locates", "contains"]
+        each(&path["nodes"], "id"),
+        [&memory, "g:app:snapshot_rs", "g:app:snapshot_restore"]
     );
+    assert_eq!(each(&path["edges"], "relation"), ["locates", "contains"]);
     assert_eq!(
-        path["nodes"][3]["source_file"],
+        path["nodes"][2]["source_file"],
         "crates/gateway/src/snapshot.rs"
     );
+    let (_, near) = reader.get(&format!("/graph/explain?node={memory}"));
+    assert_eq!(
+        edges_of(&near["edges"], &memory, "derived"),
+        [
+            "cites ref:crates/gateway/src/snapshot.rs",
+            "locates g:app:snapshot_rs"
+        ]
+    );
+    // The file says what it holds, what imports it and which memories
+    // cite it.
+    let (_, file) = reader.get("/graph/explain?node=g%3Aapp%3Asnapshot_rs");
+    let mut around = each(&file["nodes"], "id");
+    assert_eq!(around.remove(0), "g:app:snapshot_rs");
+    around.sort_unstable();
+    let mut expected = vec!["g:app:lib_rs", "g:app:snapshot_restore", memory.as_str()];
+    expected.sort_unstable();
+    assert_eq!(around, expected);
     // A declared link reaches a node of the graph, and no other.
     let link = format!("/memories/{memory}/link");
     let (status, edge) = writer.post(&link, json!({"to": "g:app:lib_rs", "relation": "about"}));
@@ -890,7 +916,11 @@ fn an_imported_graph_arrives_in_parts_and_is_read_in_pages() {
             held["imported"].clone(),
             held["declared"].clone()
         ),
-        (json!([]), json!(0), json!(1))
+        (
+            json!([{"name": "app", "nodes": 0, "edges": 0, "imported_at": null}]),
+            json!(0),
+            json!(1)
+        )
     );
     // The graph again, whole in one request: the link has its node back.
     let mut whole = first.clone();
@@ -977,6 +1007,200 @@ fn an_imported_graph_arrives_in_parts_and_is_read_in_pages() {
 }
 
 #[test]
+fn a_graph_of_one_project_meets_that_projects_memories_only() {
+    let Some(db) = database() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let gateway = Gateway::start(&config(dir.path(), SETTINGS), &db);
+    let (owner, team) = setup(&gateway, "scopes@memoire.test", "scopes-team");
+    let writer = key(&gateway, &owner, &team, MEMORY);
+    let reader = key(&gateway, &owner, &team, &["memoire.memory.read"]);
+    let widget = "project:example.com/acme/widget";
+    let console = "project:example.com/acme/console";
+    // The same relative path is a different file in each repository.
+    let import = |graph: &str, scope: Option<&str>| {
+        let (status, answer) = writer.post(
+            "/graph/import",
+            json!({"graph": graph, "reset": true, "done": true, "scope": scope,
+                   "nodes": [{"id": "lib", "label": "lib.rs", "source_file": "src/lib.rs"}]}),
+        );
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(
+            (answer["nodes"].clone(), answer.get("generation")),
+            (json!(1), None),
+            "{answer}"
+        );
+        answer["located"].as_i64().unwrap()
+    };
+    assert_eq!(import("widget", Some(widget)), 0);
+    assert_eq!(import("console", Some(console)), 0);
+    let cites = |title: &str, scope: &str| {
+        writer.remember(json!({"title": title, "scope": scope, "evidence": ["src/lib.rs:7"]}))
+    };
+    let in_widget = cites("The widget's root", widget);
+    let in_console = cites("The console's root", console);
+    let elsewhere = cites("Some other root", "global");
+    let located = |id: &str| -> Vec<String> {
+        let (status, near) = reader.get(&format!("/graph/explain?node={id}"));
+        assert_eq!(status, 200, "{near}");
+        edges_of(&near["edges"], id, "derived")
+            .into_iter()
+            .filter(|edge| edge.starts_with("locates"))
+            .collect()
+    };
+    let cited_by = |node: &str| -> Vec<String> {
+        let (status, near) = reader.get(&format!("/graph/explain?node={node}"));
+        assert_eq!(status, 200, "{near}");
+        let mut memories: Vec<String> = each(&near["nodes"], "id")
+            .into_iter()
+            .filter(|id| id.starts_with("mem_"))
+            .map(str::to_owned)
+            .collect();
+        memories.sort();
+        memories
+    };
+    let sorted = |ids: &[&String]| {
+        let mut ids: Vec<String> = ids.iter().map(|id| (*id).clone()).collect();
+        ids.sort();
+        ids
+    };
+
+    // A memory is located as it is written, in its own project's graph.
+    assert_eq!(located(&in_widget), ["locates g:widget:lib"]);
+    assert_eq!(located(&in_console), ["locates g:console:lib"]);
+    assert!(located(&elsewhere).is_empty());
+    assert_eq!(cited_by("g%3Awidget%3Alib"), sorted(&[&in_widget]));
+    let (_, path) = reader.get(&format!("/graph/path?from={in_widget}&to=g%3Awidget%3Alib"));
+    assert_eq!(
+        (path["found"].clone(), each(&path["edges"], "relation")),
+        (json!(true), vec!["locates"])
+    );
+    // An import finds the memories written before it, of its scope alone.
+    assert_eq!(import("widget", Some(widget)), 1);
+    assert_eq!(located(&in_widget), ["locates g:widget:lib"]);
+    assert_eq!(located(&in_console), ["locates g:console:lib"]);
+    assert!(located(&elsewhere).is_empty());
+
+    // A graph without a scope is anyone's.
+    assert_eq!(import("shared", None), 3);
+    assert_eq!(
+        located(&in_widget),
+        ["locates g:shared:lib", "locates g:widget:lib"]
+    );
+    assert_eq!(
+        located(&in_console),
+        ["locates g:console:lib", "locates g:shared:lib"]
+    );
+    assert_eq!(located(&elsewhere), ["locates g:shared:lib"]);
+    assert_eq!(
+        cited_by("g%3Ashared%3Alib"),
+        sorted(&[&in_widget, &in_console, &elsewhere])
+    );
+    assert_eq!(cited_by("g%3Aconsole%3Alib"), sorted(&[&in_console]));
+
+    // A link declared to a cited text is located like a citation, and
+    // taking it back takes the code with it.
+    let bare = writer.remember(json!({"title": "Says nothing of files", "scope": widget}));
+    let (status, edge) = writer.post(
+        &format!("/memories/{bare}/link"),
+        json!({"to": "ref:src/lib.rs:40", "relation": "about"}),
+    );
+    assert_eq!(status, 201, "{edge}");
+    assert_eq!(
+        located(&bare),
+        ["locates g:shared:lib", "locates g:widget:lib"]
+    );
+    assert_eq!(
+        writer.post(
+            &format!("/memories/{bare}/unlink"),
+            json!({"to": "ref:src/lib.rs"})
+        ),
+        (200, json!({"removed": 1}))
+    );
+    assert!(located(&bare).is_empty());
+
+    // The store says which scope each graph is of; an import that
+    // started and holds no node yet is listed too, as under way.
+    let (status, open) = writer.post(
+        "/graph/import",
+        json!({"graph": "later", "reset": true, "scope": console}),
+    );
+    assert_eq!(status, 200, "{open}");
+    let (status, held) = reader.get("/graph");
+    assert_eq!(status, 200, "{held}");
+    let graphs = held["graphs"].as_array().unwrap();
+    assert_eq!(
+        each(&held["graphs"], "name"),
+        ["console", "later", "shared", "widget"]
+    );
+    assert_eq!(
+        graphs[1],
+        json!({"name": "later", "nodes": 0, "edges": 0, "imported_at": null, "scope": console})
+    );
+    assert_eq!(
+        (
+            graphs[0]["scope"].clone(),
+            graphs[2].get("scope"),
+            graphs[3]["scope"].clone()
+        ),
+        (json!(console), None, json!(widget))
+    );
+    assert!(
+        graphs[2]["imported_at"].is_string() && graphs[3]["imported_at"].is_string(),
+        "{held}"
+    );
+    // Three citations, and a place in each graph a memory may be found in.
+    assert_eq!(
+        (held["derived"].clone(), held["refs"].clone()),
+        (json!(8), json!(1))
+    );
+
+    // A scope belongs to the part that starts an import, and is a scope.
+    let part = |extra: Value| {
+        let mut part = json!({"graph": "later", "generation": open["generation"],
+                              "nodes": [{"id": "main", "label": "main.rs"}]});
+        for (name, value) in extra.as_object().unwrap() {
+            part[name] = value.clone();
+        }
+        part
+    };
+    for (body, why) in [
+        (part(json!({"scope": widget})), "not_allowed"),
+        (part(json!({"scope": console})), "not_allowed"),
+        (part(json!({"scope": "Bad Scope"})), "invalid"),
+        (part(json!({"scope": 7})), "invalid"),
+        (part(json!({"scope": [widget]})), "invalid"),
+        (
+            json!({"graph": "other", "reset": true, "scope": "Bad Scope"}),
+            "invalid",
+        ),
+        (
+            json!({"graph": "other", "reset": true, "scope": true}),
+            "invalid",
+        ),
+    ] {
+        assert_eq!(
+            writer.post("/graph/import", body.clone()),
+            (422, invalid(&[("/scope", why)])),
+            "{body}"
+        );
+    }
+    // Nothing of the refused parts was stored, and the import goes on.
+    assert_eq!(
+        writer.post("/graph/import", part(json!({"scope": null, "done": true}))),
+        (
+            200,
+            json!({"graph": "later", "nodes": 1, "edges": 0, "located": 0})
+        )
+    );
+    let (_, held) = reader.get("/graph");
+    assert_eq!(
+        each(&held["graphs"], "name"),
+        ["console", "later", "shared", "widget"]
+    );
+    assert_eq!(held["graphs"][1]["scope"], json!(console));
+}
+
+#[test]
 fn a_model_annotates_the_memories_it_has_not_read() {
     let Some(db) = database() else { return };
     let dir = tempfile::tempdir().unwrap();
@@ -1036,7 +1260,7 @@ fn a_model_annotates_the_memories_it_has_not_read() {
     let reading = json!({
         "rev": 1, "entities": ["Restore", "Database file", "restore"],
         "links": [{"to": b, "relation": "same_topic", "score": 0.9},
-                  {"to": c, "relation": "follows", "score": null}],
+                  {"to": c, "relation": "elaborates", "score": null}],
         "agent": "model-x", "session": "s-9",
     });
     let (status, answer) = reader.post(&annotate, reading.clone());
@@ -1051,7 +1275,7 @@ fn a_model_annotates_the_memories_it_has_not_read() {
         [
             "about ent:database-file".to_owned(),
             "about ent:restore".to_owned(),
-            format!("follows {c}"),
+            format!("elaborates {c}"),
             format!("same_topic {b}"),
         ]
     );
@@ -1068,7 +1292,7 @@ fn a_model_annotates_the_memories_it_has_not_read() {
         })
         .collect();
     assert!(scores.contains(&("same_topic", 0.9)), "{near}");
-    assert!(scores.contains(&("follows", 0.7)), "{near}");
+    assert!(scores.contains(&("elaborates", 0.7)), "{near}");
     let entity = near["nodes"]
         .as_array()
         .unwrap()
@@ -1106,6 +1330,9 @@ fn a_model_annotates_the_memories_it_has_not_read() {
     for (entities, at) in [
         (json!(["Snapshots"]), "/entities/0"),
         (json!(["Restore", "Open reader"]), "/entities/1"),
+        // Its own words, put together in another order.
+        (json!(["File database"]), "/entities/0"),
+        (json!(["Database file", "Restore file"]), "/entities/1"),
     ] {
         assert_eq!(
             writer.post(&annotate, json!({"rev": 1, "entities": entities})),
@@ -1113,10 +1340,27 @@ fn a_model_annotates_the_memories_it_has_not_read() {
             "{entities}"
         );
     }
+    // A model's link has one of the known relations, never one of its
+    // own making.
+    for (relation, why) in [("follows", "not_allowed"), ("Same topic", "invalid")] {
+        assert_eq!(
+            writer.post(
+                &annotate,
+                json!({"rev": 1, "links": [{"to": b, "relation": relation}]}),
+            ),
+            (422, invalid(&[("/links/0/relation", why)])),
+            "{relation}"
+        );
+    }
     let (_, near) = reader.get(&format!("/graph/explain?node={a}"));
     assert_eq!(
         edges_of(&near["edges"], &a, "model"),
         ["about ent:database"]
+    );
+    // A plural names what the text names in the singular.
+    assert_eq!(
+        writer.post(&annotate, json!({"rev": 1, "entities": ["Database files"]})),
+        (200, json!({"id": a, "rev": 1, "edges": 1}))
     );
 
     // A changed text is pending again, and a reading of the old one is
