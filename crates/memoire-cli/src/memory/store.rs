@@ -6,7 +6,15 @@
 use super::api::{Api, Path, Verb, no_route};
 use super::backend::{Gateway, block_on};
 use crate::error::Result;
+use memoire_api::graph::{MAX_GRAPH_PAGE, MAX_REBUILD_PAGE};
 use memoire_api::{QueryMode, StatementResult};
+use memoire_memory::graph::extract::{self, Annotate};
+use memoire_memory::graph::import::{self, Import};
+use memoire_memory::graph::walk::{self, Explain, Query};
+use memoire_memory::graph::{
+    Annotated, GraphPath, GraphStatus, Imported, LinkInput, Pending, Rebuilt, StoredEdge,
+    StoredNode, Subgraph, derive, links,
+};
 use memoire_memory::history::{self, ExportPage, Unseen};
 use memoire_memory::model::{Event, Memory};
 use memoire_memory::store::{Batch, Cursor};
@@ -69,16 +77,44 @@ impl Store {
 
     /// `init` on a database that exists: the store's version (through the
     /// API the gateway's engine's, else this CLI's), the version it had and
-    /// its id.
-    pub fn init(&self) -> Result<(i64, i64, String)> {
+    /// its id. A key that may not write is told the store as it is when
+    /// only the last step of an earlier init is left, with `pending`.
+    pub fn init(&self) -> Result<Initialized> {
         self.either(
             |api| api.init(),
             || async {
-                let from = schema::migrate(&self.gateway).await?;
-                let store_id = schema::store_id(&self.gateway).await?;
-                Ok((schema::SCHEMA_VERSION, from, store_id))
+                let from = match schema::migrate(&self.gateway).await {
+                    Ok(from) => from,
+                    Err(memoire_memory::Error::Backend(e)) if may_not_write(&e) => {
+                        return self.as_it_is(e).await;
+                    }
+                    Err(e) => return Err(e),
+                };
+                Ok(Initialized {
+                    version: schema::SCHEMA_VERSION,
+                    from,
+                    store_id: schema::store_id(&self.gateway).await?,
+                    pending: false,
+                })
             },
         )
+    }
+
+    /// The store a refused `init` leaves, over SQL: at this version with
+    /// its last step pending, which is no failure of a key that only
+    /// reads; else `refusal`, the failure it is.
+    async fn as_it_is(&self, refusal: crate::error::Error) -> Verb<Initialized> {
+        let backend = &self.gateway;
+        let version = memoire_memory::store::Store { backend }.version().await?;
+        if version != schema::SCHEMA_VERSION || !schema::init_pending(backend).await? {
+            return Err(memoire_memory::Error::Backend(refusal));
+        }
+        Ok(Initialized {
+            version,
+            from: version,
+            store_id: schema::store_id(backend).await?,
+            pending: true,
+        })
     }
 
     /// `remember`; `default_scope` is asked only when the memory gets no
@@ -263,6 +299,155 @@ impl Store {
             || history::export_page(&self.gateway, scopes, after),
         )
     }
+
+    pub fn link(&self, labels: &Labels, id: &str, input: &LinkInput) -> Result<StoredEdge> {
+        self.either(
+            |api| {
+                local(links::link(&Local, labels, id, input))?;
+                api.link(labels, id, input)
+            },
+            || links::link(&self.gateway, labels, id, input),
+        )
+    }
+
+    /// `unlink`: how many declared links went.
+    pub fn unlink(
+        &self,
+        labels: &Labels,
+        id: &str,
+        to: &str,
+        relation: Option<&str>,
+    ) -> Result<i64> {
+        self.either(
+            |api| {
+                local(links::unlink(&Local, labels, id, to, relation))?;
+                api.unlink(labels, id, to, relation)
+            },
+            || links::unlink(&self.gateway, labels, id, to, relation),
+        )
+    }
+
+    pub fn annotate(&self, labels: &Labels, args: Annotate) -> Result<Annotated> {
+        self.either(
+            |api| {
+                local(extract::annotate(&Local, labels, args.clone()))?;
+                api.annotate(labels, args.clone())
+            },
+            || extract::annotate(&self.gateway, labels, args.clone()),
+        )
+    }
+
+    pub fn pending(&self, scopes: Option<&[String]>, limit: i64) -> Result<Vec<Pending>> {
+        self.either(
+            |api| {
+                local(extract::pending(&Local, scopes, limit))?;
+                api.pending(scopes, limit)
+            },
+            || extract::pending(&self.gateway, scopes, limit),
+        )
+    }
+
+    pub fn graph_status(&self) -> Result<GraphStatus> {
+        self.either(|api| api.graph_status(), || import::status(&self.gateway))
+    }
+
+    pub fn graph_query(&self, args: Query<'_>) -> Result<Subgraph> {
+        self.either(
+            |api| {
+                local(walk::query(&Local, args))?;
+                api.graph_query(args)
+            },
+            || walk::query(&self.gateway, args),
+        )
+    }
+
+    pub fn graph_explain(&self, args: Explain<'_>) -> Result<Subgraph> {
+        self.either(
+            |api| {
+                local(walk::explain(&Local, args))?;
+                api.graph_explain(args)
+            },
+            || walk::explain(&self.gateway, args),
+        )
+    }
+
+    pub fn graph_path(&self, from: &str, to: &str, max_depth: i64) -> Result<GraphPath> {
+        self.either(
+            |api| {
+                local(walk::path(&Local, from, to, max_depth))?;
+                api.graph_path(from, to, max_depth)
+            },
+            || walk::path(&self.gateway, from, to, max_depth),
+        )
+    }
+
+    /// What the engine refuses in one part of an import before it reaches
+    /// the store, on either path: a caller checks every part of a graph
+    /// before it sends the first, which removes the graph's earlier
+    /// import.
+    pub fn check_import(&self, labels: &Labels, part: &Import) -> Result<()> {
+        let mut part = part.clone();
+        if !part.reset {
+            // The store names the import when it takes the first part;
+            // any name passes the check of the others.
+            part.generation.get_or_insert_with(|| "unsent".to_owned());
+        }
+        local(import::import(&Local, labels, part)).map_err(|e| self.gateway.error(e))
+    }
+
+    /// Stores one part of an imported graph, which [`Store::check_import`]
+    /// passed.
+    pub fn graph_import(&self, labels: &Labels, part: &Import) -> Result<Imported> {
+        self.either(
+            |api| api.graph_import(labels, part.clone()),
+            || import::import(&self.gateway, labels, part.clone()),
+        )
+    }
+
+    /// One page of the stored nodes after `after`, and where the next
+    /// starts when there may be one.
+    pub fn nodes_page(&self, after: i64) -> Result<(Vec<StoredNode>, Option<i64>)> {
+        self.either(
+            |api| api.nodes_page(after, MAX_GRAPH_PAGE),
+            || import::nodes_page(&self.gateway, after, MAX_GRAPH_PAGE),
+        )
+    }
+
+    /// One page of the stored edges after `after`.
+    pub fn edges_page(&self, after: i64) -> Result<(Vec<StoredEdge>, Option<i64>)> {
+        self.either(
+            |api| api.edges_page(after, MAX_GRAPH_PAGE),
+            || import::edges_page(&self.gateway, after, MAX_GRAPH_PAGE),
+        )
+    }
+
+    /// Computes again the derived edges of one page of memories after
+    /// `after`.
+    pub fn rebuild_page(&self, after: i64) -> Result<Rebuilt> {
+        self.either(
+            |api| api.rebuild(after),
+            || derive::rebuild(&self.gateway, after, MAX_REBUILD_PAGE),
+        )
+    }
+}
+
+/// What `init` found or made of a store.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Initialized {
+    /// The store's version now.
+    pub version: i64,
+    /// The version it had.
+    pub from: i64,
+    pub store_id: String,
+    /// Whether the derived edges of the memories written before the graph
+    /// are still to compute, by an `init` with a key that may write.
+    pub pending: bool,
+}
+
+/// Whether the gateway refused `error`'s request for lack of a
+/// permission.
+pub fn may_not_write(error: &crate::error::Error) -> bool {
+    error.code() == "unauthorized"
 }
 
 /// A backend that stops a verb at its first read: running a verb on it

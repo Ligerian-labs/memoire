@@ -422,7 +422,7 @@ pub fn append_event(
     batch.push(
         format!(
             "INSERT INTO memoire_memory_events \
-             (memory_id, verb, rev, scope, principal, agent, session, summary, created_at) \
+             (memory_id, verb, rev, scope, principal, agent, session, detail, created_at) \
              SELECT m.id, ?2, m.rev, m.scope, ?3, ?4, ?5, ?6, {NOW} \
              FROM memoire_memory_memories m WHERE m.id = ?1"
         ),
@@ -574,7 +574,7 @@ pub fn append_guarded_event(
     batch.push(
         format!(
             "INSERT INTO memoire_memory_events \
-             (memory_id, verb, rev, scope, principal, agent, session, summary, created_at) \
+             (memory_id, verb, rev, scope, principal, agent, session, detail, created_at) \
              VALUES (?1, ?2, \
                (SELECT rev FROM memoire_memory_memories WHERE id = ?1), \
                (SELECT scope FROM memoire_memory_memories WHERE id = ?1), \
@@ -648,7 +648,7 @@ pub fn purge(batch: &mut Batch, id: &str, actor: &Author) -> usize {
     let guarded = batch.push(
         format!(
             "INSERT INTO memoire_memory_events \
-             (memory_id, verb, rev, scope, principal, agent, session, summary, created_at) \
+             (memory_id, verb, rev, scope, principal, agent, session, detail, created_at) \
              VALUES (?1, 'purge', NULL, NULL, ?2, ?3, ?4, NULL, \
                (SELECT {NOW} FROM memoire_memory_memories WHERE id = ?1))"
         ),
@@ -691,9 +691,9 @@ pub fn purge(batch: &mut Batch, id: &str, actor: &Author) -> usize {
     );
     // `by <id>: <reason>` on the memory it replaced.
     batch.push(
-        "UPDATE memoire_memory_events SET summary = 'by ' || ?1 \
+        "UPDATE memoire_memory_events SET detail = 'by ' || ?1 \
          WHERE verb = 'supersede' AND memory_id <> ?1 \
-           AND substr(summary, 1, length(?1) + 4) = 'by ' || ?1 || ':'",
+           AND substr(detail, 1, length(?1) + 4) = 'by ' || ?1 || ':'",
         vec![text(id)],
     );
     batch.push(
@@ -705,6 +705,24 @@ pub fn purge(batch: &mut Batch, id: &str, actor: &Author) -> usize {
         vec![text(id)],
     );
     batch.push(STATUS_UNLINKED_SQL, vec![]);
+    // Its place in the graph: every edge from or to it, a model's reading
+    // of it, and what other memories' link events say of it, which a note
+    // may quote. The sweep then removes the tags, evidence and entities
+    // only it linked to, whose labels are its text.
+    batch.push(
+        "DELETE FROM memoire_memory_edges WHERE src = ?1 OR dst = ?1",
+        vec![text(id)],
+    );
+    batch.push(
+        "DELETE FROM memoire_memory_extractions WHERE memory_id = ?1",
+        vec![text(id)],
+    );
+    batch.push(
+        "UPDATE memoire_memory_events SET detail = NULL \
+         WHERE verb IN ('link', 'unlink') AND memory_id <> ?1 AND instr(detail, ?1) > 0",
+        vec![text(id)],
+    );
+    crate::graph::sweep(batch);
     batch.push(
         "DELETE FROM memoire_memory_memories WHERE id = ?1",
         vec![text(id)],
@@ -818,7 +836,7 @@ pub fn select_events(batch: &mut Batch, filter: &EventFilter<'_>, limit: i64) ->
     params.push(int(limit));
     batch.push(
         format!(
-            "SELECT seq, memory_id, verb, rev, scope, principal, agent, session, summary, \
+            "SELECT seq, memory_id, verb, rev, scope, principal, agent, session, detail AS summary, \
              created_at FROM memoire_memory_events WHERE {} \
              ORDER BY seq DESC LIMIT ?6",
             event_conditions()

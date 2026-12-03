@@ -51,6 +51,18 @@ pub enum Refusal {
         id: String,
         purged_at: Option<String>,
     },
+    /// `memory_node_not_found`: the graph has no node `node`.
+    NodeNotFound { node: String },
+    /// `memory_graph_conflict`: another import of `graph` started, or this
+    /// one finished, after the part's own began.
+    GraphConflict { graph: String },
+    /// `memory_graph_owned`: the store holds a graph of that name imported
+    /// for another scope (`scope`; `None` for a graph of no scope), and
+    /// the import did not ask to replace it.
+    GraphOwned {
+        graph: String,
+        scope: Option<String>,
+    },
     /// `memory_self_confirm`: the confirmer wrote the text, in the same
     /// session; `without_session` when that session is the empty one.
     SelfConfirm { id: String, without_session: bool },
@@ -138,6 +150,9 @@ impl Refusal {
             Self::NoOpenDispute { .. } => "memory_no_open_dispute",
             Self::Cycle { .. } => "memory_cycle",
             Self::NotFound { .. } => "memory_not_found",
+            Self::NodeNotFound { .. } => "memory_node_not_found",
+            Self::GraphConflict { .. } => "memory_graph_conflict",
+            Self::GraphOwned { .. } => "memory_graph_owned",
             Self::SelfConfirm { .. } => "memory_self_confirm",
             Self::SecretDetected { .. } => "memory_secret_detected",
             Self::TooLarge { .. } => "memory_too_large",
@@ -149,7 +164,7 @@ impl Refusal {
 
     pub fn class(&self) -> RefusalClass {
         match self {
-            Self::NotFound { .. } => RefusalClass::NotFound,
+            Self::NotFound { .. } | Self::NodeNotFound { .. } => RefusalClass::NotFound,
             Self::NotInitialized
             | Self::SchemaOlder { .. }
             | Self::SchemaNewer { .. }
@@ -157,7 +172,9 @@ impl Refusal {
             | Self::Duplicate { .. }
             | Self::NotCurrent { .. }
             | Self::NoOpenDispute { .. }
-            | Self::Cycle { .. } => RefusalClass::Conflict,
+            | Self::Cycle { .. }
+            | Self::GraphConflict { .. }
+            | Self::GraphOwned { .. } => RefusalClass::Conflict,
             Self::SelfConfirm { .. }
             | Self::SecretDetected { .. }
             | Self::TooLarge { .. }
@@ -204,6 +221,11 @@ impl Refusal {
                 ("superseded_by", json!(superseded_by)),
             ],
             Self::NotFound { id, .. } => vec![("id", json!(id))],
+            Self::NodeNotFound { node } => vec![("node", json!(node))],
+            Self::GraphConflict { graph } => vec![("graph", json!(graph))],
+            Self::GraphOwned { graph, scope } => {
+                vec![("graph", json!(graph)), ("scope", json!(scope))]
+            }
             Self::SecretDetected { pattern, field } => {
                 vec![("pattern", json!(pattern)), ("field", json!(field))]
             }
@@ -365,6 +387,16 @@ impl Refusal {
                 id: text("id")?,
                 purged_at: opt_text("purged_at")?,
             },
+            "memory_graph_conflict" => Self::GraphConflict {
+                graph: text("graph")?,
+            },
+            "memory_graph_owned" => Self::GraphOwned {
+                graph: text("graph")?,
+                scope: opt_text("scope")?,
+            },
+            "memory_node_not_found" => Self::NodeNotFound {
+                node: text("node")?,
+            },
             "memory_self_confirm" => Self::SelfConfirm {
                 id: text("id")?,
                 without_session: data.get("without_session")?.as_bool()?,
@@ -474,6 +506,14 @@ impl Refusal {
                 id,
                 purged_at: None,
             } => format!("no memory {id} in this store"),
+            Self::NodeNotFound { node } => format!("no node {node} in this store's graph"),
+            Self::GraphConflict { graph } => format!(
+                "another import of the graph {graph} started while this one ran; import it again from the start"
+            ),
+            Self::GraphOwned { graph, scope } => format!(
+                "the store holds a graph named {graph} imported for {}; import this one under another name with --as, or pass --replace to put it in that one's place",
+                scope.as_deref().unwrap_or("no scope")
+            ),
             Self::SelfConfirm {
                 id,
                 without_session: true,
@@ -578,6 +618,20 @@ mod tests {
             },
             Refusal::NoOpenDispute { id: id() },
             Refusal::Cycle { id: id(), by: id() },
+            Refusal::NodeNotFound {
+                node: "g:app:gone".into(),
+            },
+            Refusal::GraphConflict {
+                graph: "app".into(),
+            },
+            Refusal::GraphOwned {
+                graph: "app".into(),
+                scope: Some("project:example.com/acme/app".into()),
+            },
+            Refusal::GraphOwned {
+                graph: "app".into(),
+                scope: None,
+            },
             Refusal::NotFound {
                 id: id(),
                 purged_at: None,

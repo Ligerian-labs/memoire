@@ -101,6 +101,20 @@ MEMOIRE_SESSION=s-42 memoire memory confirm mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8 --evi
 memoire skill install --claude
 ```
 
+The store also keeps a graph over the memories. Each write links a memory
+to the files it cites, to the memories it names and to its tags. Agents add
+links of their own, and a code graph built by
+[graphify](https://github.com/safishamsi/graphify) can be imported beside
+them, so a memory that cites a file reaches that file's code. A graph query
+returns ids and titles within a token budget, never a body, and the agent
+then opens only the memories it needs.
+
+```sh
+memoire memory graph query "deploy vpn"
+memoire memory link mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8 mem_01JD0RB2C3D4E5F6G7H8J9K0M1 --relation caused_by
+memoire memory graph import graphify-out/graph.json
+```
+
 The gateway runs the memory's rules and records who wrote what, and
 `memoire keys create --memory` gives an agent a key that can use the memory
 and nothing else. [docs/memory.md](docs/memory.md) is the reference.

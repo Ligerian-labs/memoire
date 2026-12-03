@@ -322,6 +322,25 @@ pub fn guard_secrets<'a>(
     Ok(())
 }
 
+/// [`guard_secrets`] for text the store also keeps in lowercase, as the
+/// form words are searched in: a node's label, a citation. Refused when
+/// either form looks like a secret, since lowering can make one of a text
+/// that did not look like it.
+pub fn guard_labels<'a>(
+    fields: impl IntoIterator<Item = (&'static str, &'a str)>,
+) -> Result<(), Refusal> {
+    for (field, text) in fields {
+        let lower = text.to_lowercase();
+        if let Some(pattern) = crate::secrets::scan(text).or_else(|| crate::secrets::scan(&lower)) {
+            return Err(Refusal::SecretDetected {
+                pattern: pattern.to_owned(),
+                field: field.to_owned(),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// A memory with its recall score.
 #[derive(Serialize)]
 pub struct Scored<'a> {

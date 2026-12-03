@@ -173,6 +173,10 @@ pub struct StoreInfo {
     pub schema_version: i64,
     pub supported_version: i64,
     pub store_id: String,
+    /// Whether a migration left work for `init` to finish: the derived
+    /// edges of the memories written before the graph. Absent when not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub init_pending: bool,
 }
 
 /// `POST …/memory/init`.
@@ -203,6 +207,9 @@ pub struct RememberRequest {
     pub supersedes: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Links the new memory declares, written with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<crate::graph::LinkInput>,
     #[serde(flatten)]
     pub labels: Labels,
 }

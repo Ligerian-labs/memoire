@@ -1,16 +1,26 @@
 //! The memory verbs over the gateway's memory routes (docs/api.md,
-//! "Memory routes"). The gateway runs the engine; this side sends the
+//! "Memory routes" and "Memory graph routes"). The gateway runs the engine; this side sends the
 //! verb's input and turns the answer back into the engine's values, and a
 //! refusal back into the engine's [`Refusal`], so the CLI reports it as it
 //! reports one the engine made here.
 use super::backend::Gateway;
+use super::store::{Initialized, may_not_write};
 use crate::error::Error;
+use memoire_api::graph::{
+    AnnotateRequest, ImportRequest, LinkInput, LinkRequest, RebuildRequest, UnlinkRequest,
+};
 use memoire_api::memory::{
     ConfirmRequest, DisputeRequest, ForgetRequest, Labels as WireLabels, Memory, Purged,
     RememberRequest, ResolveRequest, ReviseRequest, SupersedeRequest,
 };
+use memoire_memory::graph::extract::Annotate;
+use memoire_memory::graph::import::Import;
+use memoire_memory::graph::walk::{Explain, Query};
+use memoire_memory::graph::{
+    Annotated, GraphPath, GraphStatus, Imported, Pending, Rebuilt, StoredEdge, StoredNode, Subgraph,
+};
 use memoire_memory::history::{ExportPage, Unseen};
-use memoire_memory::model::Event;
+use memoire_memory::model::{self, Event};
 use memoire_memory::store::Cursor;
 use memoire_memory::verbs::{Recall, Remember, Revise, Shown};
 use memoire_memory::{Invalid, Labels, Refusal};
@@ -22,11 +32,18 @@ pub type Verb<T> = Result<T, memoire_memory::Error<Error>>;
 
 /// The refusal a memory route answered with `code`, its first `details`
 /// entry (path and code) and `data`; `None` when they make none. A
-/// `validation_failed` is rebuilt only when it carries `data`, which the
-/// contract gives to the one input refusal that needs the store (a `rev`
-/// past the current one); the CLI checks every other input before it
-/// sends, so any other field problem stays the API error it is.
+/// `validation_failed` is rebuilt only for the input refusals that need
+/// the store: a `rev` past the current one, to which the contract gives
+/// `data`, and an entity the memory's own text does not name. The CLI
+/// checks every other input before it sends, so any other field problem
+/// stays the API error it is.
 fn rebuild(code: &str, detail: Option<(&str, &str)>, data: &Map<String, Value>) -> Option<Refusal> {
+    if code == "validation_failed"
+        && let Some((path, "not_allowed")) = detail
+        && path.starts_with("/entities/")
+    {
+        return Some(model::invalid_field(path, "not_allowed"));
+    }
     if code == "validation_failed" && data.is_empty() {
         return None;
     }
@@ -83,19 +100,40 @@ impl Api<'_> {
     }
 
     /// `GET …/memory`, then `POST …/memory/init` unless the store is at
-    /// the gateway's version: the store's version now (the gateway's
-    /// engine's), the version it had and its id. A current store is not
-    /// written to, so a read-only key can run this.
-    pub fn init(&self) -> Verb<(i64, i64, String)> {
+    /// the gateway's version with nothing left to finish: the store's
+    /// version now (the gateway's engine's), the version it had and its
+    /// id. A current store is not written to, so a read-only key can run
+    /// this; it reads the store as it is when an init is left to finish.
+    pub fn init(&self) -> Verb<Initialized> {
         let client = &self.gateway.client;
+        let made = |done: memoire_api::memory::Initialized| Initialized {
+            version: done.schema_version,
+            from: done.migrated_from,
+            store_id: done.store_id,
+            pending: false,
+        };
         match self.answer(client.memory_store(self.db())) {
-            Ok(store) => Ok((store.schema_version, store.schema_version, store.store_id)),
+            // At its version, but an earlier init stopped before the end:
+            // this one finishes, when the key may write.
+            Ok(store) => {
+                let found = |pending| Initialized {
+                    version: store.schema_version,
+                    from: store.schema_version,
+                    store_id: store.store_id.clone(),
+                    pending,
+                };
+                if !store.init_pending {
+                    return Ok(found(false));
+                }
+                match self.answer(client.memory_init(self.db())) {
+                    Ok(done) => Ok(made(done)),
+                    Err(memoire_memory::Error::Backend(e)) if may_not_write(&e) => Ok(found(true)),
+                    Err(e) => Err(e),
+                }
+            }
             Err(memoire_memory::Error::Refused(
                 Refusal::NotInitialized | Refusal::SchemaOlder { .. },
-            )) => {
-                let done = self.answer(client.memory_init(self.db()))?;
-                Ok((done.schema_version, done.migrated_from, done.store_id))
-            }
+            )) => Ok(made(self.answer(client.memory_init(self.db()))?)),
             Err(e) => Err(e),
         }
     }
@@ -118,6 +156,7 @@ impl Api<'_> {
             force: input.force,
             supersedes: input.supersedes,
             reason: input.reason,
+            links: input.links,
             labels: wire(labels),
         };
         self.answer(self.gateway.client.remember(self.db(), &body))
@@ -302,6 +341,120 @@ impl Api<'_> {
             next: page.next_after,
         })
     }
+
+    pub fn link(&self, labels: &Labels, id: &str, input: &LinkInput) -> Verb<StoredEdge> {
+        let body = LinkRequest {
+            to: input.to.clone(),
+            relation: input.relation.clone(),
+            note: input.note.clone(),
+            labels: wire(labels),
+        };
+        self.answer(self.gateway.client.link(self.db(), id, &body))
+    }
+
+    pub fn unlink(&self, labels: &Labels, id: &str, to: &str, relation: Option<&str>) -> Verb<i64> {
+        let body = UnlinkRequest {
+            to: to.to_owned(),
+            relation: relation.map(str::to_owned),
+            labels: wire(labels),
+        };
+        Ok(self
+            .answer(self.gateway.client.unlink(self.db(), id, &body))?
+            .removed)
+    }
+
+    pub fn annotate(&self, labels: &Labels, args: Annotate) -> Verb<Annotated> {
+        let body = AnnotateRequest {
+            rev: args.rev,
+            entities: args.entities,
+            links: args.links,
+            labels: wire(labels),
+        };
+        self.answer(self.gateway.client.annotate(self.db(), &args.id, &body))
+    }
+
+    pub fn pending(&self, scopes: Option<&[String]>, limit: i64) -> Verb<Vec<Pending>> {
+        let mut query = Vec::new();
+        push_all(&mut query, "scope", scopes.unwrap_or_default());
+        query.push(("limit", limit.to_string()));
+        Ok(self
+            .answer(self.gateway.client.graph_pending(self.db(), &query))?
+            .memories)
+    }
+
+    pub fn graph_status(&self) -> Verb<GraphStatus> {
+        self.answer(self.gateway.client.graph_status(self.db()))
+    }
+
+    pub fn graph_query(&self, args: Query<'_>) -> Verb<Subgraph> {
+        let mut query = vec![("query", args.query.to_owned())];
+        push_all(&mut query, "scope", args.scopes.unwrap_or_default());
+        query.push(("seeds", args.seeds.to_string()));
+        query.push(("depth", args.depth.to_string()));
+        query.push(("budget", args.budget.to_string()));
+        self.answer(self.gateway.client.graph_query(self.db(), &query))
+    }
+
+    pub fn graph_explain(&self, args: Explain<'_>) -> Verb<Subgraph> {
+        let query = [
+            ("node", args.node.to_owned()),
+            ("depth", args.depth.to_string()),
+            ("budget", args.budget.to_string()),
+        ];
+        self.answer(self.gateway.client.graph_explain(self.db(), &query))
+    }
+
+    pub fn graph_path(&self, from: &str, to: &str, max_depth: i64) -> Verb<GraphPath> {
+        let query = [
+            ("from", from.to_owned()),
+            ("to", to.to_owned()),
+            ("max_depth", max_depth.to_string()),
+        ];
+        self.answer(self.gateway.client.graph_path(self.db(), &query))
+    }
+
+    pub fn graph_import(&self, labels: &Labels, part: Import) -> Verb<Imported> {
+        let body = ImportRequest {
+            graph: part.graph,
+            reset: part.reset,
+            scope: part.scope,
+            replace: part.replace,
+            generation: part.generation,
+            nodes: part.nodes,
+            edges: part.edges,
+            done: part.done,
+            labels: wire(labels),
+        };
+        self.answer(self.gateway.client.graph_import(self.db(), &body))
+    }
+
+    pub fn nodes_page(&self, after: i64, limit: i64) -> Verb<(Vec<StoredNode>, Option<i64>)> {
+        let page = self.answer(
+            self.gateway
+                .client
+                .graph_nodes(self.db(), &page(after, limit)),
+        )?;
+        Ok((page.nodes, page.next_after))
+    }
+
+    pub fn edges_page(&self, after: i64, limit: i64) -> Verb<(Vec<StoredEdge>, Option<i64>)> {
+        let page = self.answer(
+            self.gateway
+                .client
+                .graph_edges(self.db(), &page(after, limit)),
+        )?;
+        Ok((page.edges, page.next_after))
+    }
+
+    pub fn rebuild(&self, after: i64) -> Verb<Rebuilt> {
+        let body = RebuildRequest { after: Some(after) };
+        self.answer(self.gateway.client.graph_rebuild(self.db(), &body))
+    }
+}
+
+/// The parameters of one page of the node or edge export.
+fn page(after: i64, limit: i64) -> [(&'static str, String); 2] {
+    [("after", after.to_string()), ("limit", limit.to_string())]
 }
 
 fn push_all<'a>(query: &mut Vec<(&'a str, String)>, name: &'a str, values: &[String]) {

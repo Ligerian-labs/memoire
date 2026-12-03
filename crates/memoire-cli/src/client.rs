@@ -3,7 +3,7 @@ use crate::config::Secret;
 use crate::error::{Error, Result, exit};
 use memoire_api::{
     CreateDatabase, Database, ErrorBody, ExtendDatabase, Page, QueryRequest, QueryResponse, Schema,
-    Snapshot, SqlErrorDetail, Whoami, memory,
+    Snapshot, SqlErrorDetail, Whoami, graph, memory,
 };
 use reqwest::{
     Method, StatusCode, Url,
@@ -422,6 +422,100 @@ impl Client {
         query: &[(&str, String)],
     ) -> Result<memory::ExportResponse> {
         self.memory_get(name, &["export"], query)
+    }
+
+    // The memory graph routes (docs/api.md, "Memory graph routes"), under
+    // `{name}/memory` too.
+
+    /// `POST {name}/memory/memories/{id}/link`.
+    pub fn link(
+        &self,
+        name: &str,
+        id: &str,
+        body: &graph::LinkRequest,
+    ) -> Result<graph::StoredEdge> {
+        self.memory_post(name, &["memories", id, "link"], body)
+    }
+
+    /// `POST {name}/memory/memories/{id}/unlink`.
+    pub fn unlink(
+        &self,
+        name: &str,
+        id: &str,
+        body: &graph::UnlinkRequest,
+    ) -> Result<graph::Unlinked> {
+        self.memory_post(name, &["memories", id, "unlink"], body)
+    }
+
+    /// `POST {name}/memory/memories/{id}/annotate`.
+    pub fn annotate(
+        &self,
+        name: &str,
+        id: &str,
+        body: &graph::AnnotateRequest,
+    ) -> Result<graph::Annotated> {
+        self.memory_post(name, &["memories", id, "annotate"], body)
+    }
+
+    /// `GET {name}/memory/graph`.
+    pub fn graph_status(&self, name: &str) -> Result<graph::GraphStatus> {
+        self.memory_get(name, &["graph"], &[])
+    }
+
+    /// `GET {name}/memory/graph/query`.
+    pub fn graph_query(&self, name: &str, query: &[(&str, String)]) -> Result<graph::Subgraph> {
+        self.memory_get(name, &["graph", "query"], query)
+    }
+
+    /// `GET {name}/memory/graph/explain`.
+    pub fn graph_explain(&self, name: &str, query: &[(&str, String)]) -> Result<graph::Subgraph> {
+        self.memory_get(name, &["graph", "explain"], query)
+    }
+
+    /// `GET {name}/memory/graph/path`.
+    pub fn graph_path(&self, name: &str, query: &[(&str, String)]) -> Result<graph::GraphPath> {
+        self.memory_get(name, &["graph", "path"], query)
+    }
+
+    /// `POST {name}/memory/graph/import`.
+    pub fn graph_import(&self, name: &str, body: &graph::ImportRequest) -> Result<graph::Imported> {
+        self.memory_post(name, &["graph", "import"], body)
+    }
+
+    /// `GET {name}/memory/graph/nodes`.
+    pub fn graph_nodes(
+        &self,
+        name: &str,
+        query: &[(&str, String)],
+    ) -> Result<graph::NodesResponse> {
+        self.memory_get(name, &["graph", "nodes"], query)
+    }
+
+    /// `GET {name}/memory/graph/edges`.
+    pub fn graph_edges(
+        &self,
+        name: &str,
+        query: &[(&str, String)],
+    ) -> Result<graph::EdgesResponse> {
+        self.memory_get(name, &["graph", "edges"], query)
+    }
+
+    /// `POST {name}/memory/graph/rebuild`.
+    pub fn graph_rebuild(
+        &self,
+        name: &str,
+        body: &graph::RebuildRequest,
+    ) -> Result<graph::Rebuilt> {
+        self.memory_post(name, &["graph", "rebuild"], body)
+    }
+
+    /// `GET {name}/memory/graph/pending`.
+    pub fn graph_pending(
+        &self,
+        name: &str,
+        query: &[(&str, String)],
+    ) -> Result<graph::PendingResponse> {
+        self.memory_get(name, &["graph", "pending"], query)
     }
 
     // Identity's routes (docs/api.md, "Identity routes the clients use").

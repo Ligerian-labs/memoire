@@ -5,7 +5,7 @@ use crate::client::Client;
 use crate::error::{Error, Result, exit};
 use memoire_api::{QueryMode, QueryRequest, StatementResult};
 use memoire_memory::store::Batch;
-use memoire_memory::{Backend, BackendError, Refusal, RefusalClass, SqlFailure};
+use memoire_memory::{Backend, BackendError, Invalid, Refusal, RefusalClass, SqlFailure};
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
@@ -99,6 +99,14 @@ impl Gateway {
             } if candidates.is_empty() => format!(
                 "a memory in {scope} has a similar title; pass --force to record this one too"
             ),
+            // The one field only the store can refuse: `/entities/N`.
+            Refusal::InvalidArgument(Invalid::Field {
+                ref pointer,
+                code: "not_allowed",
+            }) if pointer.starts_with("/entities/") => format!(
+                "entity {} is not named by the memory's title or body; an entity is something the memory itself says",
+                entity_number(pointer)
+            ),
             _ => refusal.message(),
         };
         Error::Local {
@@ -108,6 +116,15 @@ impl Gateway {
             extra: refusal.data(),
         }
     }
+}
+
+/// Which `--entity` the pointer `/entities/N` is, counted from 1 as a
+/// person counts them.
+fn entity_number(pointer: &str) -> String {
+    let index = pointer.trim_start_matches("/entities/");
+    index
+        .parse::<usize>()
+        .map_or_else(|_| index.to_owned(), |i| (i + 1).to_string())
 }
 
 impl BackendError for Error {

@@ -302,6 +302,12 @@ mod tests {
             module
                 .errors()
                 .iter()
+                .any(|c| c.code == "memory_node_not_found" && c.status == 404)
+        );
+        assert!(
+            module
+                .errors()
+                .iter()
                 .any(|c| c.code == "database_exists" && c.status == 409)
         );
     }

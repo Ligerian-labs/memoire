@@ -14,3 +14,7 @@ serde.workspace = true
 serde_json.workspace = true
 # Memory ids: the version tempfile already links.
 getrandom = { version = "0.4.3", default-features = false }
+
+[dev-dependencies]
+# The graph's SQL runs against a real SQLite in tests/graph.rs.
+rusqlite.workspace = true

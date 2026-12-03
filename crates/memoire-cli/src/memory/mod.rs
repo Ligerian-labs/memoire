@@ -8,10 +8,14 @@
 //! verbs' input (a body from a file or standard input, the default scope
 //! from the git checkout), creates the database for `init`, keeps the
 //! `log --unseen` cursors, writes the export file and prints what the
-//! verbs return.
+//! verbs return. The graph over the memories is [`graph`]'s.
 pub mod api;
 pub mod backend;
 pub mod cursor;
+pub mod extract;
+pub mod graph;
+pub mod graph_json;
+pub mod graphify;
 pub mod render;
 pub mod scope;
 pub mod store;
@@ -24,6 +28,7 @@ use backend::Gateway;
 use cursor::{Cursors, FIRST_LOOK_SECONDS};
 use memoire_api::{CreateDatabase, DatabaseKind, DatabaseState};
 use memoire_memory::Labels;
+use memoire_memory::graph::LinkInput;
 use memoire_memory::model::{self, Event, Memory, Scored};
 use memoire_memory::verbs::{Recall, Remember, Revise};
 use serde_json::json;
@@ -78,6 +83,7 @@ pub fn run(out: &Out, env: &Env, args: MemoryArgs) -> Result<()> {
                 force: args.force,
                 supersedes: args.supersedes,
                 reason: args.reason,
+                links: args.links,
             };
             let memory = store.remember(labels, input, project_scope)?;
             print_memory(&ctx, &memory)
@@ -142,6 +148,29 @@ pub fn run(out: &Out, env: &Env, args: MemoryArgs) -> Result<()> {
         }
         MemoryCommand::Log(args) => log(&ctx, &args),
         MemoryCommand::Export { scopes, output } => export(&ctx, &scopes, &output),
+        MemoryCommand::Link {
+            id,
+            to,
+            relation,
+            note,
+        } => {
+            let edge = store.link(labels, &id, &LinkInput { to, relation, note })?;
+            if ctx.out.json {
+                return ctx.out.json(&edge);
+            }
+            ctx.out.line(&render::linked(&edge))
+        }
+        MemoryCommand::Unlink { id, to, relation } => {
+            let removed = store.unlink(labels, &id, &to, relation.as_deref())?;
+            if ctx.out.json {
+                return ctx.out.json(&json!({"removed": removed}));
+            }
+            ctx.out.line(&format!(
+                "Removed {removed} link{}",
+                if removed == 1 { "" } else { "s" }
+            ))
+        }
+        MemoryCommand::Graph(command) => graph::run(&ctx, command),
     }
 }
 
@@ -192,7 +221,7 @@ fn init(ctx: &Context<'_>, args: &MemoryInitArgs) -> Result<()> {
             crate::output::kind(database)
         ));
     }
-    let (schema_version, migrated_from, store_id) = ctx.store.init().map_err(|e| match e {
+    let found = ctx.store.init().map_err(|e| match e {
         e if database.is_none() && e.code() == "database_not_found" => Error::local(
             "database_not_found",
             exit::NOT_FOUND,
@@ -203,44 +232,51 @@ fn init(ctx: &Context<'_>, args: &MemoryInitArgs) -> Result<()> {
         .with("status", 404),
         e => e,
     })?;
+    if found.pending {
+        ctx.out.note(
+            "note: the links of the memories written before the graph are not all computed yet; run `memoire memory init` with a key that may write",
+        );
+    }
     if ctx.out.json {
-        return ctx.out.json(&json!({
+        let mut value = json!({
             "database": database,
             "created": created,
-            "schema_version": schema_version,
-            "migrated_from": migrated_from,
-            "store_id": store_id,
-        }));
+            "schema_version": found.version,
+            "migrated_from": found.from,
+            "store_id": found.store_id,
+        });
+        if found.pending {
+            value["init_pending"] = json!(true);
+        }
+        return ctx.out.json(&value);
     }
-    ctx.out.line(&render::init(
-        database.as_ref(),
-        created,
-        schema_version,
-        migrated_from,
-        &store_id,
-    ))
+    ctx.out
+        .line(&render::init(database.as_ref(), created, &found))
 }
 
 /// The body from `--body`, `--body-file FILE` or `--body-file -`.
 fn read_body(body: Option<String>, file: Option<&Path>) -> Result<Option<String>> {
-    let Some(path) = file else {
-        return Ok(body);
-    };
+    match file {
+        Some(path) => read_text(path).map(Some),
+        None => Ok(body),
+    }
+}
+
+/// The text of `path`; of standard input for `-`.
+pub(crate) fn read_text(path: &Path) -> Result<String> {
     if path == Path::new("-") {
         let mut text = String::new();
         std::io::stdin().read_to_string(&mut text).map_err(|e| {
             Error::local("missing_input", exit::USAGE, format!("standard input: {e}"))
         })?;
-        return Ok(Some(text));
+        return Ok(text);
     }
-    std::fs::read_to_string(path)
-        .map(Some)
-        .map_err(|e| io_error(path, &e))
+    std::fs::read_to_string(path).map_err(|e| io_error(path, &e))
 }
 
 /// The scope a memory gets without `--scope`: the git checkout's project
 /// scope, else `global`.
-fn project_scope() -> Option<String> {
+pub(crate) fn project_scope() -> Option<String> {
     let dir: PathBuf = std::env::current_dir().ok()?;
     scope::project_scope(&dir)
 }
@@ -273,17 +309,28 @@ fn show(ctx: &Context<'_>, id: &str, history: bool) -> Result<()> {
     ))
 }
 
-/// `recall`.
-fn recall(ctx: &Context<'_>, args: &RecallArgs) -> Result<()> {
-    let scopes = if args.all_scopes {
+/// The scopes a search reads: every one (`None`) with `--all-scopes`, else
+/// those given, else the project's and `global`.
+pub(crate) fn searched_scopes(given: &[String], all: bool) -> Option<Vec<String>> {
+    if all {
         None
-    } else if !args.scopes.is_empty() {
-        Some(args.scopes.clone())
+    } else if !given.is_empty() {
+        Some(given.to_vec())
     } else {
         let mut scopes: Vec<String> = project_scope().into_iter().collect();
         scopes.push(model::GLOBAL_SCOPE.to_owned());
         Some(scopes)
-    };
+    }
+}
+
+/// The scopes searched, for a note.
+pub(crate) fn scopes_text(scopes: Option<&[String]>) -> String {
+    scopes.map_or_else(|| "every scope".to_owned(), |s| s.join(", "))
+}
+
+/// `recall`.
+fn recall(ctx: &Context<'_>, args: &RecallArgs) -> Result<()> {
+    let scopes = searched_scopes(&args.scopes, args.all_scopes);
     let memories = ctx.store.recall(Recall {
         query: args.query.as_deref(),
         scopes: scopes.as_deref(),
@@ -304,9 +351,7 @@ fn recall(ctx: &Context<'_>, args: &RecallArgs) -> Result<()> {
             "db": ctx.store.gateway.db, "query": args.query, "scopes": scopes, "memories": memories,
         }));
     }
-    let searched = scopes
-        .as_ref()
-        .map_or_else(|| "every scope".to_owned(), |s| s.join(", "));
+    let searched = scopes_text(scopes.as_deref());
     if memories.is_empty() {
         ctx.out.note(&format!("No memories in {searched}."));
         return Ok(());
@@ -384,16 +429,28 @@ fn unseen(
     cursors.advance(&key, unseen.cursor())
 }
 
+/// A private temporary file beside `path`, to write an export into.
+pub(crate) fn export_file(path: &Path) -> Result<tempfile::NamedTempFile> {
+    let dir = match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
+    };
+    tempfile::NamedTempFile::new_in(dir).map_err(|e| io_error(dir, &e))
+}
+
+/// Renames a complete export over `path`.
+pub(crate) fn keep_export(file: tempfile::NamedTempFile, path: &Path) -> Result<()> {
+    file.as_file().sync_all().map_err(|e| io_error(path, &e))?;
+    file.persist(path).map_err(|e| io_error(path, &e.error))?;
+    Ok(())
+}
+
 /// `export`: JSON Lines, one memory object per line, in `seq` order,
 /// every status but `forgotten`. Written to a private temporary file
 /// beside the target and renamed over it once complete.
 fn export(ctx: &Context<'_>, scopes: &[String], path: &Path) -> Result<()> {
     let scopes = (!scopes.is_empty()).then_some(scopes);
-    let dir = match path.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir,
-        _ => Path::new("."),
-    };
-    let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|e| io_error(dir, &e))?;
+    let mut file = export_file(path)?;
     let mut count = 0;
     let mut after = 0;
     loop {
@@ -411,8 +468,7 @@ fn export(ctx: &Context<'_>, scopes: &[String], path: &Path) -> Result<()> {
             None => break,
         }
     }
-    file.as_file().sync_all().map_err(|e| io_error(path, &e))?;
-    file.persist(path).map_err(|e| io_error(path, &e.error))?;
+    keep_export(file, path)?;
     if ctx.out.json {
         return ctx
             .out

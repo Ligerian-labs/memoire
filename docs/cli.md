@@ -60,7 +60,7 @@ as well.
 | `snapshots restore DB SNAPSHOT_ID` | Restore one, after a `pre_restore` snapshot of the current contents |
 | `keys create --name MACHINE [--team org_…] [--expires 90d] [--read-only] [--memory]` | Create a machine and an API key for it |
 | `memory init [--burstable [--ttl 24h] \| --persistent]` | Create a memory store's database and tables; persistent is the default |
-| `memory remember --title TITLE [--body BODY \| --body-file FILE] [--kind KIND] [--scope SCOPE] [--tag TAG]... [--evidence TEXT]... [--force] [--supersedes OLD_ID --reason REASON]` | Record a memory; with `--supersedes`, it replaces `OLD_ID` in the same write |
+| `memory remember --title TITLE [--body BODY \| --body-file FILE] [--kind KIND] [--scope SCOPE] [--tag TAG]... [--evidence TEXT]... [--force] [--supersedes OLD_ID --reason REASON] [--link RELATION=TO]...` | Record a memory; with `--supersedes`, it replaces `OLD_ID` in the same write; each `--link` declares a link from it |
 | `memory recall [QUERY] [--scope SCOPE... \| --all-scopes] [--kind KIND]... [--tag TAG]... [--status STATUS]... [--limit 10]` | Search memories, best first; without QUERY, the newest |
 | `memory show ID [--history]` | Show a memory, its confirmations and disputes |
 | `memory revise ID --reason REASON [--title TITLE] [--body BODY] [--tag TAG \| --add-tag TAG]...` | Write a new revision; only the given fields change |
@@ -71,6 +71,19 @@ as well.
 | `memory forget ID --reason REASON [--purge]` | Leave a tombstone, or erase the memory and its history |
 | `memory log [--since 24h \| --unseen [--reader NAME]] [--scope SCOPE]... [--limit 50]` | List the store's events, newest first; `--unseen`: those this session or reader has not seen |
 | `memory export [--scope SCOPE]... -o FILE` | Write the memories as JSON Lines |
+| `memory link ID TO --relation RELATION [--note TEXT]` | Declare a link from a memory to another memory or to a node of the graph |
+| `memory unlink ID TO [--relation RELATION]` | Remove the links declared from a memory to `TO` |
+| `memory graph status` | Show what the graph holds: nodes, edges by origin and imported graphs |
+| `memory graph query QUERY [--scope SCOPE... \| --all-scopes] [--seeds 5] [--depth 2] [--budget 2000]` | Read what surrounds the memories and nodes that match `QUERY`: ids and titles within a token budget, never a body |
+| `memory graph explain NODE [--depth 1] [--budget 2000]` | Read one node and what it links to |
+| `memory graph path FROM TO [--max-depth 6]` | Find the fewest hops from one node to another |
+| `memory graph import FILE [--as NAME] [--prefix PATH] [--scope SCOPE \| --any-scope] [--replace]` | Load a graphify `graph.json` beside the memories, in place of the graph of that name, for the memories of the checkout's project scope, of `SCOPE` or of every scope; `--prefix` puts a directory before every file of the graph; `--replace` takes the name over from a graph of another scope, with the links declared to its nodes deleted |
+| `memory graph remove NAME` | Remove an imported graph and the links to it |
+| `memory graph export [--scope SCOPE]... -o FILE` | Write the memories and the graph as a graphify `graph.json` |
+| `memory graph rebuild` | Compute again the edges that every memory's own fields give |
+| `memory graph pending [--scope SCOPE]... [--limit 10]` | List the memories no model has read at their current text |
+| `memory graph annotate ID --rev N [--entity NAME]... [--link RELATION=MEM_ID[@SCORE]]... [--file FILE]` | Record what a model read in a memory, in place of any earlier reading |
+| `memory graph extract --exec CMD [--limit 10] [--scope SCOPE]... [--timeout 120]` | Run a command on each pending memory and record the JSON it prints |
 | `skill install --claude \| --codex \| --dir PATH [--force]` | Install the memoire skill for coding agents |
 
 Durations are a whole number and a unit: `90s`, `30m`, `24h`, `7d`.
@@ -154,6 +167,44 @@ memoire memory remember --title "Widgets deploys need the VPN" --evidence "make 
 memoire memory recall "deploy vpn" --json
 ```
 
+The store also keeps a graph over the memories: the files and memories
+each one cites, its tags, the links agents declare with `memory link`, what
+a model said a memory is about, and a code graph loaded with
+`memory graph import`. `memory graph query` reads what surrounds a question
+as ids and titles within a token budget, so an agent runs `memory show`
+only on the memories it needs. A node is a memory id, `tag:<tag>`,
+`ref:<text>`, `ent:<slug>` or `g:<graph>:<id>`. `graph explain` and
+`graph path` also take words of a node's label in its place.
+[memory.md](memory.md#the-graph) describes the graph.
+
+```sh
+memoire memory graph query "deploy vpn" --json
+memoire memory graph explain mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8 --json
+memoire memory link mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8 mem_01JD0RB2C3D4E5F6G7H8J9K0M1 --relation caused_by
+memoire memory graph import graphify-out/graph.json
+```
+
+`memory graph extract` runs `CMD` through `sh -c`, once per pending memory,
+with a prompt on standard input, and stores the JSON object the command
+prints. `MEMOIRE_EXTRACT_CMD` gives the command when `--exec` is absent.
+memoire calls no model and holds no model key. A command that has not
+answered after `--timeout` seconds, 120 by default, is ended with its
+whole process group. A memory
+that fails is reported and the run goes on; the command then exits 1 with
+`extract_failed`.
+
+`memory graph import` sends a graph in parts under one generation. When
+another import of the same name starts meanwhile, it exits 6 with
+`memory_graph_conflict`: run the import again. When the store holds a
+graph of that name for another scope, it exits 6 with `memory_graph_owned`:
+pass `--as NAME`, or `--replace` to take the name over. `--replace` also
+deletes the links that memories declared to the nodes of the graph it
+replaces.
+
+```sh
+memoire memory graph extract --exec "claude -p --model haiku" --limit 20
+```
+
 `skill install` writes the skill that teaches an agent these commands. It
 needs no login.
 
@@ -177,8 +228,10 @@ the gateway sends in the `Memoire-Sql-Message` header.
 The CLI's own failures use the same envelope, with codes such as
 `not_logged_in`, `connection_failed`, `timeout` and `invalid_param`.
 The memory commands add codes such as `memory_conflict`,
-`memory_duplicate`, `memory_not_initialized`, `memory_self_confirm`,
-`memory_secret_detected` and `memory_too_large`, some with extra members;
+`memory_duplicate`, `memory_not_initialized`, `memory_node_not_found`,
+`memory_graph_conflict`, `memory_graph_owned`,
+`memory_self_confirm`, `memory_secret_detected` and `memory_too_large`, some
+with extra members;
 [memory.md](memory.md#errors) lists them all.
 
 The exit code gives the class of the failure and never changes:
