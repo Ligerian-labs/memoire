@@ -1703,6 +1703,7 @@ mod memory {
                         graph: input.graph,
                         reset: input.reset,
                         scope: input.scope,
+                        replace: input.replace,
                         generation: input.generation,
                         nodes: input.nodes,
                         edges: input.edges,

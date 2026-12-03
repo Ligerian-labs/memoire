@@ -118,7 +118,7 @@ Prefer improving an existing memory over adding a near-duplicate.
 
 ## Maintain the graph
 
-- When the repository has a graphify graph, run `memoire memory graph import graphify-out/graph.json --json` each time you rebuild it. It replaces the earlier import of the same name (the repository's name, or `--as NAME`) and links this project's memories that cite a file to that file's code (`--any-scope` links the memories of every scope). Links you declared to code the new graph no longer holds are removed. If it reports `located` 0 although memories cite the repository's files, the graph's file paths lack a leading directory: pass it with `--prefix DIR`. Exit 6 `memory_graph_conflict` means another agent started an import of the same graph: run yours again.
+- When the repository has a graphify graph, run `memoire memory graph import graphify-out/graph.json --json` each time you rebuild it. It replaces the earlier import of the same name (the repository's name, or `--as NAME`) and links this project's memories that cite a file to that file's code. Only memories of the project's scope reach the code: one written as `global` or `org:…` that cites a file of the repository gets no `locates` link. So cite files from memories of the project's scope, or import with `--any-scope` when the store serves one repository. Links you declared to code the new graph no longer holds are removed. If it reports `located` 0 although memories cite the repository's files, the graph's file paths lack a leading directory: pass it with `--prefix DIR`. Exit 6 `memory_graph_conflict` means another agent started an import of the same graph: run yours again.
 - When `memoire memory graph status --json` shows a backlog under `pending`, run `memoire memory graph extract --exec "claude -p --model haiku" --limit 20 --json` with a cheap model's command line (`codex exec` works too, and `MEMOIRE_EXTRACT_CMD` sets a default). It has that model name what each pending memory is about and relate it to others. memoire itself calls no model, and kills a command that has not answered after `--timeout` seconds (120 by default). It exits 1 `extract_failed` when some memories failed; run it again later for those.
 
 ## Share
@@ -164,5 +164,6 @@ Errors go to standard error as `{"error": {"code": "...", "message": "...", ...}
 | 5 | `memory_not_found` | Wrong id, or the memory was purged. |
 | 5 | `memory_node_not_found` | The graph has no such node, or no label holds your words. Check the id or try other words. |
 | 6 | `memory_graph_conflict` | Another import of that graph started while yours ran. Run `graph import` again. |
+| 6 | `memory_graph_owned` | The store holds a graph of that name for another scope (`scope`). Import yours under another name with `--as NAME`. Pass `--replace` only when the user wants that graph gone. |
 | 4 | `unauthorized` | The key lacks the permission. A read-only key can recall, show, log, export and read the graph but not write; a memory-only key can use `memoire memory` and nothing else. Tell the user what you would have done. |
 | 8 | any | The store is busy or unreachable. Try again later. |

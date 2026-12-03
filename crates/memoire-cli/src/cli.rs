@@ -398,6 +398,11 @@ pub enum GraphCommand {
         /// linked to its files.
         #[arg(long)]
         any_scope: bool,
+        /// Take the name over from a graph imported for another scope,
+        /// which is refused otherwise: links declared to that graph's
+        /// nodes would land in this one.
+        #[arg(long)]
+        replace: bool,
     },
     /// Remove an imported graph and the links to it.
     Remove {
@@ -1374,6 +1379,7 @@ mod tests {
             prefix,
             scope,
             any_scope,
+            replace,
         } = graph(&["import", "graphify-out/graph.json"]).unwrap()
         else {
             panic!("import");
@@ -1382,7 +1388,13 @@ mod tests {
             (file, name, prefix),
             (PathBuf::from("graphify-out/graph.json"), None, None)
         );
-        assert_eq!((scope, any_scope), (None, false));
+        assert_eq!((scope, any_scope, replace), (None, false, false));
+        let GraphCommand::Import { replace, .. } =
+            graph(&["import", "graph.json", "--replace"]).unwrap()
+        else {
+            panic!("import");
+        };
+        assert!(replace);
         let GraphCommand::Import {
             scope, any_scope, ..
         } = graph(&["import", "graph.json", "--scope", "org:acme"]).unwrap()

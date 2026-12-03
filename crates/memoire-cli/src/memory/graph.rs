@@ -58,6 +58,7 @@ pub fn run(ctx: &Context<'_>, command: GraphCommand) -> Result<()> {
             prefix,
             scope,
             any_scope,
+            replace,
         } => {
             // The scope `remember` writes to by default, when none is said.
             let scope = match (scope, any_scope) {
@@ -65,7 +66,7 @@ pub fn run(ctx: &Context<'_>, command: GraphCommand) -> Result<()> {
                 (None, true) => None,
                 (None, false) => super::project_scope(),
             };
-            import(ctx, &file, name, prefix, scope)
+            import(ctx, &file, name, prefix, scope, replace)
         }
         GraphCommand::Remove { name } => remove(ctx, name),
         GraphCommand::Export { scopes, output } => export(ctx, &scopes, &output),
@@ -175,6 +176,7 @@ fn import(
     name: Option<String>,
     prefix: Option<String>,
     scope: Option<String>,
+    replace: bool,
 ) -> Result<()> {
     let name = match name {
         Some(name) => name,
@@ -198,8 +200,10 @@ fn import(
     }
     let (skipped_nodes, skipped_edges) = (graph.skipped_nodes, graph.skipped_edges);
     let mut parts = graphify::parts(&name, graph.nodes, graph.edges);
-    // A graph's scope is its import's, said when it starts.
+    // A graph's scope is its import's, said when it starts, as whether it
+    // may take the name from a graph of another scope.
     parts[0].scope = scope.clone();
+    parts[0].replace = replace;
     for part in &parts {
         ctx.store.check_import(&ctx.labels, part)?;
     }
@@ -248,11 +252,13 @@ fn import(
 }
 
 /// `graph remove`: an import of nothing in the graph's place, whole at
-/// once, so the links memories had to its nodes go with it.
+/// once, so the links memories had to its nodes go with it; whatever
+/// scope the graph was imported for.
 fn remove(ctx: &Context<'_>, name: String) -> Result<()> {
     let part = Import {
         graph: name,
         reset: true,
+        replace: true,
         done: true,
         ..Import::default()
     };

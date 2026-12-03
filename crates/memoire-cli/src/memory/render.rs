@@ -557,7 +557,7 @@ mod tests {
             ],
             edges: vec![
                 edge(A, "cites", &cited),
-                edge(&cited, "locates", "g:app:snapshot_restore"),
+                edge(A, "locates", "g:app:snapshot_restore"),
                 Edge {
                     origin: Origin::Declared,
                     note: Some("measured on the staging gateway".into()),
@@ -579,7 +579,7 @@ mod tests {
                  6  tag:backup\n\
                  7  {B} pitfall confirmed Restores wait for readers\n\
                  1 -cites-> 2\n\
-                 2 -locates-> 3\n\
+                 1 -locates-> 3\n\
                  7 -depends_on-> 1  # measured on the staging gateway\n\
                  1 -about-> ent:gone"
             )

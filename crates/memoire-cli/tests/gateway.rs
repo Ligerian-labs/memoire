@@ -1723,6 +1723,27 @@ fn the_memory_graph_works_against_a_real_gateway() {
         assert_eq!(scopes, [&Value::Null, &Value::Null, &json!("client:acme")]);
     }
 
+    // The name is that scope's graph's: an import for no scope does not
+    // take it, on either path, unless told to.
+    let unscoped = ["memory", "graph", "import", graph, "--as", "scoped"];
+    for path in [&m, &a_sql] {
+        let error = failing(path, &unscoped, 6);
+        assert_eq!(
+            (&error["code"], &error["graph"], &error["scope"]),
+            (
+                &json!("memory_graph_owned"),
+                &json!("scoped"),
+                &json!("client:acme")
+            )
+        );
+    }
+    let mut replace = unscoped.to_vec();
+    replace.push("--replace");
+    assert_eq!(json_of(&m, &replace).get("scope"), None);
+    let mut scoped_again = unscoped.to_vec();
+    scoped_again.extend_from_slice(&["--scope", "client:acme", "--replace"]);
+    json_of(&a_sql, &scoped_again);
+
     // Removing the graphs takes the links to them.
     assert_eq!(
         json_of(&m, &["memory", "graph", "remove", "app"]),

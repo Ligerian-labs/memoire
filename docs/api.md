@@ -147,6 +147,7 @@ memoire's codes:
 | `memory_no_open_dispute` | 409 | `resolve` on a memory without an open dispute |
 | `memory_cycle` | 409 | A `supersede` that would close a cycle |
 | `memory_graph_conflict` | 409 | A part of a graph import whose import another `reset` replaced, or that already finished with `done` |
+| `memory_graph_owned` | 409 | A `reset` of a graph name that the store holds under another scope, without `replace` |
 | `database_expired` | 410 | Query, schema, rows, export, import, extend, snapshots or a memory route on an expired database |
 | `database_too_large` | 413 | A write or import would pass the 1 GiB file limit |
 | `database_limit` | 422 | Create when the team already has 50 active databases |
@@ -586,6 +587,7 @@ The memory routes return memories in this shape, the CLI's `--json` shape
 | `memory_not_found` | `id`; `purged_at` when it was purged |
 | `memory_node_not_found` | `node`: the node id, or the words that matched no label |
 | `memory_graph_conflict` | `graph`: the name of the graph |
+| `memory_graph_owned` | `graph`, and `scope`: the scope of the graph that holds the name, `null` when it has none |
 | `memory_self_confirm` | `id`, `without_session` (the author's session is `""`) |
 | `memory_secret_detected` | `field`, `pattern`; the text is never echoed |
 | `memory_too_large` | `field`, `limit`, `size` |
@@ -858,7 +860,8 @@ Write. Declares an edge from memory `{id}`.
 store and not forgotten, and a `g:` node must be in the store. A `tag:`,
 `ref:` or `ent:` node is created when it is missing, labelled by its id
 without the prefix, and a link to a `ref:` node gives the memory its
-`locates` edges to the imported files that text names, in the same write. A
+`locates` edges to the imported files that text names, in the same write,
+whatever the link's `relation` is. A
 `ref:` id is cut as a citation is: `ref:src/a.rs:12` is stored, and
 answered, as `ref:src/a.rs`. `relation` is required. `note` is optional: one
 line, trimmed, 1 to 240 characters. The same `{id}`, `to` and `relation`
@@ -966,7 +969,8 @@ Read. Query: `query` (required, plain words as for recall), `scope`
 in the scopes, then half as many nodes, at least one, whose labels hold the
 most of the words. A tag, evidence or entity node is such a seed only while
 an `inferred`, `confirmed` or `disputed` memory of the scopes links to it;
-an imported node always may be. A label that is the text itself, whatever
+an imported node may be when its graph has no scope or one of the scopes
+asked for, and always without `scope`. A label that is the text itself, whatever
 its length and its case (folded by Unicode's rules), comes before one that
 only holds its words; for those the search uses the eight longest words of
 the text, of three characters or more. The traversal follows
@@ -1039,7 +1043,10 @@ tag and never passes through one. Answers `200`:
 ```
 
 `nodes` go from `from` to `to`, `depth` counting the hops, and `edges` holds
-the edge of each hop in order, each in its stored direction. Without a path
+the edge of each hop in order, each in its stored direction. An edge's
+`note` is read once the path is found, by all that names the edge, so it is
+never the note of an edge written meanwhile, and it is absent when the edge
+went meanwhile. Without a path
 within `max_depth`, the route still answers `200`, with `found` `false` and
 both lists empty. A search that read 200 000 edges or reached 20 000 nodes,
 both sides together, without joining gives up and adds `"exhausted": true`
@@ -1070,6 +1077,7 @@ these requests.
 | --- | --- |
 | `graph` | Required. The graph's name in the store, with the syntax of a tag. Its nodes are stored as `g:<graph>:<id>`. |
 | `reset` | Default `false`. Removes first what the store holds under the name: its nodes, its edges, the `locates` edges into them and the record of its import. Starts a new import of the graph, whose `generation` the route answers. |
+| `replace` | With `reset` only, default `false`: take the name over from a graph that the store holds under another scope. |
 | `scope` | With `reset` only: the project scope the graph is of. Its files are then connected to the citations of that scope's memories only, since a relative path such as `src/lib.rs` names a different file in every repository. Without it, to those of every scope. |
 | `generation` | Required on every part without `reset`: the `generation` that the part with `reset` answered. Ignored with `reset`. One line of at most 64 characters. |
 | `nodes` | At most 1 000. `id` and `label` are required, 1 to 200 characters each. `file_type` (32 characters), `source_file` (500), `source_location` (64) and `community` (an integer) are optional. No control character anywhere. |
@@ -1082,7 +1090,18 @@ A graph larger than one request travels as several: the first with
 request is one transaction. A node or an edge sent again replaces the one
 stored. `{"graph": "widgets", "reset": true, "done": true}` without nodes
 removes the graph, the links of memories to its nodes included, and leaves
-no record of it.
+no record of it. To remove a graph that has a scope, that part names the
+same `scope` or says `replace`.
+
+A name belongs to the scope of the graph that holds it. A part with `reset`
+for a name that the store holds under a different scope, another one or
+none where this one has one, answers `409 memory_graph_owned` with
+`data.graph` and `data.scope`, the holder's scope or `null`, and writes
+nothing, unless it carries `"replace": true`. Two repositories of the same
+name both default to the same graph name, so the second import would
+replace the first and leave the links declared to the first's nodes in the
+second's code. A `replace` on a part without `reset` fails at `/replace`
+with `not_allowed`.
 
 A part without `reset` and without `generation` fails `validation_failed` at
 `/generation` (`required`). A `scope` on a part without `reset` fails at
@@ -1102,12 +1121,12 @@ Answers `200` with what the store holds of the graph after this part:
 ```
 
 `generation` names the import under way and is absent once `done`. `located`
-counts the `locates` edges into the graph, one for each memory and file,
-`0` before `done`. Errors:
-`memory_graph_conflict`, `memory_secret_detected` (field `graph`, `nodes` or
-`edges`: the name, or a node's `id`, `label`, `file_type`, `source_file` or
-`source_location`, or an edge's `source`, `target` or `relation` looks like
-a secret), `memory_too_large` (`nodes`, `edges`).
+counts the `locates` edges into the graph, one for each memory and file, `0`
+before `done`. Errors: `memory_graph_conflict`, `memory_graph_owned`,
+`memory_secret_detected` (field `graph`, `nodes` or `edges`: the name, or a
+node's `id`, `label`, `file_type`, `source_file` or `source_location`, or an
+edge's `source`, `target` or `relation` looks like a secret),
+`memory_too_large` (`nodes`, `edges`).
 
 ### `GET {name}/memory/graph/nodes`
 
@@ -1201,6 +1220,7 @@ title best. This is the one graph route that returns bodies.
 | the relation of an annotation's link | one of `depends_on`, `elaborates`, `contradicts`, `same_topic`, `example_of`, `caused_by` | `validation_failed`, `not_allowed` |
 | `nodes` and `edges` of one import request | 1 000 and 2 000 | `memory_too_large` |
 | `generation` of an import part | the import under way | `memory_graph_conflict` |
+| the name of an imported graph | one scope, or none | `memory_graph_owned` without `replace` |
 | `limit` of nodes and edges | 1 000 | `validation_failed`, `out_of_range` |
 | `limit` of pending | 50 | `validation_failed`, `out_of_range` |
 | `seeds`, `depth`, `budget`, `max_depth` | 20, 4, 50 000, 8 | `validation_failed`, `out_of_range` |

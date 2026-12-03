@@ -418,6 +418,7 @@ impl Api<'_> {
             graph: part.graph,
             reset: part.reset,
             scope: part.scope,
+            replace: part.replace,
             generation: part.generation,
             nodes: part.nodes,
             edges: part.edges,

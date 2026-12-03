@@ -116,12 +116,14 @@ fn git(dir: &Path, args: &[&str]) {
 
 /// A checkout of `git@github.com:Acme/Widgets.git`.
 fn checkout() -> tempfile::TempDir {
+    checkout_of("git@github.com:Acme/Widgets.git")
+}
+
+/// A checkout whose `origin` is `remote`.
+fn checkout_of(remote: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     git(dir.path(), &["init", "-q"]);
-    git(
-        dir.path(),
-        &["remote", "add", "origin", "git@github.com:Acme/Widgets.git"],
-    );
+    git(dir.path(), &["remote", "add", "origin", remote]);
     dir
 }
 
@@ -2623,8 +2625,7 @@ fn extract_kills_a_command_that_runs_past_its_timeout() {
         "",
     );
     assert!(started.elapsed() < std::time::Duration::from_secs(20));
-    std::thread::sleep(std::time::Duration::from_secs(4).saturating_sub(started.elapsed()));
-    assert!(!marker.exists(), "a process of the command outlived it");
+
     assert_eq!(run.code, 1, "{}", run.stderr);
     assert_eq!(run.json(), json!({"annotated": 0, "failed": 1}));
     let failures = errors(&run);
@@ -2641,6 +2642,35 @@ fn extract_kills_a_command_that_runs_past_its_timeout() {
         failures[0]
     );
     assert_eq!(edges(&fake, "model"), 0);
+    // A command that answers and ends, leaving a process behind: the
+    // answer is recorded at once, and the process ends with the command.
+    let left = dir.path().join("left");
+    let a = a.env("LEFT", left.to_str().unwrap());
+    let answered = std::time::Instant::now();
+    let run = a.run(
+        &[
+            "memory",
+            "graph",
+            "extract",
+            "--exec",
+            "cat > /dev/null; (sleep 3; touch \"$LEFT\") & echo '{\"entities\": [\"gateway\"]}'",
+            "--json",
+        ],
+        "",
+    );
+    assert!(answered.elapsed() < std::time::Duration::from_secs(3));
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.json(), json!({"annotated": 1, "failed": 0}));
+    assert_eq!(edges(&fake, "model"), 1);
+    // Past the moment either would have written its file.
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    for late in [&marker, &left] {
+        assert!(
+            !late.exists(),
+            "{}: a process of the command outlived it",
+            late.display()
+        );
+    }
     for bad in ["0", "3601"] {
         let error = refused(
             &a,
@@ -2714,8 +2744,20 @@ fn a_graph_is_imported_for_the_scope_of_its_checkout() {
     );
 
     // Another scope, by name.
+    // It takes the name from the project's graph only when told to.
     let mut named = import.to_vec();
     named.extend_from_slice(&["--scope", "client:acme"]);
+    let error = refused(&inside, &named, 6);
+    assert_eq!(
+        (&error["code"], &error["graph"], &error["scope"]),
+        (
+            &json!("memory_graph_owned"),
+            &json!("widgets"),
+            &json!(project)
+        )
+    );
+    assert_eq!(scope_of(), project);
+    named.push("--replace");
     let imported = ok(&inside, &named);
     assert_eq!(
         (&imported["located"], &imported["scope"]),
@@ -2726,11 +2768,19 @@ fn a_graph_is_imported_for_the_scope_of_its_checkout() {
     // No scope: every scope's citations.
     let mut any = import.to_vec();
     any.push("--any-scope");
+    assert_eq!(
+        refused(&inside, &any, 6)["scope"],
+        "client:acme",
+        "a graph of no scope is not a scoped one's"
+    );
+    any.push("--replace");
     let imported = ok(&inside, &any);
     assert_eq!(
         (&imported["located"], imported.get("scope")),
         (&json!(2), None)
     );
+    // Its own again: nothing to take over.
+    any.pop();
     assert_eq!(
         text(&inside, &any),
         "Imported graph widgets: nodes 2, edges 1, located 2; skipped: nodes 0, edges 0\n"
@@ -2767,4 +2817,125 @@ fn a_graph_is_imported_for_the_scope_of_its_checkout() {
         assert_eq!(refused(&inside, &args, 2)["code"], "invalid_usage");
     }
     assert_eq!(fake.requests().len(), requests);
+}
+
+#[test]
+fn a_graph_keeps_its_name_from_another_project_of_that_name() {
+    let fake = Fake::start();
+    // Two repositories called `service`: both name their graph after it.
+    let (ours, theirs) = (
+        checkout_of("git@github.com:Acme/Service.git"),
+        checkout_of("git@github.com:Other/Service.git"),
+    );
+    let first = agent(&fake, ours.path(), "agent-a", "s-1");
+    let second = agent(&fake, theirs.path(), "agent-b", "s-2");
+    ok(&first, &["memory", "init"]);
+    let (our_scope, their_scope) = (
+        "project:github.com/acme/service",
+        "project:github.com/other/service",
+    );
+    for (repo, source) in [(&ours, "ours.rs"), (&theirs, "theirs.rs")] {
+        std::fs::write(repo.path().join(source), "").unwrap();
+        let mut graph = file_graph(source);
+        graph["nodes"][0]["label"] = json!(source);
+        graphify_out(repo.path(), &graph);
+    }
+    let import = ["memory", "graph", "import", "graphify-out/graph.json"];
+    let held = || {
+        let graph = graph_named(&first, "service").unwrap();
+        let file = ok(&first, &["memory", "graph", "explain", "g:service:a_rs"]);
+        (graph["scope"].clone(), file["nodes"][0]["label"].clone())
+    };
+    assert_eq!(ok(&first, &import)["scope"], our_scope);
+    // A memory declares a link to a node of the first project's graph.
+    let memory = remember(&first, "The parser keeps comments", &[]);
+    ok(
+        &first,
+        &[
+            "memory",
+            "link",
+            &memory,
+            "g:service:a_parse",
+            "--relation",
+            "explains",
+        ],
+    );
+
+    // The second project's import would put its code under that link:
+    // refused, and the first graph is as it was.
+    let writes = edges(&fake, "imported");
+    let error = refused(&second, &import, 6);
+    assert_eq!(
+        (
+            &error["code"],
+            &error["classification"],
+            &error["graph"],
+            &error["scope"]
+        ),
+        (
+            &json!("memory_graph_owned"),
+            &json!("conflict"),
+            &json!("service"),
+            &json!(our_scope)
+        )
+    );
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains("--as") && message.contains("--replace"),
+        "{message}"
+    );
+    assert_eq!(held(), (json!(our_scope), json!("ours.rs")));
+    assert_eq!(edges(&fake, "imported"), writes);
+    assert_eq!(edges(&fake, "declared"), 1);
+
+    // Under a name of its own, both are kept.
+    let mut other = import.to_vec();
+    other.extend_from_slice(&["--as", "other-service"]);
+    let imported = ok(&second, &other);
+    assert_eq!(
+        (&imported["graph"], &imported["scope"]),
+        (&json!("other-service"), &json!(their_scope))
+    );
+    assert_eq!(held(), (json!(our_scope), json!("ours.rs")));
+    // Its own project imports it again without a word.
+    ok(&first, &import);
+    ok(&second, &other);
+
+    // Told to, it takes the name.
+    let mut replace = import.to_vec();
+    replace.push("--replace");
+    assert_eq!(
+        text(&second, &replace),
+        format!(
+            "Imported graph service: nodes 2, edges 1, located 0; skipped: nodes 0, edges 0; \
+             for {their_scope}\n"
+        )
+    );
+    assert_eq!(held(), (json!(their_scope), json!("theirs.rs")));
+    if !SQL_PATH {
+        let sent = served(&fake, "POST", "/memory/graph/import");
+        let body: Value = serde_json::from_slice(&sent.last().unwrap().body).unwrap();
+        assert_eq!(
+            (&body["replace"], &body["reset"], &body["scope"]),
+            (&json!(true), &json!(true), &json!(their_scope))
+        );
+    }
+    // Now the first project is the one refused.
+    assert_eq!(refused(&first, &import, 6)["scope"], their_scope);
+
+    // Removing a graph asks nothing of its scope, wherever it is run.
+    assert_eq!(
+        ok(&first, &["memory", "graph", "remove", "service"]),
+        json!({"graph": "service", "removed": true})
+    );
+    assert_eq!(
+        text(&first, &["memory", "graph", "remove", "other-service"]),
+        "Removed graph other-service\n"
+    );
+    assert_eq!(
+        ok(&first, &["memory", "graph", "status"])["graphs"],
+        json!([])
+    );
+    // The name is free again.
+    assert_eq!(ok(&first, &import)["scope"], our_scope);
 }

@@ -22,7 +22,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::io::Write as _;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// What the command reads, with the memory in place of the names in
@@ -44,9 +44,12 @@ Candidates:
 
 /// How often a running command is looked at.
 const POLL: Duration = Duration::from_millis(10);
-/// How long the last words of a command that failed are waited for, when
-/// a process it started still holds the pipe.
+/// How long the end of a pipe is waited for once the command is gone and
+/// its group killed: only a process that left the group still holds it.
 const LINGER: Duration = Duration::from_millis(500);
+/// The `kill` commands tried, in order: the system's own by its path, so
+/// that the environment's `PATH` decides nothing, then whatever it has.
+const KILLS: [&str; 3] = ["/bin/kill", "/usr/bin/kill", "kill"];
 /// Most bytes of an answer: an annotation is a few hundred.
 const ANSWER_MAX_BYTES: usize = 1024 * 1024;
 /// Most bytes kept of what a command says on standard error, of which the
@@ -99,82 +102,140 @@ fn prompt(memory: &Pending) -> String {
 /// what to say of it.
 type Stopped = (&'static str, String);
 
-/// What a pipe of the command gave.
-enum Output {
-    /// All of it, or the end of it when `keep_end` cut its beginning.
-    Whole(Vec<u8>),
-    /// More than the reader takes: it stopped reading.
-    TooLarge,
+/// What a pipe of the command has given so far.
+#[derive(Default)]
+struct Read {
+    /// What was read; its end only, of a pipe read with `keep_end`.
+    bytes: Vec<u8>,
+    /// More came than the reader takes: it stopped reading.
+    too_large: bool,
+    /// The pipe ended, or the reader stopped.
+    ended: bool,
 }
 
 /// What `pipe` gives, read on a thread of its own, `limit` bytes at most.
 /// Past the limit the reader stops, unless `keep_end`: it then reads on
 /// and keeps the last `limit` bytes, so a command that says much is never
-/// held up. The thread ends with the pipe, which a process the command
-/// left behind may hold open after the command is gone: nothing waits for
-/// it then.
+/// held up. What it has read is there to take at any moment: nothing
+/// waits for the end of a pipe, which a process the command left behind
+/// may hold open.
 fn drain(
     mut pipe: impl std::io::Read + Send + 'static,
     limit: usize,
     keep_end: bool,
-) -> mpsc::Receiver<Output> {
-    let (sender, receiver) = mpsc::channel();
+) -> Arc<Mutex<Read>> {
+    let read = Arc::new(Mutex::new(Read::default()));
+    let shared = Arc::clone(&read);
     std::thread::spawn(move || {
-        let mut bytes = Vec::new();
         let mut chunk = [0; 8 * 1024];
         loop {
-            match pipe.read(&mut chunk) {
+            let got = match pipe.read(&mut chunk) {
                 Ok(0) => break,
-                Ok(read) => bytes.extend_from_slice(&chunk[..read]),
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Ok(got) => got,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => break,
-            }
-            if bytes.len() > limit {
+            };
+            let mut read = shared.lock().expect("no reader panics");
+            read.bytes.extend_from_slice(&chunk[..got]);
+            if read.bytes.len() > limit {
                 if !keep_end {
-                    let _ = sender.send(Output::TooLarge);
-                    return;
+                    read.too_large = true;
+                    break;
                 }
-                bytes.drain(..bytes.len() - limit);
+                let over = read.bytes.len() - limit;
+                read.bytes.drain(..over);
             }
         }
-        let _ = sender.send(Output::Whole(bytes));
+        shared.lock().expect("no reader panics").ended = true;
     });
-    receiver
+    read
 }
 
-/// Kills the process group the command `leader` was started as: the
-/// command and every process it started, so the signal reaches a model
-/// behind a pipeline or a wrapper script, and nothing else. Only called
-/// while the group is known to live: before its leader is waited for, or
-/// while one of its processes holds a pipe of the command.
-fn kill_group(leader: u32) {
-    #[cfg(unix)]
-    {
-        let _ = Command::new("kill")
-            .args(["-KILL", "--", &format!("-{leader}")])
+/// Waits for `read` to end, `wait` at most; whether it did.
+fn ended_within(read: &Mutex<Read>, wait: Duration) -> bool {
+    let until = Instant::now() + wait;
+    loop {
+        if read.lock().expect("no reader panics").ended {
+            return true;
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
+/// Kills the process group the command `leader` was started as, with the
+/// first of `kills` that can be run: the command and every process it
+/// started, so the signal reaches a model behind a pipeline or a wrapper
+/// script, and nothing else. The group's id is the command's, which the
+/// system gives to no other process while one of the group lives; when
+/// none lives, the signal finds no group. Whether a `kill` could be run.
+fn kill_group(leader: u32, kills: &[&str]) -> bool {
+    if !cfg!(unix) {
+        return false;
+    }
+    let group = format!("-{leader}");
+    let run = |kill: &str, arguments: &[&str]| {
+        Command::new(kill)
+            .args(arguments)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status();
-    }
-    #[cfg(not(unix))]
-    let _ = leader;
+            .status()
+    };
+    kills
+        .iter()
+        .any(|kill| match run(kill, &["-KILL", "--", &group]) {
+            Ok(status) if status.success() => true,
+            // It ran and killed nothing: no such group, or a `kill` that
+            // takes a group without `--`.
+            Ok(_) => {
+                let _ = run(kill, &["-KILL", &group]);
+                true
+            }
+            Err(_) => false,
+        })
 }
 
-/// Ends a command that still runs, with every process it started.
-fn end(child: &mut Child) {
-    kill_group(child.id());
+/// What is added to a failure when the processes a command started could
+/// not be ended with it.
+const LEFT_RUNNING: &str =
+    "; no `kill` command could be run, so a process it started may still be running";
+
+/// Ends a command that still runs, with every process it started; with
+/// no `kill` to run, the command alone, which `left` then says.
+fn end(child: &mut Child, kills: &[&str]) -> &'static str {
+    let left = if kill_group(child.id(), kills) {
+        ""
+    } else {
+        LEFT_RUNNING
+    };
     let _ = child.kill();
     let _ = child.wait();
+    left
 }
 
 /// Runs `command` through `sh -c` with `input` on its standard input;
-/// what it printed. A command still running after `timeout`, or that
-/// prints more than [`ANSWER_MAX_BYTES`], is ended with what it started.
+/// what it printed. See [`run_command_with`].
 fn run_command(
     command: &str,
     input: String,
     timeout: Duration,
+) -> std::result::Result<String, Stopped> {
+    run_command_with(command, input, timeout, &KILLS)
+}
+
+/// [`run_command`], ending processes with the first of `kills` that can
+/// be run. A command still running after `timeout`, or that prints more
+/// than [`ANSWER_MAX_BYTES`], is ended. However the command ends, every
+/// process it started ends with it: none is left to run, and none keeps
+/// this waiting on a pipe it holds.
+fn run_command_with(
+    command: &str,
+    input: String,
+    timeout: Duration,
+    kills: &[&str],
 ) -> std::result::Result<String, Stopped> {
     let failed = |why: String| ("extract_command_failed", why);
     let mut shell = Command::new("sh");
@@ -201,80 +262,68 @@ fn run_command(
     let printed = drain(stdout, ANSWER_MAX_BYTES, false);
     let said = drain(stderr, SAID_MAX_BYTES, true);
     let deadline = Instant::now() + timeout;
-    let timed_out = || {
+    let timed_out = |left: &str| {
         (
             "extract_command_timeout",
             format!(
-                "the command ran past {} seconds and was killed; raise --timeout if the model needs longer",
+                "the command ran past {} seconds and was killed; raise --timeout if the model needs longer{left}",
                 timeout.as_secs()
             ),
         )
     };
-    let too_large = || {
+    let too_large = |left: &str| {
         (
             "extract_invalid_answer",
             format!(
-                "the command printed more than {} KiB, which is no annotation",
+                "the command printed more than {} KiB, which is no annotation{left}",
                 ANSWER_MAX_BYTES / 1024
             ),
         )
     };
-    let mut answer = None;
+    let is_too_large = || printed.lock().expect("no reader panics").too_large;
     let status = loop {
-        match printed.try_recv() {
-            Ok(Output::Whole(bytes)) => answer = Some(bytes),
-            Ok(Output::TooLarge) => {
-                end(&mut child);
-                return Err(too_large());
-            }
-            Err(_) => {}
+        if is_too_large() {
+            return Err(too_large(end(&mut child, kills)));
         }
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(POLL),
-            Ok(None) => {
-                end(&mut child);
-                return Err(timed_out());
-            }
+            Ok(None) => return Err(timed_out(end(&mut child, kills))),
             Err(e) => {
-                end(&mut child);
-                return Err(failed(format!("the command did not finish: {e}")));
+                let left = end(&mut child, kills);
+                return Err(failed(format!("the command did not finish: {e}{left}")));
             }
         }
     };
-    // The command is gone; its output ends unless a process it started
-    // still holds the pipe, which the same deadline bounds.
-    let left = || deadline.saturating_duration_since(Instant::now());
+    // The command is gone, and what it started goes with it: its answer
+    // is written, and nothing is left to hold its pipes open. A process
+    // that left the group may still hold one: it is not waited for past a
+    // moment, and what was read by then is the answer.
+    let left = if kill_group(child.id(), kills) {
+        ""
+    } else {
+        LEFT_RUNNING
+    };
+    let take = |read: &Mutex<Read>| {
+        ended_within(read, LINGER);
+        std::mem::take(&mut read.lock().expect("no reader panics").bytes)
+    };
     if !status.success() {
-        let said = match said.recv_timeout(left().min(LINGER)) {
-            Ok(Output::Whole(bytes)) => bytes,
-            Ok(Output::TooLarge) => Vec::new(),
-            Err(_) => {
-                kill_group(child.id());
-                Vec::new()
-            }
-        };
+        let said = take(&said);
         let said = String::from_utf8_lossy(&said);
         let last = said.lines().rev().find(|line| !line.trim().is_empty());
         return Err(failed(match last {
             Some(line) => {
                 let line: String = line.trim().chars().take(200).collect();
-                format!("the command failed ({status}): {line}")
+                format!("the command failed ({status}): {line}{left}")
             }
-            None => format!("the command failed ({status})"),
+            None => format!("the command failed ({status}){left}"),
         }));
     }
-    let answer = match answer {
-        Some(bytes) => bytes,
-        None => match printed.recv_timeout(left()) {
-            Ok(Output::Whole(bytes)) => bytes,
-            Ok(Output::TooLarge) => return Err(too_large()),
-            Err(_) => {
-                kill_group(child.id());
-                return Err(timed_out());
-            }
-        },
-    };
+    let answer = take(&printed);
+    if is_too_large() {
+        return Err(too_large(left));
+    }
     Ok(String::from_utf8_lossy(&answer).into_owned())
 }
 
@@ -643,10 +692,13 @@ mod tests {
             assert!(why.contains("--timeout"), "{why}");
             assert!(started.elapsed() < Duration::from_secs(5), "{command}");
         }
-        // One that ends but leaves a process holding its output.
+        // One that answers and ends, leaving a process that holds its
+        // output: the answer is not kept waiting for it.
         let started = Instant::now();
-        let (code, _) = run_command("sleep 20 & echo early", String::new(), short).unwrap_err();
-        assert_eq!(code, "extract_command_timeout");
+        assert_eq!(
+            run_command("sleep 20 & echo early", String::new(), LONG).unwrap(),
+            "early\n"
+        );
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 
@@ -654,15 +706,91 @@ mod tests {
     #[test]
     fn what_a_command_started_ends_with_it() {
         let dir = tempfile::tempdir().unwrap();
-        let marker = dir.path().join("late");
-        // A process of the command's, behind a pipeline, that would write
-        // a file one second on.
-        let command = format!("(sleep 1; touch '{}') | cat & sleep 20", marker.display());
-        let (code, _) =
-            run_command(&command, String::new(), Duration::from_millis(200)).unwrap_err();
-        assert_eq!(code, "extract_command_timeout");
+        let short = Duration::from_millis(300);
+        // A process of the command's that would write a file one second
+        // on: behind a pipeline while the command still runs, then left
+        // behind by a command that answered and ended, holding its
+        // output, then holding only what it says.
+        let cases = [
+            ("(sleep 1; touch 'MARKER') | cat & sleep 20", None),
+            ("(sleep 1; touch 'MARKER') & echo '{}'", Some("{}\n")),
+            (
+                "(sleep 1; touch 'MARKER') >/dev/null & echo '{}'",
+                Some("{}\n"),
+            ),
+            (
+                "(sleep 1; touch 'MARKER') >/dev/null 2>&1 & echo '{}'",
+                Some("{}\n"),
+            ),
+            ("(sleep 1; touch 'MARKER') & exit 3", None),
+        ];
+        let mut markers = Vec::new();
+        for (i, (command, answer)) in cases.into_iter().enumerate() {
+            let marker = dir.path().join(format!("late-{i}"));
+            let command = command.replace("MARKER", &marker.display().to_string());
+            let started = Instant::now();
+            let ran = run_command(&command, String::new(), short);
+            // An answer is not held back by what the command left behind.
+            assert!(started.elapsed() < Duration::from_millis(900), "{command}");
+            assert_eq!(ran.as_deref().ok(), answer, "{command}");
+            markers.push(marker);
+        }
+        // A producer left behind, that would print past the bound and go
+        // on: whatever of it was read, it is ended.
+        let marker = dir.path().join("late-producer");
+        let command = format!(
+            "(yes | head -c 3000000; sleep 1; touch '{}') & echo '{{}}'",
+            marker.display()
+        );
+        match run_command(&command, String::new(), LONG) {
+            Ok(answer) => assert!(answer.contains("{}"), "{answer}"),
+            Err((code, _)) => assert_eq!(code, "extract_invalid_answer"),
+        }
+        markers.push(marker);
         std::thread::sleep(Duration::from_millis(1_800));
-        assert!(!marker.exists(), "a process of the command outlived it");
+        for marker in markers {
+            assert!(
+                !marker.exists(),
+                "{}: a process of the command outlived it",
+                marker.display()
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_kill_that_cannot_be_run_is_said() {
+        // The system's own, by its path.
+        assert!(KILLS[0].starts_with('/') && KILLS[1].starts_with('/'));
+        let none = ["/nonexistent/kill", "/nonexistent/too"];
+        let mut child = Command::new("sleep").arg("20").spawn().unwrap();
+        assert!(!kill_group(child.id(), &none));
+        assert_eq!(end(&mut child, &none), LEFT_RUNNING);
+        // Without one, the command itself is still ended, and the failure
+        // says what may be left.
+        let started = Instant::now();
+        let (code, why) =
+            run_command_with("sleep 20", String::new(), Duration::from_millis(200), &none)
+                .unwrap_err();
+        assert_eq!(code, "extract_command_timeout");
+        assert!(why.ends_with(LEFT_RUNNING), "{why}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let (_, why) = run_command_with("exit 3", String::new(), LONG, &none).unwrap_err();
+        assert!(why.ends_with(LEFT_RUNNING), "{why}");
+        // With the first that can be run, nothing is said.
+        let after = ["/nonexistent/kill", KILLS[0]];
+        let (_, why) = run_command_with(
+            "sleep 20",
+            String::new(),
+            Duration::from_millis(200),
+            &after,
+        )
+        .unwrap_err();
+        assert!(!why.contains("may still be running"), "{why}");
+        assert_eq!(
+            run_command_with("echo done", String::new(), LONG, &none).unwrap(),
+            "done\n"
+        );
     }
 
     #[test]

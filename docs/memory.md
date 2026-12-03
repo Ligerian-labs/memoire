@@ -746,7 +746,7 @@ may be one.` Errors: as `graph explain`.
 
 ```sh
 memoire memory graph import FILE [--as NAME] [--prefix PATH] \
-  [--scope SCOPE | --any-scope]
+  [--scope SCOPE | --any-scope] [--replace]
 ```
 
 Loads a graphify `graph.json` into the store under a name, in
@@ -762,7 +762,18 @@ The graph is imported for a project scope, and only the memories of that
 scope are connected to its files (see
 [Imported graphs](#imported-graphs)). By default that is the project scope
 of the git checkout. `--scope SCOPE` names another, and `--any-scope`
-imports the graph without one, for the memories of every scope.
+imports the graph without one, for the memories of every scope. Under a
+graph of one project, a memory written as `global` or `org:…` that cites a
+file of the repository gets no `locates` edge (see
+[Derived edges](#derived-edges)).
+
+A name belongs to the scope its graph was imported for. When the store
+already holds a graph of that name for another scope, or one of the two has
+a scope and the other has none, the import is refused with
+`memory_graph_owned` (exit 6), which names the holder's scope. Two
+repositories of the same name both default to the same graph name, and the
+second import would otherwise replace the first. Pass `--as NAME` to import
+under another name, or `--replace` to take the name over.
 
 graphify writes each `source_file` without the leading directory that all
 its files share. A repository whose code is all under `src/` then gets bare
@@ -796,9 +807,9 @@ cannot take (see [Imported graphs](#imported-graphs)). The object has a
 `prefix` member when one was applied, and the text output names it.
 
 Errors: `memory_secret_detected` (a string of the graph looks like a secret;
-`field` is `graph`, `nodes` or `edges`), and `memory_graph_conflict` (exit
-6) when another import of the same name started while this one ran: import
-the graph again. When a part after the first fails, the error is
+`field` is `graph`, `nodes` or `edges`), `memory_graph_owned` (exit 6, see
+above), and `memory_graph_conflict` (exit 6) when another import of the
+same name started while this one ran: import the graph again. When a part after the first fails, the error is
 `graph_import_partial`, with the exit code of its cause: it carries
 `graph`, `part`, `parts` and the cause's own error as `cause`, and says
 that the store holds the graph in part. `graph status` shows such a graph
@@ -814,8 +825,9 @@ memoire memory graph remove NAME
 
 Deletes the imported graph `NAME`: its nodes, its edges, the `locates`
 edges into it and the links that memories declared to its nodes. Nothing of
-it is left, and `graph status` stops listing it. A name that the store has
-no graph under answers the same, without an error.
+it is left, and `graph status` stops listing it. It removes a graph
+whatever scope it was imported for. A name that the store has no graph
+under answers the same, without an error.
 
 ```json
 {"graph": "widgets", "removed": true}
@@ -952,8 +964,8 @@ error object per line that carries its `memory_id`, and the run goes on to
 the next. The code is `extract_command_failed` when the command exits with
 a failure (the message ends with the last line it wrote on standard error),
 `extract_command_timeout` when it has not answered after `--timeout`
-seconds (1 to 3600, default 120) and the CLI ended it, with its whole
-process group and not only the shell, `extract_invalid_answer` when its
+seconds (1 to 3600, default 120) and the CLI ended it,
+`extract_invalid_answer` when its
 output holds no such object or passes 1 MiB on standard output, which the
 CLI does not read further, and the
 store's own code when the store refuses the annotation, because the text
@@ -967,6 +979,10 @@ dropped is recorded as read, with nothing, so it leaves the pending list. An err
 memory would meet too stops the run at once: authentication (exit 3),
 permission (exit 4) or an unavailable store (exit 8). When nothing is
 pending the command is not run.
+
+The CLI ends the command's whole process group, and not only the shell,
+on every way out of a run of the command: when it has answered, when it
+failed and at the timeout. So nothing the command started outlives it.
 
 Any command line that reads a prompt and prints the answer works, such as
 `claude -p --model haiku` or `codex exec`. memoire calls no model itself
@@ -1158,6 +1174,13 @@ memories only, because a relative path such as `src/lib.rs` names a
 different file in every repository. A graph without a scope takes those of
 every scope.
 
+So under a project's graph, only the memories of that project's scope reach
+the code they cite. A memory written as `global` or `org:…` that cites a
+file of the repository keeps its `ref:` node, where it still meets the
+other memories that cite the file, and gets no `locates` edge. Cite files
+from memories of the project's scope, or import the graph with
+`--any-scope` when the store serves one repository.
+
 The edges are written with the memory when the graph is already imported,
 with a declared link to a `ref:` node, and for every memory that cites one
 of its files when an import of the graph finishes. A `revise` computes them
@@ -1185,7 +1208,8 @@ declared edge has the score 1.0.
   no note and no event. For `remember --link`, the new memory is not written
   either.
 - A link to a `ref:` node gives the memory its `locates` edges to the code
-  that text names, in the same write, as a citation does. `unlink` of such
+  that text names, in the same write, as a citation does, whatever the
+  link's relation is called, `locates` included. `unlink` of such
   a link computes the memory's `locates` edges again, so the code stays
   only while another citation or link of the memory still names it.
 - The relation is free. The skill suggests `depends_on`, `elaborates`,
@@ -1301,6 +1325,15 @@ project would be joined to the code of another that has a file of the same
 path. A graph without a scope is connected to the memories of every scope.
 The scope is the import's: a later part that names one is refused.
 
+A name belongs to the scope of the graph that holds it. A `reset` for a
+name that the store holds under a different scope, another one or none
+where this one has one, is refused with `memory_graph_owned`, which carries
+the holder's scope, unless the part says `replace`. Two repositories of the
+same name both default to the same graph name. Without the refusal the
+second import would replace the first, and the links that memories declared
+to nodes of the first would end in the code of the second wherever a node
+id is the same.
+
 A part whose generation is no longer the graph's is refused with
 `memory_graph_conflict` and writes nothing: another `reset` replaced its
 import, or its import already finished. So two agents that import the same
@@ -1366,8 +1399,11 @@ longest are used. The shortest label wins among equals. A tag,
 evidence or entity node counts only while a memory that recall finds links
 to it: a memory of the scopes for `graph query`, of any scope for a node
 given by text. What only a superseded memory said, or a memory of another
-scope, is not found by its words; its id still names it. Imported nodes
-always count. Words never match a memory's title here: only `graph query`
+scope, is not found by its words; its id still names it. An imported node
+counts for `graph query` when its graph has no scope or one of the scopes
+asked for, so the code of another project is not found by its words
+either. With `--all-scopes`, and for a node given by text to
+`graph explain` or `graph path`, the nodes of every graph count. Words never match a memory's title here: only `graph query`
 finds memories by their text.
 
 `graph query` and `graph explain` go out from their seeds one hop at a
@@ -1423,7 +1459,11 @@ has fewer nodes to expand, and joins the two sides at the fewest hops, at
 most `--max-depth` in all. That reads far fewer nodes than a search from
 one end. Each hop reads every edge of the nodes it expands, in pages of
 2 000 and without the notes, since a hop cut short could miss the shortest
-path. The notes of the path's own edges are read at the end. When several
+path. The notes of the path's own edges are read at the end, each found by
+all that names its edge: its number, its two ends, its relation and its
+origin. An edge's number is never given to another edge, so a path never
+carries the note of an edge written meanwhile. When the edge went
+meanwhile, its note is absent. When several
 edges reach the same node in one hop, it keeps the surest. A tag is where a
 path starts or ends and never a node it passes through: an edge that ends
 on a `tag:` node is left out, whatever its relation, unless that tag is
@@ -1512,6 +1552,7 @@ imported nodes, so `memoire memory export` stays the copy of the memories.
 | `graph pending --limit`, `graph extract --limit` | 1 to 50, default 10 | exit 2 |
 | `graph extract --timeout` | 1 to 3600 seconds, default 120 | exit 2 |
 | a part of an import | the generation of the import under way | `memory_graph_conflict` (6) |
+| the name of an imported graph | held by one scope, or by none | `memory_graph_owned` (6) without `--replace` |
 | edges read by one hop of `graph query` and `graph explain` | 200 per node in each direction, 2 000 in all | `truncated` |
 | edges followed from a node reached on the way | 12 | `truncated` |
 | a `graph path` search | 200 000 edges read and 20 000 nodes reached, both sides together | `found: false` with `exhausted: true` |
@@ -1850,7 +1891,7 @@ So a purged secret must still be rotated.
 | `memoire_memory_events` | The log. Its text column is `detail` since version 2; the member on the wire and in the CLI's output is still `summary`. |
 | `memoire_memory_fts` | The FTS5 search index of the current title, body, tags and scope |
 | `memoire_memory_nodes` | The graph's tag, evidence, entity and imported nodes. A memory is a node by its id and has no row here. The nullable column `norm` holds a label in lower case, to search in, when it differs from what lowering the ASCII letters gives. |
-| `memoire_memory_edges` | The graph's edges, each with its origin, its score and, for a declared or model edge, its writer. Two indexes give a node's edges surest first, one per direction (`memoire_memory_edges_out`, `memoire_memory_edges_in`), and two more the same without the imported edges (`memoire_memory_edges_own_out`, `memoire_memory_edges_own_in`), for the hops that do not follow them. |
+| `memoire_memory_edges` | The graph's edges, each with its origin, its score and, for a declared or model edge, its writer. An edge's number, `seq`, is never given to another edge. Two indexes give a node's edges surest first, one per direction (`memoire_memory_edges_out`, `memoire_memory_edges_in`), and two more the same without the imported edges (`memoire_memory_edges_own_out`, `memoire_memory_edges_own_in`), for the hops that do not follow them. |
 | `memoire_memory_extractions` | For each annotated memory, the revision a model read it at and who stored the reading |
 
 FTS5 keeps the index in five more tables: `memoire_memory_fts_config`,
@@ -1993,6 +2034,7 @@ its own. The codes, messages and members are the same either way.
 | `memory_no_open_dispute` | 6 | |
 | `memory_cycle` | 6 | |
 | `memory_graph_conflict` | 6 | `graph` |
+| `memory_graph_owned` | 6 | `graph`, `scope`: the scope of the graph that holds the name, `null` when it has none |
 | `skill_exists` | 6 | `path` |
 | `memory_not_found` | 5 | `id` |
 | `memory_node_not_found` | 5 | `node`: the node id, or the words that matched no label |
