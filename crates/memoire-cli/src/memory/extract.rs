@@ -523,7 +523,11 @@ pub fn run(ctx: &Context<'_>, args: &ExtractArgs) -> Result<()> {
                 },
             )
         });
-        let stored_ok = stored.is_ok();
+        // Said before anything can end the run: a process that may
+        // still be running is worth knowing whatever came of its answer.
+        if left_running {
+            note_left_running(ctx, &memory.id, stored.is_ok());
+        }
         match stored {
             Ok(_) => annotated += 1,
             Err(e) if stops_the_run(&e) => return Err(e),
@@ -531,9 +535,6 @@ pub fn run(ctx: &Context<'_>, args: &ExtractArgs) -> Result<()> {
                 report(ctx, &memory.id, &e);
                 failed += 1;
             }
-        }
-        if left_running {
-            note_left_running(ctx, &memory.id, stored_ok);
         }
     }
     if ctx.out.json {

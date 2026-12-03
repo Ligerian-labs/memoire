@@ -399,8 +399,9 @@ pub enum GraphCommand {
         #[arg(long)]
         any_scope: bool,
         /// Take the name over from a graph imported for another scope,
-        /// which is refused otherwise: links declared to that graph's
-        /// nodes would land in this one.
+        /// which is refused otherwise. The links memories declared to
+        /// that graph's nodes are deleted: they spoke of another
+        /// project's code.
         #[arg(long)]
         replace: bool,
     },

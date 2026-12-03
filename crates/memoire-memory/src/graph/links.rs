@@ -338,7 +338,7 @@ pub async fn unlink<B: Backend>(
 ) -> Result<i64, Error<B::Error>> {
     labels.check()?;
     let id = model::memory_id("id", id)?;
-    let (_, dst) = super::node("to", to)?;
+    let (sort, dst) = super::node("to", to)?;
     let relation = relation
         .map(|r| super::relation("relation", r))
         .transpose()?;
@@ -347,23 +347,46 @@ pub async fn unlink<B: Backend>(
     if memory.status == Status::Forgotten {
         return Err(not_current(&memory).into());
     }
-    let matching =
-        "src = ?1 AND dst = ?2 AND origin = 'declared' AND (?3 IS NULL OR relation = ?3)";
-    let params = || vec![text(&id), text(&dst), opt_text(relation.as_deref())];
+    // A link to a node of an imported graph is the one to remove only
+    // while that node is the one this verb read (`?4`, its number): after
+    // another import took the name, a link declared to the node now under
+    // that id is another link.
+    let matching = "src = ?1 AND dst = ?2 AND origin = 'declared' \
+         AND (?3 IS NULL OR relation = ?3) \
+         AND (?4 IS NULL OR EXISTS (SELECT 1 FROM memoire_memory_nodes n \
+                                    WHERE n.id = ?2 AND n.seq = ?4))";
+    let params = |node: Option<i64>| {
+        vec![
+            text(&id),
+            text(&dst),
+            opt_text(relation.as_deref()),
+            node.map_or(memoire_api::SqlValue::Null, store::int),
+        ]
+    };
     let mut batch = Batch::new();
     let count = batch.push(
-        format!("SELECT count(*) AS edges FROM memoire_memory_edges WHERE {matching}"),
-        params(),
+        format!(
+            "SELECT count(*) AS edges, \
+             (SELECT seq FROM memoire_memory_nodes WHERE id = ?2) AS node \
+             FROM memoire_memory_edges WHERE {matching}"
+        ),
+        params(None),
     );
     let results = Store { backend }.read(batch).await?;
-    let held = store::rows(&results[count])
-        .next()
+    let row = store::rows(&results[count]).next();
+    let held = row
+        .as_ref()
         .map(|row| row.int("edges"))
         .transpose()?
         .unwrap_or(0);
     if held == 0 {
         return Ok(0);
     }
+    let node = match (sort, row) {
+        (Sort::Graph, Some(row)) => row.opt_int("node")?,
+        _ => None,
+    };
+    let params = || params(node);
     let author = labels.actor(backend).await?;
     let mut batch = Batch::new();
     let what = match &relation {
@@ -378,7 +401,7 @@ pub async fn unlink<B: Backend>(
         format!(
             "INSERT INTO memoire_memory_events \
              (memory_id, verb, rev, scope, principal, agent, session, detail, created_at) \
-             SELECT m.id, 'unlink', m.rev, m.scope, ?4, ?5, ?6, ?7, \
+             SELECT m.id, 'unlink', m.rev, m.scope, ?5, ?6, ?7, ?8, \
                (SELECT {NOW} WHERE m.status <> 'forgotten' \
                   AND EXISTS (SELECT 1 FROM memoire_memory_edges WHERE {matching})) \
              FROM (SELECT ?1 AS id) asked \
