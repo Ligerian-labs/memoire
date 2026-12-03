@@ -1318,9 +1318,53 @@ fn a_graph_of_one_project_meets_that_projects_memories_only() {
         edges_of(&near["edges"], &in_widget, "declared"),
         ["about g:widget:parse"]
     );
-    // The same scope again is the same graph, imported again.
+    // The declared edges the store holds, as `src relation dst`, sorted.
+    let declared = || -> Vec<String> {
+        let (status, page) = reader.get("/graph/edges");
+        assert_eq!((status, page["next_after"].clone()), (200, Value::Null));
+        let mut held: Vec<String> = page["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["origin"] == "declared")
+            .map(|e| {
+                format!(
+                    "{} {} {}",
+                    e["src"].as_str().unwrap(),
+                    e["relation"].as_str().unwrap(),
+                    e["dst"].as_str().unwrap()
+                )
+            })
+            .collect();
+        held.sort();
+        held
+    };
+    let (status, edge) = writer.post(
+        &format!("/memories/{in_console}/link"),
+        json!({"to": "g:console:parse", "relation": "about"}),
+    );
+    assert_eq!(status, 201, "{edge}");
+    let mut links = vec![
+        format!("{in_widget} about g:widget:parse"),
+        format!("{in_console} about g:console:parse"),
+    ];
+    links.sort();
+    // The same scope again is the same graph, imported again: the link
+    // declared to its node is kept.
     assert_eq!(import("widget", Some(widget)), 1);
     assert_eq!(import("shared", None), 3);
+    assert_eq!(declared(), links);
+    let (_, held) = reader.get("/graph");
+    assert_eq!(held["declared"], 2, "{held}");
+    let (_, near) = reader.get(&format!("/graph/explain?node={in_widget}"));
+    assert_eq!(
+        edges_of(&near["edges"], &in_widget, "declared"),
+        ["about g:widget:parse"]
+    );
+    assert!(
+        each(&near["nodes"], "id").contains(&"g:widget:parse"),
+        "{near}"
+    );
 
     // With `replace`, the name is taken over: the graph is the other
     // project's now, and so are the memories located in it.
@@ -1332,6 +1376,27 @@ fn a_graph_of_one_project_meets_that_projects_memories_only() {
             200,
             json!({"graph": "widget", "nodes": 2, "edges": 1, "located": 1})
         )
+    );
+    // The link declared to the first project's node is gone, though the
+    // second's graph has a node of that id; the other graph's is not.
+    assert_eq!(declared(), [format!("{in_console} about g:console:parse")]);
+    let (_, held) = reader.get("/graph");
+    assert_eq!(held["declared"], 1, "{held}");
+    let (_, near) = reader.get(&format!("/graph/explain?node={in_widget}"));
+    assert!(
+        edges_of(&near["edges"], &in_widget, "declared").is_empty(),
+        "{near}"
+    );
+    assert!(
+        each(&near["nodes"], "id")
+            .iter()
+            .all(|id| !id.starts_with("g:widget:")),
+        "{near}"
+    );
+    let (_, code_side) = reader.get("/graph/explain?node=g%3Awidget%3Aparse");
+    assert_eq!(
+        each(&code_side["nodes"], "id"),
+        ["g:widget:parse", "g:widget:lib"]
     );
     assert_eq!(located(&in_widget), ["locates g:shared:lib"]);
     assert_eq!(
