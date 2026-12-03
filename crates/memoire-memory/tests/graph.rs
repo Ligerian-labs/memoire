@@ -1858,6 +1858,34 @@ fn a_graph_of_one_project_takes_that_projects_citations_only() {
     );
     let unscoped = ready(import::import(&db, &labels(), file("widget", None)));
     assert_eq!(refusal(unscoped).code(), "memory_graph_owned");
+    // A link declared to the graph's code: a refresh under the same scope
+    // keeps it, for the node it brings back.
+    ready(links::link(
+        &db,
+        &labels(),
+        &in_widget,
+        &link("g:widget:lib", "about", Some("the widget's own root")),
+    ))
+    .unwrap();
+    ready(import::import(&db, &labels(), file("widget", Some(widget)))).unwrap();
+    assert_eq!(db.edges(&in_widget, "declared"), ["about g:widget:lib"]);
+    // A link checked against a node that another import replaces before
+    // it is written is refused: the id is the same, the node is not.
+    *db.before_write.borrow_mut() = Some(
+        "DELETE FROM memoire_memory_nodes WHERE id = 'g:widget:lib';
+         INSERT INTO memoire_memory_nodes (id, sort, label, graph, created_at)
+         VALUES ('g:widget:lib', 'graph', 'lib.rs', 'widget', 'now')"
+            .to_owned(),
+    );
+    let raced = ready(links::link(
+        &db,
+        &labels(),
+        &in_console,
+        &link("g:widget:lib", "about", None),
+    ));
+    assert_eq!(refusal(raced).code(), "memory_node_not_found");
+    assert!(db.edges(&in_console, "declared").is_empty());
+    ready(import::import(&db, &labels(), file("widget", Some(widget)))).unwrap();
     let replaced = ready(import::import(
         &db,
         &labels(),
@@ -1869,6 +1897,10 @@ fn a_graph_of_one_project_takes_that_projects_citations_only() {
     .unwrap();
     assert_eq!(replaced.located, 1);
     assert_eq!(located(&in_widget), ["locates g:shared:lib"]);
+    // The graph changed hands: the link declared to the first project's
+    // node did not follow the name into the second's code.
+    assert!(db.edges(&in_widget, "declared").is_empty());
+    assert!(db.nodes().contains(&"g:widget:lib".to_owned()));
     let misplaced = Import {
         graph: "shared".into(),
         replace: true,

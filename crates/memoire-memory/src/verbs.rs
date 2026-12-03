@@ -123,7 +123,7 @@ pub async fn remember<B: Backend>(
     let tags = model::tags(input.tags)?;
     let evidence = model::evidence(input.evidence)?;
     let reason = input.reason.as_deref().map(model::reason).transpose()?;
-    let declared = links::check_all(&input.links)?;
+    let mut declared = links::check_all(&input.links)?;
     let scan = |kind: Option<&str>, scope: Option<&str>, tags: &[String]| {
         model::guard_secrets(
             [("title", title.as_str()), ("body", body.as_str())]
@@ -185,7 +185,7 @@ pub async fn remember<B: Backend>(
         input.force,
     )
     .await?;
-    links::require_ends(backend, &declared).await?;
+    links::require_ends(backend, &mut declared).await?;
 
     let author = labels.actor(backend).await?;
     let id = model::new_memory_id().map_err(Error::NoRandomness)?;

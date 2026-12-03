@@ -19,6 +19,11 @@ pub struct Checked {
     pub dst: String,
     pub relation: String,
     pub note: Option<String>,
+    /// For a node of an imported graph, the node as [`require_ends`] read
+    /// it: its number in the store, which a later import of the graph
+    /// never gives again. The write is refused unless it is still that
+    /// one, so a link never lands in a graph imported in between.
+    pub seen: Option<i64>,
 }
 
 impl Checked {
@@ -67,6 +72,7 @@ pub fn check(at: &str, link: &LinkInput) -> Result<Checked, Refusal> {
             .as_deref()
             .map(|n| super::note(&field("note"), n))
             .transpose()?,
+        seen: None,
     })
 }
 
@@ -83,24 +89,27 @@ pub fn check_all(links: &[LinkInput]) -> Result<Vec<Checked>, Refusal> {
 }
 
 /// Selects what the store holds of `link`'s far end: a memory's status, or
-/// a node's id.
+/// a node's number.
 fn select_end(batch: &mut Batch, link: &Checked) -> usize {
     let table = match link.sort {
-        Sort::Memory => "SELECT status AS found FROM memoire_memory_memories WHERE id = ?1",
-        _ => "SELECT id AS found FROM memoire_memory_nodes WHERE id = ?1",
+        Sort::Memory => {
+            "SELECT status AS found, NULL AS seq FROM memoire_memory_memories WHERE id = ?1"
+        }
+        _ => "SELECT id AS found, seq FROM memoire_memory_nodes WHERE id = ?1",
     };
     batch.push(table, vec![text(&link.dst)])
 }
 
 /// Refuses links whose far end the store does not hold: a memory must be
-/// there and not forgotten, a node of an imported graph must be there.
-/// Tags, evidence and entities are made by the link that names them.
+/// there and not forgotten, a node of an imported graph must be there,
+/// and is noted as read (`seen`). Tags, evidence and entities are made by
+/// the link that names them.
 pub async fn require_ends<B: Backend>(
     backend: &B,
-    links: &[Checked],
+    links: &mut [Checked],
 ) -> Result<(), Error<B::Error>> {
-    let needed: Vec<&Checked> = links
-        .iter()
+    let needed: Vec<&mut Checked> = links
+        .iter_mut()
         .filter(|l| matches!(l.sort, Sort::Memory | Sort::Graph))
         .collect();
     if needed.is_empty() {
@@ -110,10 +119,8 @@ pub async fn require_ends<B: Backend>(
     let indexes: Vec<usize> = needed.iter().map(|l| select_end(&mut batch, l)).collect();
     let results = Store { backend }.read(batch).await?;
     for (link, index) in needed.into_iter().zip(indexes) {
-        let found = store::rows(&results[index])
-            .next()
-            .map(|row| row.text("found"))
-            .transpose()?;
+        let row = store::rows(&results[index]).next();
+        let found = row.as_ref().map(|row| row.text("found")).transpose()?;
         match (link.sort, found.as_deref()) {
             (Sort::Memory, None | Some("forgotten")) => {
                 return Err(not_found(&link.dst, None).into());
@@ -121,20 +128,26 @@ pub async fn require_ends<B: Backend>(
             (_, None) => return Err(node_not_found(&link.dst).into()),
             _ => {}
         }
+        if link.sort == Sort::Graph {
+            link.seen = row.map(|row| row.int("seq")).transpose()?;
+        }
     }
     Ok(())
 }
 
 /// Whether the far end of a link to `?2` is still held, as SQL: a memory
-/// that is not forgotten, a node of an imported graph. The store's own
-/// nodes are written with the link.
+/// that is not forgotten, or the node of an imported graph that was read
+/// (`?8`, its number), not one a later import put under the same id. The
+/// store's own nodes are written with the link.
 fn end_held(sort: Sort) -> Option<&'static str> {
     match sort {
         Sort::Memory => Some(
             "EXISTS (SELECT 1 FROM memoire_memory_memories t \
              WHERE t.id = ?2 AND t.status <> 'forgotten')",
         ),
-        Sort::Graph => Some("EXISTS (SELECT 1 FROM memoire_memory_nodes n WHERE n.id = ?2)"),
+        Sort::Graph => {
+            Some("EXISTS (SELECT 1 FROM memoire_memory_nodes n WHERE n.id = ?2 AND n.seq IS ?8)")
+        }
         Sort::Tag | Sort::Ref | Sort::Entity => None,
     }
 }
@@ -188,15 +201,21 @@ pub fn insert(
                  note = excluded.note, principal = excluded.principal, agent = excluded.agent, \
                  session = excluded.session, created_at = excluded.created_at"
             ),
-            vec![
-                text(src),
-                text(&link.dst),
-                text(&link.relation),
-                opt_text(link.note.as_deref()),
-                text(&author.principal),
-                text(&author.agent),
-                text(&author.session),
-            ],
+            {
+                let mut params = vec![
+                    text(src),
+                    text(&link.dst),
+                    text(&link.relation),
+                    opt_text(link.note.as_deref()),
+                    text(&author.principal),
+                    text(&author.agent),
+                    text(&author.session),
+                ];
+                if link.sort == Sort::Graph {
+                    params.push(link.seen.map_or(memoire_api::SqlValue::Null, store::int));
+                }
+                params
+            },
         );
         if held.is_some() {
             guards.push((index, i));
@@ -256,14 +275,14 @@ pub async fn link<B: Backend>(
 ) -> Result<StoredEdge, Error<B::Error>> {
     labels.check()?;
     let id = model::memory_id("id", id)?;
-    let link = check("", input)?;
+    let mut link = check("", input)?;
     if link.dst == id {
         return Err(model::invalid_field("/to", "invalid").into());
     }
     model::guard_secrets(link.fields().chain(labels.fields()))?;
     model::guard_labels(link.label())?;
     current(backend, &id).await?;
-    require_ends(backend, std::slice::from_ref(&link)).await?;
+    require_ends(backend, std::slice::from_mut(&mut link)).await?;
     let author = labels.actor(backend).await?;
     let mut batch = Batch::new();
     let guarded = store::append_guarded_event(
@@ -422,6 +441,7 @@ mod tests {
                 dst: ID.into(),
                 relation: "depends_on".into(),
                 note: Some("why".into()),
+                seen: None,
             }
         );
         assert_eq!(summary(&checked), format!("depends_on {ID}: why"));

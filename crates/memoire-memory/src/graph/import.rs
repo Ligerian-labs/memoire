@@ -207,6 +207,23 @@ pub async fn import<B: Backend>(
                 vec![text(&graph), store::opt_text(part.scope.as_deref())],
             ));
         }
+        // A graph that changes hands takes no link with it: what memories
+        // declared to the nodes of the one that held the name spoke of
+        // that project's code, and an id of the same spelling in the new
+        // graph is another thing. A refresh under the same scope keeps
+        // them, for the nodes it brings back.
+        batch.push(
+            "DELETE FROM memoire_memory_edges WHERE graph IS NULL \
+             AND dst >= ?2 AND dst < ?3 AND EXISTS ( \
+               SELECT 1 FROM memoire_memory_meta WHERE key = 'graph:' || ?1 \
+                 AND json_extract(value, '$.scope') IS NOT ?4)",
+            vec![
+                text(&graph),
+                text(&graph_node_id(&graph, "")),
+                text(&format!("g:{graph};")),
+                store::opt_text(part.scope.as_deref()),
+            ],
+        );
         batch.push("DELETE FROM memoire_memory_edges WHERE graph = ?1", name());
         batch.push("DELETE FROM memoire_memory_nodes WHERE graph = ?1", name());
         batch.push(

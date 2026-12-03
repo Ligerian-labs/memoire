@@ -70,8 +70,10 @@ pub const MIGRATIONS: &[&[&str]] = &[&[
     "ALTER TABLE memoire_memory_events RENAME COLUMN summary TO detail",
     // What memories link to besides each other, and the links. A memory
     // is a node by its id and has no row here.
+    // AUTOINCREMENT, here and on the edges: a number is never given again,
+    // so what names a row by it never finds another in its place.
     "CREATE TABLE memoire_memory_nodes (
-  seq INTEGER PRIMARY KEY,
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
   id TEXT NOT NULL UNIQUE,
   sort TEXT NOT NULL CHECK (sort IN ('tag','ref','entity','graph')),
   label TEXT NOT NULL, norm TEXT,
@@ -84,8 +86,6 @@ pub const MIGRATIONS: &[&[&str]] = &[&[
     // segment of their paths.
     "CREATE INDEX memoire_memory_nodes_anchor ON memoire_memory_nodes (file_name) WHERE anchor = 1",
     "CREATE INDEX memoire_memory_nodes_cited ON memoire_memory_nodes (file_name) WHERE sort = 'ref'",
-    // AUTOINCREMENT: an edge's `seq` is never given again, so a read that
-    // names an edge by it never finds another one in its place.
     "CREATE TABLE memoire_memory_edges (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   src TEXT NOT NULL, dst TEXT NOT NULL, relation TEXT NOT NULL,
