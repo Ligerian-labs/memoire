@@ -223,20 +223,13 @@ pub(crate) const EDGE_COLUMNS: &str =
 pub(crate) const NODE_COLUMNS: &str = "n.seq, n.id, n.sort, n.label, n.graph, n.file_type, n.source_file, n.source_location, \
      n.community";
 
-/// Removes what the edges just deleted leave behind: the store's own nodes
-/// (tags, evidence, entities) that no edge ends on, then the `locates`
-/// edges of evidence nodes that went. Every batch that deletes edges ends
-/// with it.
+/// Removes what the edges just deleted leave behind: the store's own
+/// nodes (tags, evidence, entities) that no edge ends on. Every batch
+/// that deletes edges ends with it.
 pub fn sweep(batch: &mut Batch) {
     batch.push(
         "DELETE FROM memoire_memory_nodes WHERE graph IS NULL \
          AND NOT EXISTS (SELECT 1 FROM memoire_memory_edges e WHERE e.dst = memoire_memory_nodes.id)",
-        vec![],
-    );
-    // Found through the unique index, by the `ref:` prefix of their source.
-    batch.push(
-        "DELETE FROM memoire_memory_edges WHERE src >= 'ref:' AND src < 'ref;' \
-         AND NOT EXISTS (SELECT 1 FROM memoire_memory_nodes n WHERE n.id = memoire_memory_edges.src)",
         vec![],
     );
 }

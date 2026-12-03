@@ -31,6 +31,17 @@ pub const MAX_REBUILD_PAGE: i64 = 50;
 /// Default and largest `limit` of `pending`.
 pub const DEFAULT_PENDING_LIMIT: i64 = 10;
 pub const MAX_PENDING_LIMIT: i64 = 50;
+/// The relations a model's link may have. A declared link's relation is
+/// free; a model's is one of these, so that nothing of what a model read
+/// beside the memory, such as a candidate's wording, can travel in it.
+pub const MODEL_RELATIONS: [&str; 6] = [
+    "depends_on",
+    "elaborates",
+    "contradicts",
+    "same_topic",
+    "example_of",
+    "caused_by",
+];
 /// Most links one `remember` declares, and most entities and links one
 /// annotation holds.
 pub const MAX_LINKS: usize = 12;
@@ -318,6 +329,11 @@ pub struct ImportRequest {
     /// answered. Required on every part without `reset`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generation: Option<String>,
+    /// With `reset`: the project scope the graph is of. Its files are then
+    /// connected to the citations of that scope's memories only. Without,
+    /// to those of every scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nodes: Vec<ImportNode>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -413,6 +429,10 @@ pub struct GraphInfo {
     pub edges: i64,
     /// When its last import finished; `None` while one is under way.
     pub imported_at: Option<String>,
+    /// The project scope it was imported for: only that scope's memories
+    /// are connected to its files. Absent when it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
 }
 
 /// `GET …/memory/graph`: what the graph holds.

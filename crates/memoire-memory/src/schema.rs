@@ -97,6 +97,13 @@ pub const MIGRATIONS: &[&[&str]] = &[&[
     // the first few of a node that has many.
     "CREATE INDEX memoire_memory_edges_out ON memoire_memory_edges (src, score DESC, seq)",
     "CREATE INDEX memoire_memory_edges_in ON memoire_memory_edges (dst, score DESC, seq)",
+    // The same without the edges of imported graphs, for the hops that
+    // do not follow them: a node of a code graph with a great many
+    // imported edges then costs only its few others.
+    "CREATE INDEX memoire_memory_edges_own_out ON memoire_memory_edges (src, score DESC, seq) \
+     WHERE origin <> 'imported'",
+    "CREATE INDEX memoire_memory_edges_own_in ON memoire_memory_edges (dst, score DESC, seq) \
+     WHERE origin <> 'imported'",
     "CREATE INDEX memoire_memory_edges_graph ON memoire_memory_edges (graph)",
     "CREATE TABLE memoire_memory_extractions (
   memory_id TEXT PRIMARY KEY, rev INTEGER NOT NULL,

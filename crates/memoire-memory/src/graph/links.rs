@@ -39,6 +39,14 @@ impl Checked {
     }
 }
 
+impl Checked {
+    /// The label of the node this link makes, for [`model::guard_labels`]:
+    /// the store keeps it in lowercase too.
+    pub fn label(&self) -> Option<(&'static str, &str)> {
+        (self.sort != Sort::Memory).then(|| ("to", super::own_label(&self.dst)))
+    }
+}
+
 /// One link's input, given under `at` (a JSON Pointer without its `/`, as
 /// `links/0`, or empty for a body that is the link).
 pub fn check(at: &str, link: &LinkInput) -> Result<Checked, Refusal> {
@@ -194,7 +202,7 @@ pub fn insert(
             guards.push((index, i));
         }
         if link.sort == Sort::Ref {
-            derive::locate(batch, derive::Located::Nodes(&[&link.dst]));
+            derive::locate(batch, derive::Located::Memories(&derive::memory_json(src)));
         }
     }
     guards
@@ -256,6 +264,7 @@ pub async fn link<B: Backend>(
         return Err(model::invalid_field("/to", "invalid").into());
     }
     model::guard_secrets(link.fields().chain(labels.fields()))?;
+    model::guard_labels(link.label())?;
     current(backend, &id).await?;
     require_ends(backend, std::slice::from_ref(&link)).await?;
     let author = labels.actor(backend).await?;
@@ -367,6 +376,10 @@ pub async fn unlink<B: Backend>(
         format!("DELETE FROM memoire_memory_edges WHERE {matching}"),
         params(),
     );
+    if dst.starts_with("ref:") {
+        // The code that link's citation named, unless another still does.
+        derive::relocate(&mut batch, &id);
+    }
     sweep(&mut batch);
     match (Store { backend }).write(batch).await {
         Ok(results) => Ok(i64::try_from(results[deleted].rows_affected).unwrap_or(i64::MAX)),

@@ -151,6 +151,19 @@ impl Db {
                 );
             }
         }
+        let bytes: usize = rows
+            .iter()
+            .flatten()
+            .map(|value: &SqlValue| match value {
+                SqlValue::Text(text) => text.len() + 2,
+                SqlValue::Blob(blob) => blob.len(),
+                _ => 8,
+            })
+            .sum();
+        assert!(
+            bytes <= memoire_api::limits::MAX_RESULT_BYTES,
+            "an answer of {bytes} bytes: {sql}"
+        );
         Ok(StatementResult {
             rows_affected: if columns.is_empty() {
                 self.conn.changes()
@@ -812,7 +825,8 @@ fn path_finds_the_fewest_hops_and_ignores_shared_tags() {
     let depths: Vec<_> = path.nodes.iter().map(|n| n.depth).collect();
     assert_eq!(depths, [0, 1, 2, 3]);
 
-    assert!(!ready(walk::path(&db, &a, &c, 2)).unwrap().found);
+    let short = ready(walk::path(&db, &a, &c, 2)).unwrap();
+    assert!(!short.found && !short.exhausted);
     // Nor is a tag passed through by a link of another name.
     let left = db.remember("Left of a tag", Remember::default());
     let right = db.remember("Right of a tag", Remember::default());
@@ -858,6 +872,7 @@ fn app_graph() -> Import {
         graph: "app".into(),
         reset: true,
         generation: None,
+        scope: None,
         nodes: vec![
             import_node(
                 "snapshot_rs",
@@ -895,25 +910,27 @@ fn an_imported_graph_meets_the_memories_that_cite_its_files() {
         },
     );
     let imported = ready(import::import(&db, &labels(), app_graph())).unwrap();
+    // The two memories that cite the file are each connected to it.
     assert_eq!(
         (imported.nodes, imported.edges, imported.located),
-        (3, 1, 1)
-    );
-    assert_eq!(
-        db.edges("ref:crates/gateway/src/snapshot.rs", "derived"),
-        ["locates g:app:snapshot_rs"]
+        (3, 1, 2)
     );
     assert!(
-        db.edges("ref:crates/memory/src/lib.rs", "derived")
-            .is_empty()
+        db.edges(&a, "derived")
+            .contains(&"locates g:app:snapshot_rs".to_owned())
+    );
+    assert!(
+        !db.edges(&vague, "derived")
+            .iter()
+            .any(|edge| edge.starts_with("locates"))
     );
 
     // From the memory to the function, through the file.
     let path = ready(walk::path(&db, &a, "g:app:snapshot_restore", 6)).unwrap();
     let relations: Vec<_> = path.edges.iter().map(|e| e.relation.as_str()).collect();
-    assert_eq!(relations, ["cites", "locates", "contains"]);
+    assert_eq!(relations, ["locates", "contains"]);
     assert_eq!(
-        path.nodes[3].source_file.as_deref(),
+        path.nodes[2].source_file.as_deref(),
         Some("crates/gateway/src/snapshot.rs")
     );
     // A traversal reaches the file, and does not go on into the graph:
@@ -921,9 +938,10 @@ fn an_imported_graph_meets_the_memories_that_cite_its_files() {
     let around = explain(&db, &a, 3, 2_000);
     assert!(ids(&around).contains(&"g:app:snapshot_rs"));
     assert!(!ids(&around).contains(&"g:app:snapshot_restore"));
+    // The file: what it holds, and the two memories that cite it.
     assert_eq!(
         ids(&explain(&db, "g:app:snapshot_rs", 1, 2_000))[1..].len(),
-        2
+        3
     );
     // A label given whole wins over one that only holds its words.
     ready(links::link(
@@ -1014,7 +1032,7 @@ fn an_imported_graph_meets_the_memories_that_cite_its_files() {
         },
     ))
     .unwrap();
-    assert_eq!((last.nodes, last.edges, last.located), (1, 0, 1));
+    assert_eq!((last.nodes, last.edges, last.located), (1, 0, 3));
     assert_eq!(last.generation, None);
     // The import is over: a part that names it again is refused, as is a
     // part of an import another `reset` replaced, and a part that names
@@ -1074,8 +1092,9 @@ fn an_imported_graph_meets_the_memories_that_cite_its_files() {
             .is_empty()
     );
     assert!(
-        db.edges("ref:crates/gateway/src/snapshot.rs", "derived")
-            .is_empty()
+        !db.edges(&a, "derived")
+            .iter()
+            .any(|edge| edge.starts_with("locates"))
     );
 
     // A credential is refused wherever an import would store it.
@@ -1247,6 +1266,23 @@ fn a_model_annotates_what_it_read() {
     assert_eq!(
         refusal(annotate(&a, 3, &[], vec![])).detail(),
         Some(("/rev".into(), "out_of_range"))
+    );
+    // A model's link has one of the known relations: nothing it read
+    // beside the memory travels in a relation of its own making.
+    let invented = ModelLink {
+        to: b.clone(),
+        relation: "widget_frobnicator".into(),
+        score: None,
+    };
+    assert_eq!(
+        refusal(annotate(&a, 2, &[], vec![invented])).detail(),
+        Some(("/links/0/relation".into(), "not_allowed"))
+    );
+    // Words of the memory put together in another order are not a name
+    // it gives.
+    assert_eq!(
+        refusal(annotate(&a, 2, &["text new"], vec![])).detail(),
+        Some(("/entities/0".into(), "not_allowed"))
     );
 }
 
@@ -1447,16 +1483,16 @@ fn a_path_stays_within_the_gateways_limits_on_a_large_graph() {
     assert_eq!(hops, ["g:star:leaf3", "g:star:hub", "g:star:leaf10400"]);
     assert_eq!(two.nodes[2].depth, 2);
 
-    // Two trees with no edge between them, each larger than half of what
-    // a search visits: it gives up and says so, where a small graph
-    // without a path says there is none.
+    // Two trees with no edge between them, each larger than what a
+    // search visits: it gives up and says so. Asked for fewer hops than
+    // the trees are deep, it reads both sides out and says there is none.
     let (mut nodes, mut edges) = (Vec::new(), Vec::new());
     for tree in ["a", "b"] {
         nodes.push(plain_node(tree.to_string(), "root"));
-        for i in 0..105 {
+        for i in 0..150 {
             nodes.push(plain_node(format!("{tree}{i}"), "branch"));
             edges.push(plain_edge(tree.to_string(), format!("{tree}{i}")));
-            for j in 0..105 {
+            for j in 0..150 {
                 nodes.push(plain_node(format!("{tree}{i}x{j}"), "twig"));
                 edges.push(plain_edge(format!("{tree}{i}"), format!("{tree}{i}x{j}")));
             }
@@ -1465,7 +1501,9 @@ fn a_path_stays_within_the_gateways_limits_on_a_large_graph() {
     import_all(&db, "woods", nodes, edges);
     let apart = ready(walk::path(&db, "g:woods:a0x0", "g:woods:b0x0", 8)).unwrap();
     assert!(!apart.found && apart.exhausted, "{apart:?}");
-    let near = ready(walk::path(&db, "g:woods:a0x0", "g:woods:a104x104", 8)).unwrap();
+    let short = ready(walk::path(&db, "g:woods:a0x0", "g:woods:b0x0", 4)).unwrap();
+    assert!(!short.found && !short.exhausted, "{short:?}");
+    let near = ready(walk::path(&db, "g:woods:a0x0", "g:woods:a149x149", 8)).unwrap();
     assert!(near.found && near.edges.len() == 4);
     let lonely = db.remember("Nothing links here", Remember::default());
     let none = ready(walk::path(&db, &lonely, "g:woods:a", 8)).unwrap();
@@ -1588,6 +1626,229 @@ fn labels_are_found_whole_and_whatever_their_case() {
     assert_eq!(db.edges(&cited, "derived"), ["cites ref:src/a.rs"]);
 }
 
+#[test]
+fn a_rebuild_does_not_write_back_what_a_purge_erased() {
+    let db = Db::new();
+    let kept = db.remember(
+        "Kept",
+        Remember {
+            evidence: strings(&["docs/kept.md"]),
+            ..Remember::default()
+        },
+    );
+    let leak = db.remember(
+        "Leaked",
+        Remember {
+            evidence: strings(&["the leaked sentence"]),
+            tags: strings(&["oops"]),
+            ..Remember::default()
+        },
+    );
+    // The rebuild read its page; the memory is purged before it writes.
+    *db.before_write.borrow_mut() = Some(format!(
+        "DELETE FROM memoire_memory_edges WHERE src = '{leak}';
+         DELETE FROM memoire_memory_nodes WHERE id IN ('ref:the leaked sentence', 'tag:oops');
+         DELETE FROM memoire_memory_fts WHERE rowid =
+           (SELECT seq FROM memoire_memory_memories WHERE id = '{leak}');
+         DELETE FROM memoire_memory_memories WHERE id = '{leak}'"
+    ));
+    ready(derive::rebuild_all(&db)).unwrap();
+    assert_eq!(db.nodes(), ["ref:docs/kept.md"]);
+    assert_eq!(db.edges(&kept, "derived"), ["cites ref:docs/kept.md"]);
+    assert_eq!(
+        db.column("SELECT count(*) FROM memoire_memory_edges WHERE src LIKE '%' AND src NOT IN (SELECT id FROM memoire_memory_memories)"),
+        ["0"]
+    );
+}
+
+#[test]
+fn the_lowercase_the_store_keeps_of_a_label_is_scanned_too() {
+    let db = Db::new();
+    let a = db.remember("A memory", Remember::default());
+    // Uppercase, the scanner does not know this key; lowered, as a label
+    // with a non-ASCII capital is kept for searching, it does.
+    let shouted = format!("É {}{}", ["SK-", "ANT-"].concat(), "ABCDEFGH".repeat(4));
+    assert!(memoire_memory::secrets::scan(&shouted).is_none());
+    assert!(derive::norm(&shouted).is_none());
+    assert_eq!(derive::norm("CAFÉ").as_deref(), Some("café"));
+    // SQLite's own lowering is enough where only ASCII has capitals.
+    assert!(derive::norm("Café").is_none());
+    let linked = ready(links::link(
+        &db,
+        &labels(),
+        &a,
+        &link(&format!("ref:{shouted}"), "cites", None),
+    ));
+    assert_eq!(refusal(linked).code(), "memory_secret_detected");
+    let cited = Remember {
+        title: "Cites it".into(),
+        evidence: vec![shouted.clone()],
+        ..Remember::default()
+    };
+    assert_eq!(
+        refusal(ready(verbs::remember(&db, &labels(), cited, || None))).code(),
+        "memory_secret_detected"
+    );
+    let labelled = Import {
+        nodes: vec![plain_node("x".into(), &shouted)],
+        ..app_graph()
+    };
+    assert_eq!(
+        refusal(ready(import::import(&db, &labels(), labelled))),
+        Refusal::SecretDetected {
+            pattern: "anthropic_api_key".into(),
+            field: "nodes".into()
+        }
+    );
+    assert!(db.nodes().is_empty());
+}
+
+#[test]
+fn a_graph_of_one_project_takes_that_projects_citations_only() {
+    let db = Db::new();
+    let file = |graph: &str, scope: Option<&str>| Import {
+        graph: graph.into(),
+        scope: scope.map(str::to_owned),
+        nodes: vec![import_node("lib", "lib.rs", "src/lib.rs")],
+        edges: vec![],
+        ..app_graph()
+    };
+    let widget = "project:example.com/acme/widget";
+    let console = "project:example.com/acme/console";
+    ready(import::import(&db, &labels(), file("widget", Some(widget)))).unwrap();
+    ready(import::import(
+        &db,
+        &labels(),
+        file("console", Some(console)),
+    ))
+    .unwrap();
+    let cites = |title: &str, scope: &str| {
+        db.remember(
+            title,
+            Remember {
+                scope: Some(scope.into()),
+                evidence: strings(&["src/lib.rs:7"]),
+                ..Remember::default()
+            },
+        )
+    };
+    let located = |id: &str| -> Vec<String> {
+        db.edges(id, "derived")
+            .into_iter()
+            .filter(|edge| edge.starts_with("locates"))
+            .collect()
+    };
+    // The same relative path is a different file in each repository.
+    let in_widget = cites("The widget's root", widget);
+    let in_console = cites("The console's root", console);
+    let elsewhere = cites("Some other root", "global");
+    assert_eq!(located(&in_widget), ["locates g:widget:lib"]);
+    assert_eq!(located(&in_console), ["locates g:console:lib"]);
+    assert!(located(&elsewhere).is_empty());
+    // An import finds the memories written before it, of its scope alone.
+    let again = ready(import::import(&db, &labels(), file("widget", Some(widget)))).unwrap();
+    assert_eq!(again.located, 1);
+    assert_eq!(located(&in_console), ["locates g:console:lib"]);
+    // A graph without a scope is anyone's.
+    let shared = ready(import::import(&db, &labels(), file("shared", None))).unwrap();
+    assert_eq!(shared.located, 3);
+    assert_eq!(located(&elsewhere), ["locates g:shared:lib"]);
+    let status = ready(import::status(&db)).unwrap();
+    let scopes: Vec<_> = status
+        .graphs
+        .iter()
+        .map(|g| (g.name.as_str(), g.scope.as_deref()))
+        .collect();
+    assert_eq!(
+        scopes,
+        [
+            ("console", Some(console)),
+            ("shared", None),
+            ("widget", Some(widget))
+        ]
+    );
+    // A link declared to a cited text is located like a citation, and
+    // taking it back takes the code with it.
+    let bare = db.remember(
+        "Says nothing of files",
+        Remember {
+            scope: Some(widget.into()),
+            ..Remember::default()
+        },
+    );
+    ready(links::link(
+        &db,
+        &labels(),
+        &bare,
+        &link("ref:src/lib.rs", "about", None),
+    ))
+    .unwrap();
+    assert_eq!(
+        located(&bare),
+        ["locates g:shared:lib", "locates g:widget:lib"]
+    );
+    ready(links::unlink(&db, &labels(), &bare, "ref:src/lib.rs", None)).unwrap();
+    assert!(located(&bare).is_empty());
+    // An import that started and holds no node yet is listed, under way.
+    let open = ready(import::import(
+        &db,
+        &labels(),
+        Import {
+            graph: "empty".into(),
+            reset: true,
+            ..Import::default()
+        },
+    ))
+    .unwrap();
+    assert!(open.generation.is_some());
+    let status = ready(import::status(&db)).unwrap();
+    let empty = status.graphs.iter().find(|g| g.name == "empty").unwrap();
+    assert_eq!((empty.nodes, empty.imported_at.as_deref()), (0, None));
+    // A scope belongs to the part that starts an import.
+    let late = Import {
+        graph: "empty".into(),
+        generation: open.generation,
+        scope: Some(widget.into()),
+        ..Import::default()
+    };
+    assert_eq!(
+        refusal(ready(import::import(&db, &labels(), late))).detail(),
+        Some(("/scope".into(), "not_allowed"))
+    );
+}
+
+#[test]
+fn a_path_from_a_memory_with_thousands_of_long_links_fits_one_answer() {
+    let db = Db::new();
+    let hub = db.remember("Links to a great many long citations", Remember::default());
+    // Enough links, each with the longest id and note in four-byte
+    // characters, that one unbounded read of them would pass what a
+    // statement may answer.
+    let wide = "\u{1F600}";
+    let note = wide.repeat(240);
+    let count = 5_700;
+    // Written straight into the store: the verb, one link at a time,
+    // would take minutes.
+    db.conn
+        .execute_batch(&format!(
+            "WITH RECURSIVE n (i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < {count} - 1)
+             INSERT INTO memoire_memory_nodes (id, sort, label, created_at)
+             SELECT 'ref:' || printf('%04d', i) || replace(printf('%0496d', 0), '0', '{wide}'),
+                    'ref', printf('%04d', i), 'now' FROM n;
+             INSERT INTO memoire_memory_edges
+               (src, dst, relation, origin, score, note, created_at)
+             SELECT '{hub}', id, 'cites', 'declared', 1.0, '{note}', 'now'
+             FROM memoire_memory_nodes WHERE sort = 'ref';"
+        ))
+        .unwrap();
+    let last = format!("ref:{:04}{}", count - 1, wide.repeat(496));
+    let path = ready(walk::path(&db, &hub, &last, 6)).unwrap();
+    assert!(path.found && path.edges.len() == 1);
+    // The note of the one edge the path is made of comes with it.
+    assert_eq!(path.edges[0].note.as_deref(), Some(note.as_str()));
+    assert!(explain(&db, &hub, 1, 2_000).truncated);
+}
+
 /// Timings on a store of the size the graph is meant to hold: run with
 /// `cargo test --release -p memoire-memory --test graph -- --ignored --nocapture`.
 #[test]
@@ -1676,6 +1937,18 @@ fn measure_a_large_store() {
     });
     timed("explain a memory, 2 hops", &mut || {
         drop(explain(&db, &ids[10], 2, 2_000))
+    });
+    // A memory linked to the hub: the second hop reads the hub without
+    // its quarter of a million imported edges.
+    ready(links::link(
+        &db,
+        &labels(),
+        &ids[11],
+        &link("g:big:hub", "about", None),
+    ))
+    .unwrap();
+    timed("explain a memory linked to the hub, 2 hops", &mut || {
+        drop(explain(&db, &ids[11], 2, 2_000))
     });
     timed("path memory to a far function", &mut || {
         let path = ready(walk::path(&db, &ids[10], "g:big:f1500m7", 8)).unwrap();

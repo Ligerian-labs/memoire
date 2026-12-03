@@ -36,9 +36,10 @@ pub const NODE_ROWS: i64 = 200;
 /// Edges followed from a node the traversal reached on its way, counted
 /// on the edges whose far end it may reach. A seed's are all followed.
 pub const FANOUT: usize = 12;
-/// Edges `path` reads in one statement, and the most it reads in all
-/// before it gives up, as it does past [`PATH_VISITS`] nodes.
-pub const PATH_PAGE: i64 = memoire_api::limits::MAX_RESULT_ROWS as i64;
+/// Edges `path` reads in one statement: a page of the longest ids two
+/// nodes can have stays under what one answer may weigh. And the most it
+/// reads in all before it gives up, as it does past [`PATH_VISITS`] nodes.
+pub const PATH_PAGE: i64 = 2_000;
 pub const PATH_EDGES: usize = 200_000;
 pub const PATH_VISITS: usize = 20_000;
 /// Most words a label search reads every label for: the longest of the
@@ -100,13 +101,16 @@ fn select_hop(
 }
 
 /// Selects one page, in `seq` order after `after`, of the edges with an
-/// end among `frontier`. Edges that end on a tag are left out, whatever
-/// their relation, but for the path's own `ends`: a path may start or end
-/// at a tag, not pass through one.
+/// end among `frontier`, without their notes: a search reads many edges
+/// and prints few. Edges that end on a tag are left out, whatever their
+/// relation, but for the path's own `ends`: a path may start or end at a
+/// tag, not pass through one.
 fn select_path_page(batch: &mut Batch, frontier: &SqlValue, after: i64, ends: [&str; 2]) -> usize {
     let arm = |end: &str| {
         format!(
-            "SELECT {EDGE_COLUMNS} FROM json_each(?1) f \
+            "SELECT e.seq, e.src, e.dst, e.relation, e.origin, e.score, \
+                    NULL AS confidence, NULL AS graph, NULL AS note \
+             FROM json_each(?1) f \
              JOIN memoire_memory_edges e ON e.{end} = f.value \
              WHERE (substr(e.dst, 1, 4) <> 'tag:' OR e.dst IN (?4, ?5)) AND e.seq > ?2"
         )
@@ -766,12 +770,34 @@ pub async fn path<B: Backend>(
             for (depth, node) in nodes.iter_mut().enumerate() {
                 node.depth = depth as i64;
             }
+            // The notes of the few edges the path is made of.
+            let seqs: Vec<i64> = hops.iter().map(|edge| edge.seq).collect();
+            let mut batch = Batch::new();
+            let index = batch.push(
+                "SELECT seq, note FROM memoire_memory_edges \
+                 WHERE seq IN (SELECT value FROM json_each(?1)) AND note IS NOT NULL",
+                vec![SqlValue::Text(
+                    serde_json::to_string(&seqs).expect("numbers serialize"),
+                )],
+            );
+            let results = Store { backend }.read(batch).await?;
+            for row in store::rows(&results[index]) {
+                let (seq, note) = (row.int("seq")?, row.opt_text("note")?);
+                for edge in hops.iter_mut().filter(|edge| edge.seq == seq) {
+                    edge.note.clone_from(&note);
+                }
+            }
             return Ok(GraphPath {
                 found: true,
                 exhausted: false,
                 nodes,
                 edges: hops.into_iter().map(printed).collect(),
             });
+        }
+        // No join, and no hop left for either side: there is no path of
+        // that length, whatever the caps, and nothing more to read.
+        if side.radius + 1 + other.radius >= max_depth {
+            return Ok(none(false));
         }
         if side.reached.len() + other.reached.len() + steps.len() > PATH_VISITS {
             return Ok(none(true));

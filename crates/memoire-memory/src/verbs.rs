@@ -144,6 +144,14 @@ pub async fn remember<B: Backend>(
         )
     };
     scan(input.kind.as_deref(), input.scope.as_deref(), &tags)?;
+    // What becomes a node's label, in the lowercase the store also keeps.
+    model::guard_labels(
+        evidence
+            .iter()
+            .flat_map(|e| derive::stored_texts(e))
+            .map(|e| ("evidence", e))
+            .chain(declared.iter().filter_map(links::Checked::label)),
+    )?;
     let old = match supersedes.as_deref() {
         Some(id) => Some(read_memory(backend, id).await?),
         None => None,
@@ -222,16 +230,28 @@ pub async fn remember<B: Backend>(
     );
     store::insert_memory(&mut batch, &id);
     store::insert_search(&mut batch, &id);
+    let references = derive::references(&id, &body, &evidence, &tags);
+    let cites = references
+        .iter()
+        .any(|r| r.sort == Some(crate::graph::Sort::Ref))
+        || declared.iter().any(|l| l.sort == crate::graph::Sort::Ref);
     derive::write(
         &mut batch,
         &[derive::Source {
             id: &id,
             rev: None,
-            references: derive::references(&id, &body, &evidence, &tags),
+            references,
         }],
         false,
     );
     let link_guards = links::insert(&mut batch, &id, &declared, &author);
+    if cites {
+        // Once its citations and declared links are in: the code they name.
+        derive::locate(
+            &mut batch,
+            derive::Located::Memories(&derive::memory_json(&id)),
+        );
+    }
     if let Some((old, _)) = replace {
         store::update_memory(&mut batch, &old.id, old.rev, false);
         store::update_status(&mut batch, &old.id);
@@ -450,6 +470,13 @@ pub async fn revise<B: Backend>(
             .chain(labels.fields()),
     )?;
 
+    model::guard_labels(
+        evidence
+            .iter()
+            .chain(&add_evidence)
+            .flat_map(|e| derive::stored_texts(e))
+            .map(|e| ("evidence", e)),
+    )?;
     let current = read_memory(backend, &id).await?;
     if !current.status.is_current() {
         return Err(not_current(&current).into());
@@ -515,6 +542,10 @@ pub async fn revise<B: Backend>(
             references: derive::references(id, &next.body, &next.evidence, &next.tags),
         }],
         true,
+    );
+    derive::locate(
+        &mut batch,
+        derive::Located::Memories(&derive::memory_json(id)),
     );
     crate::graph::sweep(&mut batch);
     store::append_event(&mut batch, id, "revise", &author, &reason);

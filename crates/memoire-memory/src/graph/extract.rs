@@ -18,7 +18,7 @@ use crate::trust::{check_rev, text_read_at, write_guarded};
 use crate::verbs::{not_current, read_memory};
 use crate::{Backend, Error, Labels, Refusal};
 use memoire_api::SqlValue;
-use memoire_api::graph::{MAX_ENTITIES, MAX_LINKS, MAX_PENDING_LIMIT};
+use memoire_api::graph::{MAX_ENTITIES, MAX_LINKS, MAX_PENDING_LIMIT, MODEL_RELATIONS};
 use serde_json::{Value, json};
 
 /// Longest name of an entity, in characters.
@@ -143,14 +143,19 @@ fn words(text: &str) -> impl Iterator<Item = String> + '_ {
         })
 }
 
-/// Whether the entity `name` is named by the memory's own `title` and
-/// `body`: each of its words is one of theirs. A reading may only say
-/// what its memory says. The candidates a model was shown are other
-/// memories, and a name taken from one of them would stay on this memory
-/// after that one is purged.
+/// Whether the entity `name` is named by the memory's own `title` or
+/// `body`: its words stand there, in that order and next to each other. A
+/// reading may only say what its memory says. The candidates a model was
+/// shown are other memories, and a name taken from one of them, or put
+/// together from this memory's scattered words, would stay on this
+/// memory after that one is purged.
 pub fn grounded(name: &str, title: &str, body: &str) -> bool {
-    let said: std::collections::HashSet<String> = words(title).chain(words(body)).collect();
-    words(name).all(|word| said.contains(&word))
+    let name: Vec<String> = words(name).collect();
+    name.is_empty()
+        || [title, body].into_iter().any(|text| {
+            let said: Vec<String> = words(text).collect();
+            said.windows(name.len()).any(|run| run == name.as_slice())
+        })
 }
 
 /// `annotate`: stores a model's reading of memory `id` in place of any
@@ -186,6 +191,9 @@ pub async fn annotate<B: Backend>(
             return Err(model::invalid_field(format!("/links/{i}/to"), "invalid").into());
         }
         let relation = super::relation(&format!("links/{i}/relation"), &link.relation)?;
+        if !MODEL_RELATIONS.contains(&relation.as_str()) {
+            return Err(model::invalid_field(format!("/links/{i}/relation"), "not_allowed").into());
+        }
         let score = super::score(
             &format!("links/{i}/score"),
             link.score.unwrap_or(DEFAULT_SCORE),
@@ -337,6 +345,15 @@ mod tests {
         assert!(grounded("DATABASE-FILES", title, ""));
         assert!(grounded(
             "the reader",
+            title,
+            "It closes the readers first."
+        ));
+        // The words must stand together, in that order: a name put
+        // together from scattered words is not the memory's.
+        assert!(!grounded("file database", title, ""));
+        assert!(!grounded("replace file", title, ""));
+        assert!(!grounded(
+            "database readers",
             title,
             "It closes the readers first."
         ));

@@ -9,8 +9,10 @@
 //! with `reset`, which removes what the store held under that name, the
 //! last with `done`, which drops the edges whose ends the graph does not
 //! hold and connects the graph to the memories: a memory that cites a
-//! file gets, through its evidence node, a `locates` edge to the node that
-//! stands for that file. A `reset` and a `done` with nothing between them
+//! file gets a `locates` edge to the node that stands for that file. A
+//! graph imported for a project scope is connected to that scope's
+//! memories only, since a relative path names a different file in every
+//! repository. A `reset` and a `done` with nothing between them
 //! remove the graph.
 use super::{
     GraphInfo, GraphStatus, ImportEdge, ImportNode, Imported, LABEL_MAX_CHARS, NODE_ID_MAX_CHARS,
@@ -37,6 +39,8 @@ pub struct Import {
     pub reset: bool,
     /// The import a part without `reset` continues.
     pub generation: Option<String>,
+    /// With `reset`, the project scope the graph is of.
+    pub scope: Option<String>,
     pub nodes: Vec<ImportNode>,
     pub edges: Vec<ImportEdge>,
     pub done: bool,
@@ -135,6 +139,7 @@ pub async fn import<B: Backend>(
     model::guard_secrets(
         [("graph", graph.as_str())]
             .into_iter()
+            .chain(part.scope.iter().map(|scope| ("scope", scope.as_str())))
             .chain(part.nodes.iter().flat_map(|node| {
                 [
                     Some(node.id.as_str()),
@@ -167,6 +172,15 @@ pub async fn import<B: Backend>(
             Some(given) => given.to_owned(),
         }
     };
+    // A label is also kept in the lowercase words are searched in.
+    model::guard_labels(part.nodes.iter().map(|node| ("nodes", node.label.as_str())))?;
+    if let Some(scope) = &part.scope {
+        model::check_scope("scope", scope)?;
+        if !part.reset {
+            // A graph's scope is its import's, set when it starts.
+            return Err(model::invalid_field("/scope", "not_allowed").into());
+        }
+    }
     let author = labels.actor(backend).await?;
 
     let mut batch = Batch::new();
@@ -178,8 +192,12 @@ pub async fn import<B: Backend>(
         batch.push("DELETE FROM memoire_memory_nodes WHERE graph = ?1", name());
         batch.push(
             "INSERT OR REPLACE INTO memoire_memory_meta (key, value) \
-             VALUES ('graph:' || ?1, json_object('generation', ?2))",
-            vec![text(&graph), text(&generation)],
+             VALUES ('graph:' || ?1, json_object('generation', ?2, 'scope', ?3))",
+            vec![
+                text(&graph),
+                text(&generation),
+                store::opt_text(part.scope.as_deref()),
+            ],
         );
     } else {
         // The guard: a row without a value, so a refused insert, unless
@@ -264,7 +282,8 @@ pub async fn import<B: Backend>(
         batch.push(
             format!(
                 "UPDATE memoire_memory_meta SET value = \
-                 json_object('imported_at', {NOW}, 'principal', ?2, 'agent', ?3, 'session', ?4) \
+                 json_object('imported_at', {NOW}, 'principal', ?2, 'agent', ?3, 'session', ?4, \
+                             'scope', json_extract(value, '$.scope')) \
                  WHERE key = 'graph:' || ?1"
             ),
             vec![
@@ -380,14 +399,18 @@ pub async fn status<B: Backend>(backend: &B) -> Result<GraphStatus, Error<B::Err
         vec![],
     );
     let graphs = batch.push(
-        "SELECT n.name, n.nodes, coalesce(e.edges, 0) AS edges, \
-         (SELECT json_extract(value, '$.imported_at') FROM memoire_memory_meta \
-          WHERE key = 'graph:' || n.name) AS imported_at \
-         FROM (SELECT graph AS name, count(*) AS nodes FROM memoire_memory_nodes \
-               WHERE graph IS NOT NULL GROUP BY graph) n \
+        // From the imports' own records, so one that holds no node yet is
+        // listed too, as under way.
+        "SELECT g.name, coalesce(n.nodes, 0) AS nodes, coalesce(e.edges, 0) AS edges, \
+                json_extract(g.value, '$.imported_at') AS imported_at, \
+                json_extract(g.value, '$.scope') AS scope \
+         FROM (SELECT substr(key, 7) AS name, value FROM memoire_memory_meta \
+               WHERE key >= 'graph:' AND key < 'graph;') g \
+         LEFT JOIN (SELECT graph AS name, count(*) AS nodes FROM memoire_memory_nodes \
+                    WHERE graph IS NOT NULL GROUP BY graph) n ON n.name = g.name \
          LEFT JOIN (SELECT graph AS name, count(*) AS edges FROM memoire_memory_edges \
-                    WHERE origin = 'imported' GROUP BY graph) e ON e.name = n.name \
-         ORDER BY n.name",
+                    WHERE origin = 'imported' GROUP BY graph) e ON e.name = g.name \
+         ORDER BY g.name",
         vec![],
     );
     let results = Store { backend }.read(batch).await?;
@@ -410,6 +433,7 @@ pub async fn status<B: Backend>(backend: &B) -> Result<GraphStatus, Error<B::Err
                 nodes: row.int("nodes")?,
                 edges: row.int("edges")?,
                 imported_at: row.opt_text("imported_at")?,
+                scope: row.opt_text("scope")?,
             })
         })?,
     })
