@@ -70,7 +70,8 @@ macro_rules! engine {
 }
 pub(super) use engine;
 
-/// `GET …/memory`: the store, at the engine's version.
+/// `GET …/memory`: the store, at the engine's version, and whether a
+/// migration left work for `init` to finish.
 pub async fn store(
     State(routes): State<Routes>,
     Path(name): Path<String>,
@@ -84,10 +85,12 @@ pub async fn store(
     tri!(QueryString::of(request.uri(), &[]));
     let plane = tri!(plane(&routes, &caller, &name).await);
     let store_id = engine!(schema::store_id(&plane).await);
+    let init_pending = engine!(schema::init_pending(&plane).await);
     Json(StoreInfo {
         schema_version: schema::SCHEMA_VERSION,
         supported_version: schema::SCHEMA_VERSION,
         store_id,
+        init_pending,
     })
     .into_response()
 }

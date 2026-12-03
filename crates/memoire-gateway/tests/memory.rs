@@ -920,7 +920,7 @@ fn memory_permissions_or_database_permissions_open_the_routes() {
         (format!("/memories/{id}/unlink"), json!({"to": by})),
         (
             format!("/memories/{id}/annotate"),
-            json!({"rev": 1, "entities": ["Sharing"]}),
+            json!({"rev": 1, "entities": ["Shared fact"]}),
         ),
         (
             "/graph/import".to_owned(),

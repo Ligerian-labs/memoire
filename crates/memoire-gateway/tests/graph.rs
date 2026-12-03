@@ -349,11 +349,53 @@ fn memories_are_linked_by_their_fields_and_by_what_agents_declare() {
         (json!(1), json!(0), json!(2))
     );
 
-    // A forgotten memory takes no new link.
+    // A cited file is one node whatever line a link names in it.
+    let (status, edge) = writer.post(
+        &link,
+        json!({"to": "ref:crates/gateway/src/data.rs:99", "relation": "about"}),
+    );
+    assert_eq!(
+        (status, edge["dst"].clone()),
+        (201, json!("ref:crates/gateway/src/data.rs")),
+        "{edge}"
+    );
+    let (_, held) = reader.get("/graph");
+    assert_eq!(
+        (held["refs"].clone(), held["declared"].clone()),
+        (json!(1), json!(2))
+    );
+    assert_eq!(
+        writer.post(&unlink, json!({"to": "ref:crates/gateway/src/data.rs:7"})),
+        (200, json!({"removed": 1}))
+    );
+    // A link that is already gone is no error, and no event.
+    assert_eq!(
+        writer.post(&unlink, json!({"to": "ref:crates/gateway/src/data.rs:7"})),
+        (200, json!({"removed": 0}))
+    );
+    let (_, log) = reader.get("/events");
+    let unlinked = log["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["verb"] == "unlink")
+        .count();
+    assert_eq!(unlinked, 3, "{log}");
+
+    // A forgotten memory takes no new link, and gives none back.
     let (status, _) = writer.post(&format!("/memories/{a}/forget"), json!({"reason": "wrong"}));
     assert_eq!(status, 200);
-    let (status, body) = writer.post(&link, json!({"to": b, "relation": "about"}));
-    assert_eq!((status, code(&body)), (409, "memory_not_current"), "{body}");
+    for (path, body) in [
+        (&link, json!({"to": b, "relation": "about"})),
+        (&unlink, json!({"to": b})),
+    ] {
+        let (status, answer) = writer.post(path, body);
+        assert_eq!(
+            (status, code(&answer)),
+            (409, "memory_not_current"),
+            "{path}: {answer}"
+        );
+    }
 }
 
 #[test]
@@ -463,6 +505,98 @@ fn traversals_read_the_graph_from_words_a_node_or_two() {
         "{body}"
     );
 
+    // A tag is an end of a path, never a way through: the tag a memory
+    // carries is found, and two memories that only share one, by a link
+    // of any name, have no path.
+    let (_, to_tag) = reader.get(&format!("/graph/path?from={a}&to=tag%3Abackup"));
+    assert_eq!(to_tag["found"], true, "{to_tag}");
+    assert_eq!(each(&to_tag["nodes"], "id"), [&a, "tag:backup"]);
+    assert_eq!(each(&to_tag["edges"], "relation"), ["tagged"]);
+    let left = writer.remember(json!({"title": "Left of a tag"}));
+    let right = writer.remember(json!({"title": "Right of a tag"}));
+    for memory in [&left, &right] {
+        let (status, edge) = writer.post(
+            &format!("/memories/{memory}/link"),
+            json!({"to": "tag:shared", "relation": "related"}),
+        );
+        assert_eq!(status, 201, "{edge}");
+    }
+    assert_eq!(
+        reader.get(&format!("/graph/path?from={left}&to={right}")),
+        (200, json!({"found": false, "nodes": [], "edges": []}))
+    );
+    let (_, to_tag) = reader.get(&format!("/graph/path?from={left}&to=tag%3Ashared"));
+    assert_eq!(
+        (to_tag["found"].clone(), each(&to_tag["edges"], "relation")),
+        (json!(true), vec!["related"])
+    );
+
+    // A star: two leaves meet at the hub, however many leaves it has.
+    let leaves = 400;
+    let mut nodes = vec![json!({"id": "hub", "label": "hub"})];
+    nodes.extend((0..leaves).map(|i| json!({"id": format!("leaf{i}"), "label": "leaf"})));
+    let edges: Vec<Value> = (0..leaves)
+        .map(|i| json!({"source": "hub", "target": format!("leaf{i}"), "relation": "calls"}))
+        .collect();
+    assert_eq!(
+        writer.post(
+            "/graph/import",
+            json!({"graph": "star", "reset": true, "nodes": nodes, "edges": edges, "done": true}),
+        ),
+        (
+            200,
+            json!({"graph": "star", "nodes": leaves + 1, "edges": leaves, "located": 0})
+        )
+    );
+    let (status, across) = reader.get("/graph/path?from=g%3Astar%3Aleaf3&to=g%3Astar%3Aleaf397");
+    assert_eq!(status, 200, "{across}");
+    assert_eq!(across["found"], true, "{across}");
+    assert_eq!(
+        each(&across["nodes"], "id"),
+        ["g:star:leaf3", "g:star:hub", "g:star:leaf397"]
+    );
+    assert_eq!(each(&across["edges"], "relation"), ["calls", "calls"]);
+    assert_eq!(across["nodes"][2]["depth"], 2);
+    assert!(across.get("exhausted").is_none(), "{across}");
+
+    // A label is found whole, however short and whatever its case.
+    assert_eq!(
+        writer.post(
+            "/graph/import",
+            json!({"graph": "ui", "reset": true, "done": true,
+                   "nodes": [{"id": "ui_kit", "label": "UI"}, {"id": "cafe", "label": "Café"}],
+                   "edges": [{"source": "ui_kit", "target": "cafe", "relation": "calls"}]}),
+        ),
+        (
+            200,
+            json!({"graph": "ui", "nodes": 2, "edges": 1, "located": 0})
+        )
+    );
+    for (node, found) in [
+        ("UI", "g:ui:ui_kit"),
+        ("ui", "g:ui:ui_kit"),
+        ("CAF%C3%89", "g:ui:cafe"),
+        ("caf%C3%A9", "g:ui:cafe"),
+    ] {
+        let (status, near) = reader.get(&format!("/graph/explain?node={node}"));
+        assert_eq!(
+            (status, near["seeds"].clone()),
+            (200, json!([found])),
+            "{node}: {near}"
+        );
+    }
+    let (_, kit) = reader.get("/graph/explain?node=UI");
+    assert_eq!(each(&kit["nodes"], "label"), ["UI", "Café"]);
+    let (status, body) = reader.get("/graph/explain?node=zz");
+    assert_eq!(
+        (status, body),
+        (
+            404,
+            json!({"error": {"code": "memory_node_not_found", "classification": "permanent"},
+                   "data": {"node": "zz"}})
+        )
+    );
+
     // A key that reaches nothing of the team's databases reads no graph.
     let stranger = register(&gateway, "walker@memoire.test");
     let elsewhere = create_team(&gateway, &stranger, "walker-team");
@@ -496,31 +630,83 @@ fn an_imported_graph_arrives_in_parts_and_is_read_in_pages() {
                   {"id": "lib_rs", "label": "lib.rs"}],
         "agent": "importer", "session": "s-1",
     });
-    assert_eq!(
-        writer.post("/graph/import", first.clone()),
-        (
-            200,
+    // A part with `reset` starts an import and answers its generation.
+    let start = |part: &Value| {
+        let (status, mut answer) = writer.post("/graph/import", part.clone());
+        assert_eq!(status, 200, "{answer}");
+        let generation = answer["generation"].as_str().unwrap().to_owned();
+        answer.as_object_mut().unwrap().remove("generation");
+        assert_eq!(
+            answer,
             json!({"graph": "app", "nodes": 3, "edges": 0, "located": 0})
-        )
-    );
+        );
+        generation
+    };
+    let replaced = start(&first);
     let (_, held) = reader.get("/graph");
     assert_eq!(
         held["graphs"],
         json!([{"name": "app", "nodes": 3, "edges": 0, "imported_at": null}])
     );
-    let last = json!({
-        "graph": "app", "done": true,
-        "edges": [{"source": "snapshot_rs", "target": "snapshot_restore",
-                   "relation": "contains", "confidence": "EXTRACTED"},
-                  {"source": "lib_rs", "target": "snapshot_rs",
-                   "relation": "imports", "score": 0.5}],
-    });
+    let last = |generation: &Value| {
+        json!({
+            "graph": "app", "generation": generation, "done": true,
+            "edges": [{"source": "snapshot_rs", "target": "snapshot_restore",
+                       "relation": "contains", "confidence": "EXTRACTED"},
+                      {"source": "lib_rs", "target": "snapshot_rs",
+                       "relation": "imports", "score": 0.5}],
+        })
+    };
+    // Every other part names the import it continues.
+    let mut unnamed = last(&Value::Null);
+    unnamed.as_object_mut().unwrap().remove("generation");
+    for (part, why) in [
+        (unnamed, "required"),
+        (last(&Value::Null), "required"),
+        (last(&json!(7)), "invalid"),
+        (last(&json!([replaced])), "invalid"),
+        (last(&json!("")), "invalid"),
+    ] {
+        assert_eq!(
+            writer.post("/graph/import", part.clone()),
+            (422, invalid(&[("/generation", why)])),
+            "{part}"
+        );
+    }
+    // A part of an import that another `reset` replaced, or of one the
+    // store never started, is refused; nothing of it is stored.
+    let conflict = json!({"error": {"code": "memory_graph_conflict", "classification": "conflict"},
+                          "data": {"graph": "app"}});
+    let generation = start(&first);
+    assert_ne!(generation, replaced);
+    for stale in [replaced.as_str(), "01JD0Q7ZQ5Y8W1N3K4M5P6R7S8"] {
+        assert_eq!(
+            writer.post("/graph/import", last(&json!(stale))),
+            (409, conflict.clone()),
+            "{stale}"
+        );
+    }
+    let (_, held) = reader.get("/graph");
     assert_eq!(
-        writer.post("/graph/import", last.clone()),
+        held["graphs"],
+        json!([{"name": "app", "nodes": 3, "edges": 0, "imported_at": null}])
+    );
+    // The last part says the graph is whole, and answers no generation.
+    assert_eq!(
+        writer.post("/graph/import", last(&json!(generation))),
         (
             200,
             json!({"graph": "app", "nodes": 3, "edges": 2, "located": 1})
         )
+    );
+    // The import is over: a part that names it again is refused.
+    assert_eq!(
+        writer.post(
+            "/graph/import",
+            json!({"graph": "app", "generation": generation,
+                   "nodes": [{"id": "late_rs", "label": "late.rs"}]}),
+        ),
+        (409, conflict)
     );
     let (status, held) = reader.get("/graph");
     assert_eq!(status, 200, "{held}");
@@ -675,7 +861,10 @@ fn an_imported_graph_arrives_in_parts_and_is_read_in_pages() {
     );
 
     // A key that may only read imports nothing and rebuilds nothing.
-    for (path, body) in [("/graph/import", first), ("/graph/rebuild", json!({}))] {
+    for (path, body) in [
+        ("/graph/import", first.clone()),
+        ("/graph/rebuild", json!({})),
+    ] {
         let (status, answer) = reader.post(path, body);
         assert_eq!(
             (status, code(&answer)),
@@ -684,9 +873,57 @@ fn an_imported_graph_arrives_in_parts_and_is_read_in_pages() {
         );
     }
 
-    // `reset` alone removes the graph.
+    // `reset` alone starts an import: the graph's nodes and edges go, the
+    // link a memory declared to one of them stays for the node to come
+    // back.
+    let (status, emptied) = writer.post("/graph/import", json!({"graph": "app", "reset": true}));
+    assert_eq!(status, 200, "{emptied}");
+    assert!(emptied["generation"].is_string(), "{emptied}");
     assert_eq!(
-        writer.post("/graph/import", json!({"graph": "app", "reset": true})),
+        (emptied["nodes"].clone(), emptied["edges"].clone()),
+        (json!(0), json!(0))
+    );
+    let (_, held) = reader.get("/graph");
+    assert_eq!(
+        (
+            held["graphs"].clone(),
+            held["imported"].clone(),
+            held["declared"].clone()
+        ),
+        (json!([]), json!(0), json!(1))
+    );
+    // The graph again, whole in one request: the link has its node back.
+    let mut whole = first.clone();
+    whole["edges"] = last(&Value::Null)["edges"].clone();
+    whole["done"] = json!(true);
+    assert_eq!(
+        writer.post("/graph/import", whole),
+        (
+            200,
+            json!({"graph": "app", "nodes": 3, "edges": 2, "located": 1})
+        )
+    );
+    let (_, about) = reader.get(&format!("/graph/explain?node={memory}"));
+    assert_eq!(
+        edges_of(&about["edges"], &memory, "declared"),
+        ["about g:app:lib_rs"]
+    );
+    let (_, held) = reader.get("/graph");
+    assert_eq!(
+        (
+            held["declared"].clone(),
+            held["derived"].clone(),
+            held["imported"].clone()
+        ),
+        (json!(1), json!(2), json!(2))
+    );
+    // `reset` and `done` with no node between them remove the graph, and
+    // with it the links declared to its nodes and what located its files.
+    assert_eq!(
+        writer.post(
+            "/graph/import",
+            json!({"graph": "app", "reset": true, "done": true})
+        ),
         (
             200,
             json!({"graph": "app", "nodes": 0, "edges": 0, "located": 0})
@@ -694,8 +931,14 @@ fn an_imported_graph_arrives_in_parts_and_is_read_in_pages() {
     );
     let (_, held) = reader.get("/graph");
     assert_eq!(
-        (held["graphs"].clone(), held["imported"].clone()),
-        (json!([]), json!(0))
+        held,
+        json!({"memories": 1, "pending": 1, "tags": 0, "refs": 1, "entities": 0,
+               "declared": 0, "derived": 1, "model": 0, "imported": 0, "graphs": []})
+    );
+    let (_, about) = reader.get(&format!("/graph/explain?node={memory}"));
+    assert_eq!(
+        each(&about["nodes"], "id"),
+        [&memory, "ref:crates/gateway/src/snapshot.rs"]
     );
 
     // A part as large as the engine takes, then one node more.
@@ -722,7 +965,10 @@ fn an_imported_graph_arrives_in_parts_and_is_read_in_pages() {
     assert_eq!(page["nodes"].as_array().unwrap().len(), 1_000);
     assert!(page["next_after"].is_i64(), "{}", page["next_after"]);
     nodes.push(json!({"id": "one-more", "label": "one more"}));
-    let (status, body) = writer.post("/graph/import", json!({"graph": "big", "nodes": nodes}));
+    let (status, body) = writer.post(
+        "/graph/import",
+        json!({"graph": "big", "reset": true, "nodes": nodes}),
+    );
     assert_eq!((status, code(&body)), (422, "memory_too_large"), "{body}");
     assert_eq!(
         body["data"],
@@ -755,7 +1001,6 @@ fn a_model_annotates_the_memories_it_has_not_read() {
             of_a["scope"].clone(),
             of_a["title"].clone(),
             of_a["body"].clone(),
-            of_a["tags"].clone(),
         ),
         (
             json!(1),
@@ -763,8 +1008,19 @@ fn a_model_annotates_the_memories_it_has_not_read() {
             json!("global"),
             json!("Restore replaces the database file in place"),
             json!(""),
-            json!(["backup"]),
         )
+    );
+    // What a model reads: the tags are not part of it.
+    let mut members: Vec<&str> = of_a
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    members.sort_unstable();
+    assert_eq!(
+        members,
+        ["body", "candidates", "id", "kind", "rev", "scope", "title"]
     );
     let candidates = each(&of_a["candidates"], "id");
     assert!(candidates.contains(&b.as_str()), "{of_a}");
@@ -837,13 +1093,30 @@ fn a_model_annotates_the_memories_it_has_not_read() {
 
     // A second reading replaces the first.
     assert_eq!(
-        writer.post(&annotate, json!({"rev": 1, "entities": ["Snapshot"]})),
+        writer.post(&annotate, json!({"rev": 1, "entities": ["Database"]})),
         (200, json!({"id": a, "rev": 1, "edges": 1}))
     );
     let (_, near) = reader.get(&format!("/graph/explain?node={a}"));
     assert_eq!(
         edges_of(&near["edges"], &a, "model"),
-        ["about ent:snapshot"]
+        ["about ent:database"]
+    );
+    // An entity is named by the memory's own title or body: one taken
+    // from a candidate's title is refused, and the reading stays as it was.
+    for (entities, at) in [
+        (json!(["Snapshots"]), "/entities/0"),
+        (json!(["Restore", "Open reader"]), "/entities/1"),
+    ] {
+        assert_eq!(
+            writer.post(&annotate, json!({"rev": 1, "entities": entities})),
+            (422, invalid(&[(at, "not_allowed")])),
+            "{entities}"
+        );
+    }
+    let (_, near) = reader.get(&format!("/graph/explain?node={a}"));
+    assert_eq!(
+        edges_of(&near["edges"], &a, "model"),
+        ["about ent:database"]
     );
 
     // A changed text is pending again, and a reading of the old one is
@@ -869,12 +1142,17 @@ fn a_model_annotates_the_memories_it_has_not_read() {
         (json!(2), json!("New text."))
     );
     assert_eq!(
-        writer.post(&annotate, json!({"rev": 1, "entities": ["Snapshot"]})),
+        writer.post(&annotate, json!({"rev": 1, "entities": ["Database"]})),
         (
             409,
             json!({"error": {"code": "memory_conflict", "classification": "conflict"},
                    "data": {"id": a, "current_rev": 2, "since_rev": 1}})
         )
+    );
+    // The new text names what the old one did not.
+    assert_eq!(
+        writer.post(&annotate, json!({"rev": 2, "entities": ["New text"]})),
+        (200, json!({"id": a, "rev": 2, "edges": 1}))
     );
     assert_eq!(
         writer.post(&annotate, json!({"rev": 2})),
@@ -891,7 +1169,7 @@ fn a_model_annotates_the_memories_it_has_not_read() {
     );
     let (status, body) = writer.post(
         &format!("/memories/{MISSING}/annotate"),
-        json!({"rev": 1, "entities": ["Snapshot"]}),
+        json!({"rev": 1, "entities": ["Old"]}),
     );
     assert_eq!((status, code(&body)), (404, "memory_not_found"), "{body}");
 }
@@ -1323,7 +1601,14 @@ fn a_store_from_before_the_graph_is_refused_until_init_migrates_it() {
         ),
         (format!("/memories/{id}/unlink"), json!({"to": "tag:x"})),
         (format!("/memories/{id}/annotate"), json!({"rev": 1})),
-        ("/graph/import".to_owned(), json!({"graph": "app"})),
+        (
+            "/graph/import".to_owned(),
+            json!({"graph": "app", "reset": true}),
+        ),
+        (
+            "/graph/import".to_owned(),
+            json!({"graph": "app", "generation": "01JD0Q7ZQ5Y8W1N3K4M5P6R7S8", "done": true}),
+        ),
         ("/graph/rebuild".to_owned(), json!({})),
     ] {
         assert_eq!(memory.post(&path, body), (409, older.clone()), "{path}");
@@ -1351,4 +1636,47 @@ fn a_store_from_before_the_graph_is_refused_until_init_migrates_it() {
         ["cites ref:src/old.rs", "tagged tag:legacy"]
     );
     assert_eq!(memory.post("/init", json!({})).1["migrated_from"], json!(2));
+
+    // A version 1 engine that read before the migration cannot write
+    // after it: its statements name the column version 2 renamed.
+    let (status, body) = sql.call(
+        "POST",
+        "/databases/mem/query",
+        Some(json!({"mode": "write", "statements": [
+            {"sql": "UPDATE memoire_memory_events SET summary = NULL WHERE 0"},
+        ]})),
+    );
+    assert_eq!((status, code(&body)), (422, "sql_error"), "{body}");
+
+    // An init that stopped before the old memories had all their edges
+    // left its marker: the store says so, and the next init finishes.
+    let store = json!({"schema_version": 2, "supported_version": 2,
+                       "store_id": "mst_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8"});
+    assert_eq!(memory.get(""), (200, store.clone()));
+    let (status, body) = sql.call(
+        "POST",
+        "/databases/mem/query",
+        Some(json!({"mode": "write", "transaction": true, "statements": [
+            {"sql": "DELETE FROM memoire_memory_edges WHERE origin = 'derived'"},
+            {"sql": "DELETE FROM memoire_memory_nodes"},
+            {"sql": "INSERT INTO memoire_memory_meta (key, value) \
+                     VALUES ('graph_derive', 'pending')"},
+        ]})),
+    );
+    assert_eq!(status, 200, "{body}");
+    let mut unfinished = store.clone();
+    unfinished["init_pending"] = json!(true);
+    assert_eq!(memory.get(""), (200, unfinished));
+    let (_, held) = memory.get("/graph");
+    assert_eq!(
+        (held["derived"].clone(), held["tags"].clone()),
+        (json!(0), json!(0))
+    );
+    assert_eq!(memory.post("/init", json!({})).1["migrated_from"], json!(2));
+    let (_, near) = memory.get(&format!("/graph/explain?node={id}"));
+    assert_eq!(
+        edges_of(&near["edges"], id, "derived"),
+        ["cites ref:src/old.rs", "tagged tag:legacy"]
+    );
+    assert_eq!(memory.get(""), (200, store));
 }

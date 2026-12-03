@@ -251,13 +251,14 @@ pub async fn import(
         write_body(
             &routes,
             request,
-            &["graph", "reset", "nodes", "edges", "done"]
+            &["graph", "reset", "generation", "nodes", "edges", "done"]
         )
         .await
     );
     let input = ImportRequest {
         graph: body.required_text("graph"),
         reset: body.flag("reset"),
+        generation: body.text("generation"),
         nodes: body.objects(
             "nodes",
             &[
@@ -300,6 +301,7 @@ pub async fn import(
             import::Import {
                 graph: input.graph,
                 reset: input.reset,
+                generation: input.generation,
                 nodes: input.nodes,
                 edges: input.edges,
                 done: input.done,
