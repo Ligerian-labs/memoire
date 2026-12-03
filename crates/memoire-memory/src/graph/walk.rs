@@ -25,14 +25,17 @@ use std::collections::{HashMap, HashSet};
 
 /// Most edges one hop of `query` and `explain` reads.
 pub const HOP_ROWS: i64 = 2_000;
-/// Most edges one hop of `path` reads: as many rows as one statement
-/// returns. A hop that touches more is cut at the surest.
-pub const PATH_HOP_ROWS: i64 = memoire_api::limits::MAX_RESULT_ROWS as i64;
-/// Edges followed from a node the traversal reached on its way. A seed's
-/// edges are all followed.
+/// Of them, the most from one node in each direction, so a node with
+/// thousands of edges does not take the hop from the others.
+pub const NODE_ROWS: i64 = 200;
+/// Edges followed from a node the traversal reached on its way, counted
+/// on the edges whose far end it may reach. A seed's are all followed.
 pub const FANOUT: usize = 12;
-/// Most nodes `path` visits before it gives up.
-pub const PATH_VISITS: usize = 5_000;
+/// Edges `path` reads in one statement, and the most it reads in all
+/// before it gives up, as it does past [`PATH_VISITS`] nodes.
+pub const PATH_PAGE: i64 = memoire_api::limits::MAX_RESULT_ROWS as i64;
+pub const PATH_EDGES: usize = 200_000;
+pub const PATH_VISITS: usize = 20_000;
 /// Characters a token is estimated at, as graphify estimates it.
 pub const CHARS_PER_TOKEN: usize = 3;
 
@@ -41,19 +44,16 @@ fn json_ids<'a>(ids: impl IntoIterator<Item = &'a String>) -> SqlValue {
     SqlValue::Text(serde_json::to_string(&ids).expect("strings serialize"))
 }
 
-/// Selects up to `limit` edges with an end among `frontier`, surest
-/// first. With `without`, a relation left out.
-fn select_edges(
-    batch: &mut Batch,
-    frontier: &[String],
-    without: Option<&str>,
-    limit: i64,
-) -> usize {
+/// Selects the edges of one hop from `frontier`: of each node, in each
+/// direction, its [`NODE_ROWS`] surest, and of those the [`HOP_ROWS`]
+/// surest.
+fn select_hop(batch: &mut Batch, frontier: &[String]) -> usize {
     let arm = |end: &str| {
         format!(
-            "SELECT {EDGE_COLUMNS} FROM json_each(?1) f \
-             JOIN memoire_memory_edges e ON e.{end} = f.value \
-             WHERE ?3 IS NULL OR e.relation <> ?3"
+            "SELECT {EDGE_COLUMNS} FROM (SELECT {EDGE_COLUMNS}, row_number() OVER \
+               (PARTITION BY f.value ORDER BY e.score DESC, e.seq) AS nth \
+             FROM json_each(?1) f JOIN memoire_memory_edges e ON e.{end} = f.value) e \
+             WHERE e.nth <= ?3"
         )
     };
     batch.push(
@@ -62,7 +62,28 @@ fn select_edges(
             arm("src"),
             arm("dst")
         ),
-        vec![json_ids(frontier), int(limit), store::opt_text(without)],
+        vec![json_ids(frontier), int(HOP_ROWS), int(NODE_ROWS)],
+    )
+}
+
+/// Selects one page, in `seq` order after `after`, of the edges with an
+/// end among `frontier`, `tagged` ones left out.
+fn select_path_page(batch: &mut Batch, frontier: &SqlValue, after: i64) -> usize {
+    let arm = |end: &str| {
+        format!(
+            "SELECT {EDGE_COLUMNS} FROM json_each(?1) f \
+             JOIN memoire_memory_edges e ON e.{end} = f.value \
+             WHERE e.relation <> '{}' AND e.seq > ?2",
+            super::TAGGED
+        )
+    };
+    batch.push(
+        format!(
+            "SELECT * FROM ({} UNION {}) ORDER BY seq LIMIT ?3",
+            arm("src"),
+            arm("dst")
+        ),
+        vec![frontier.clone(), int(after), int(PATH_PAGE)],
     )
 }
 
@@ -192,77 +213,86 @@ async fn walk<B: Backend>(
     let mut seen_edges: HashSet<i64> = HashSet::new();
     let mut frontier: Vec<String> = graph.seeds.clone();
     for hop in 1..=depth {
-        if frontier.is_empty() || spent >= budget {
+        if frontier.is_empty() {
+            break;
+        }
+        if spent >= budget {
+            // Nothing more fits; what the frontier links to is left out.
+            graph.truncated = true;
             break;
         }
         let mut batch = Batch::new();
-        let index = select_edges(&mut batch, &frontier, None, HOP_ROWS);
+        let index = select_hop(&mut batch, &frontier);
         let results = Store { backend }.read(batch).await?;
-        let edges = store::all(&results[index], |row| row.stored_edge())?;
+        let mut edges = store::all(&results[index], |row| row.stored_edge())?;
         if edges.len() as i64 == HOP_ROWS {
             graph.truncated = true;
         }
-        let from: HashSet<&str> = frontier.iter().map(String::as_str).collect();
-        // The edges this hop keeps: all of a seed's, the surest of a node
-        // reached on the way.
-        let mut followed: HashMap<&str, usize> = HashMap::new();
-        let mut kept = Vec::new();
-        for edge in &edges {
-            if seen_edges.contains(&edge.seq) {
-                continue;
-            }
-            let mut within_fanout = false;
-            for end in [edge.src.as_str(), edge.dst.as_str()] {
-                if from.contains(end) {
-                    let count = followed.entry(end).or_insert(0);
-                    *count += 1;
-                    within_fanout |= hop == 1 || *count <= FANOUT;
-                }
-            }
-            if within_fanout {
-                kept.push(edge);
-            } else {
-                graph.truncated = true;
-            }
-        }
+        edges.retain(|edge| !seen_edges.contains(&edge.seq));
         let mut unknown: Vec<String> = Vec::new();
-        for edge in &kept {
+        let mut asked: HashSet<&str> = HashSet::new();
+        for edge in &edges {
             for end in [&edge.src, &edge.dst] {
-                if !reached.contains(end) && !unknown.contains(end) {
+                if !reached.contains(end) && asked.insert(end) {
                     unknown.push(end.clone());
                 }
             }
         }
         let mut found = describe(backend, &unknown, visible, hop).await?;
-        let mut next = Vec::new();
-        for edge in kept {
+        let from: HashSet<String> = frontier.drain(..).collect();
+        let mut followed: HashMap<String, usize> = HashMap::new();
+        for edge in edges {
             let new: Vec<&String> = [&edge.src, &edge.dst]
                 .into_iter()
                 .filter(|end| !reached.contains(*end))
                 .collect();
             // An end the store does not hold, or the traversal may not
-            // reach, takes its edge with it.
+            // reach, takes its edge with it, and none of the fan-out.
             if new.iter().any(|end| !found.contains_key(*end)) {
                 continue;
             }
-            let cost = edge_cost(edge) + new.iter().map(|end| node_cost(&found[*end])).sum::<i64>();
+            // All of a seed's edges; the surest of a node reached on the
+            // way.
+            let mut within_fanout = false;
+            for end in [&edge.src, &edge.dst] {
+                if from.contains(end) {
+                    let count = followed.entry(end.clone()).or_insert(0);
+                    *count += 1;
+                    within_fanout |= hop == 1 || *count <= FANOUT;
+                }
+            }
+            if !within_fanout {
+                graph.truncated = true;
+                continue;
+            }
+            let cost =
+                edge_cost(&edge) + new.iter().map(|end| node_cost(&found[*end])).sum::<i64>();
             if spent + cost > budget {
                 graph.truncated = true;
                 continue;
             }
             spent += cost;
-            for end in new {
-                let node = found.remove(end).expect("found above");
-                reached.insert(node.id.clone());
-                next.push(node.id.clone());
-                graph.nodes.push(node);
+            for end in [&edge.src, &edge.dst] {
+                if let Some(node) = found.remove(end) {
+                    reached.insert(node.id.clone());
+                    frontier.push(node.id.clone());
+                    graph.nodes.push(node);
+                }
             }
             seen_edges.insert(edge.seq);
-            graph.edges.push(printed(edge.clone()));
+            graph.edges.push(printed(edge));
         }
-        frontier = next;
     }
     Ok(graph)
+}
+
+/// A node as typed: some text, of a length an id or a label can have.
+fn check_named(field: &str, text_: &str) -> Result<(), Refusal> {
+    let text_ = text_.trim();
+    if text_.is_empty() || text_.chars().count() > model::EVIDENCE_MAX_CHARS + 4 {
+        return Err(model::invalid_field(format!("/{field}"), "invalid"));
+    }
+    Ok(())
 }
 
 /// The node `text` names: a node id as it is, else the node whose label
@@ -272,10 +302,8 @@ async fn resolve<B: Backend>(
     field: &str,
     text_: &str,
 ) -> Result<Node, Error<B::Error>> {
+    check_named(field, text_)?;
     let text_ = text_.trim();
-    if text_.is_empty() || text_.chars().count() > model::EVIDENCE_MAX_CHARS + 4 {
-        return Err(model::invalid_field(format!("/{field}"), "invalid").into());
-    }
     let any = Visible { scopes: None };
     if let Ok((sort, id)) = parse_node(text_) {
         if sort == Sort::Memory {
@@ -310,7 +338,7 @@ async fn resolve<B: Backend>(
         return Err(node_not_found(text_).into());
     }
     let mut batch = Batch::new();
-    let index = select_labelled(&mut batch, &tokens, 1);
+    let index = select_labelled(&mut batch, &tokens, None, 1);
     let results = Store { backend }.read(batch).await?;
     let Some(row) = store::rows(&results[index]).next() else {
         return Err(node_not_found(text_).into());
@@ -332,14 +360,31 @@ fn label_tokens(text_: &str) -> Vec<String> {
 }
 
 /// Selects the ids of the nodes whose label holds the most of `tokens`,
-/// shortest label first among equals.
-fn select_labelled(batch: &mut Batch, tokens: &[String], limit: i64) -> usize {
+/// shortest label first among equals. A tag, a citation or an entity
+/// counts only while a memory recall finds, of `scopes` when given, links
+/// to it: what only a retired memory, or one of another scope, said is
+/// not found by its words.
+fn select_labelled(
+    batch: &mut Batch,
+    tokens: &[String],
+    scopes: Option<&[String]>,
+    limit: i64,
+) -> usize {
     batch.push(
         "SELECT id FROM (SELECT n.id, n.label, \
            (SELECT count(*) FROM json_each(?1) t WHERE instr(lower(n.label), t.value) > 0) AS hits \
-           FROM memoire_memory_nodes n) \
+           FROM memoire_memory_nodes n \
+           WHERE n.graph IS NOT NULL OR EXISTS ( \
+             SELECT 1 FROM memoire_memory_edges e \
+             JOIN memoire_memory_memories m ON m.id = e.src \
+             WHERE e.dst = n.id AND m.status IN ('inferred', 'confirmed', 'disputed') \
+               AND (?3 IS NULL OR m.scope IN (SELECT value FROM json_each(?3))))) \
          WHERE hits > 0 ORDER BY hits DESC, length(label), id LIMIT ?2",
-        vec![json_ids(tokens), int(limit)],
+        vec![
+            json_ids(tokens),
+            int(limit),
+            scopes.map_or(SqlValue::Null, store::json_list),
+        ],
     )
 }
 
@@ -406,8 +451,8 @@ pub async fn query<B: Backend>(backend: &B, args: Query<'_>) -> Result<Subgraph,
             limit: args.seeds,
         },
     );
-    let labelled =
-        (!tokens.is_empty()).then(|| select_labelled(&mut batch, &tokens, (args.seeds / 2).max(1)));
+    let labelled = (!tokens.is_empty())
+        .then(|| select_labelled(&mut batch, &tokens, args.scopes, (args.seeds / 2).max(1)));
     let results = Store { backend }.read(batch).await?;
     let mut seeds = Vec::new();
     for row in store::rows(&results[ranked]) {
@@ -439,6 +484,9 @@ pub async fn query<B: Backend>(backend: &B, args: Query<'_>) -> Result<Subgraph,
 
 /// `graph path`: the fewest hops from one node to another, at most
 /// `max_depth`. A shared tag is not a path: `tagged` edges are left out.
+/// A search that reads [`PATH_EDGES`] edges or visits [`PATH_VISITS`]
+/// nodes without arriving gives up, and says so with `exhausted`: there
+/// may be a path it did not find.
 pub async fn path<B: Backend>(
     backend: &B,
     from: &str,
@@ -446,16 +494,20 @@ pub async fn path<B: Backend>(
     max_depth: i64,
 ) -> Result<GraphPath, Error<B::Error>> {
     within("max_depth", max_depth, 1, MAX_PATH_DEPTH)?;
+    check_named("from", from)?;
+    check_named("to", to)?;
     let from = resolve(backend, "from", from).await?;
     let to = resolve(backend, "to", to).await?;
-    let none = GraphPath {
+    let none = |exhausted| GraphPath {
         found: false,
+        exhausted,
         nodes: Vec::new(),
         edges: Vec::new(),
     };
     if from.id == to.id {
         return Ok(GraphPath {
             found: true,
+            exhausted: false,
             nodes: vec![from],
             edges: Vec::new(),
         });
@@ -466,20 +518,45 @@ pub async fn path<B: Backend>(
     let mut nodes: HashMap<String, Node> = HashMap::from([(from.id.clone(), from.clone())]);
     let mut came: HashMap<String, (StoredEdge, String)> = HashMap::new();
     let mut frontier = vec![from.id.clone()];
+    let mut read = 0;
     for hop in 1..=max_depth {
-        if frontier.is_empty() || nodes.len() > PATH_VISITS {
-            return Ok(none);
+        if frontier.is_empty() {
+            return Ok(none(false));
         }
-        let mut batch = Batch::new();
-        let index = select_edges(&mut batch, &frontier, Some(super::TAGGED), PATH_HOP_ROWS);
-        let results = Store { backend }.read(batch).await?;
-        let edges = store::all(&results[index], |row| row.stored_edge())?;
+        if nodes.len() > PATH_VISITS {
+            return Ok(none(true));
+        }
+        // Every edge of the frontier, a page at a time: a hop cut short
+        // could miss the shortest path.
+        let ids = json_ids(&frontier);
+        let mut edges: Vec<StoredEdge> = Vec::new();
+        let mut after = 0;
+        loop {
+            let mut batch = Batch::new();
+            let index = select_path_page(&mut batch, &ids, after);
+            let results = Store { backend }.read(batch).await?;
+            let page = store::all(&results[index], |row| row.stored_edge())?;
+            let full = page.len() as i64 == PATH_PAGE;
+            after = page.last().map_or(after, |edge| edge.seq);
+            edges.extend(page);
+            if !full {
+                break;
+            }
+            if read + edges.len() > PATH_EDGES {
+                return Ok(none(true));
+            }
+        }
+        read += edges.len();
+        // Among the edges that reach a node this hop, the surest.
+        edges.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.seq.cmp(&b.seq)));
+        let near_side: HashSet<&str> = frontier.iter().map(String::as_str).collect();
+        let mut stepped: HashSet<String> = HashSet::new();
         let mut steps: Vec<(String, StoredEdge, String)> = Vec::new();
-        for edge in edges {
+        for edge in &edges {
             for (near, far) in [(&edge.src, &edge.dst), (&edge.dst, &edge.src)] {
-                if frontier.contains(near)
+                if near_side.contains(near.as_str())
                     && !nodes.contains_key(far)
-                    && !steps.iter().any(|(reached, ..)| reached == far)
+                    && stepped.insert(far.clone())
                 {
                     steps.push((far.clone(), edge.clone(), near.clone()));
                 }
@@ -488,7 +565,7 @@ pub async fn path<B: Backend>(
         let ids: Vec<String> = steps.iter().map(|(far, ..)| far.clone()).collect();
         let mut found = describe(backend, &ids, visible, hop).await?;
         // The target as `resolve` found it, whatever its status.
-        if ids.contains(&target) {
+        if stepped.contains(&target) {
             found.insert(target.clone(), to.clone());
         }
         frontier = Vec::new();
@@ -502,6 +579,7 @@ pub async fn path<B: Backend>(
         if nodes.contains_key(&target) {
             let mut path = GraphPath {
                 found: true,
+                exhausted: false,
                 nodes: Vec::new(),
                 edges: Vec::new(),
             };
@@ -520,7 +598,7 @@ pub async fn path<B: Backend>(
             return Ok(path);
         }
     }
-    Ok(none)
+    Ok(none(false))
 }
 
 /// Selects one page of stored nodes after `seq` `after`.

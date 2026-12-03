@@ -71,11 +71,14 @@ pub const MIGRATIONS: &[&[&str]] = &[&[
   sort TEXT NOT NULL CHECK (sort IN ('tag','ref','entity','graph')),
   label TEXT NOT NULL,
   graph TEXT, file_type TEXT, source_file TEXT, source_location TEXT, community INTEGER,
-  anchor INTEGER NOT NULL DEFAULT 0,
+  file_name TEXT, anchor INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 )",
     "CREATE INDEX memoire_memory_nodes_graph ON memoire_memory_nodes (graph)",
-    "CREATE INDEX memoire_memory_nodes_anchor ON memoire_memory_nodes (source_file) WHERE anchor = 1",
+    // A cited file and the imported node standing for it meet on the last
+    // segment of their paths.
+    "CREATE INDEX memoire_memory_nodes_anchor ON memoire_memory_nodes (file_name) WHERE anchor = 1",
+    "CREATE INDEX memoire_memory_nodes_cited ON memoire_memory_nodes (file_name) WHERE sort = 'ref'",
     "CREATE TABLE memoire_memory_edges (
   seq INTEGER PRIMARY KEY,
   src TEXT NOT NULL, dst TEXT NOT NULL, relation TEXT NOT NULL,
@@ -92,13 +95,17 @@ pub const MIGRATIONS: &[&[&str]] = &[&[
   principal TEXT NOT NULL, agent TEXT NOT NULL, session TEXT NOT NULL,
   created_at TEXT NOT NULL
 ) WITHOUT ROWID",
+    // The memories written before this version have no derived edges yet:
+    // `migrate` computes them and removes this row once it has.
+    "INSERT INTO memoire_memory_meta (key, value) VALUES ('graph_derive', 'pending')",
 ]];
 
 /// The version this engine reads and writes.
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
-/// The version that brought the graph's tables.
-pub const GRAPH_VERSION: i64 = 2;
+/// The `memoire_memory_meta` key version 2 leaves until the derived edges
+/// of the memories written before it are computed.
+pub const DERIVE_MARKER: &str = "graph_derive";
 
 /// Statement 0 of every verb's first read.
 pub const VERSION_SQL: &str = "SELECT value FROM memoire_memory_meta WHERE key = 'schema_version'";
@@ -204,9 +211,21 @@ pub async fn migrate<B: Backend>(backend: &B) -> Result<i64, Error<B::Error>> {
         }
     }
     // A store that had memories before it had a graph: the edges their
-    // own fields give. `graph rebuild` runs the same pass again.
-    if (1..GRAPH_VERSION).contains(&from) {
+    // own fields give. The marker stays until the pass has run whole, so
+    // an `init` that failed part way is finished by the next one.
+    let mut batch = Batch::new();
+    let marker = batch.push(
+        format!("SELECT value FROM memoire_memory_meta WHERE key = '{DERIVE_MARKER}'"),
+        vec![],
+    );
+    if !store.read(batch).await?[marker].rows.is_empty() {
         crate::graph::derive::rebuild_all(backend).await?;
+        let mut batch = Batch::new();
+        batch.push(
+            format!("DELETE FROM memoire_memory_meta WHERE key = '{DERIVE_MARKER}'"),
+            vec![],
+        );
+        store.write(batch).await?;
     }
     Ok(from)
 }

@@ -699,13 +699,13 @@ fn an_imported_graph_arrives_in_parts_and_is_read_in_pages() {
     );
 
     // A part as large as the engine takes, then one node more.
-    let mut nodes: Vec<Value> = (0..2_000)
+    let mut nodes: Vec<Value> = (0..1_000)
         .map(|i| json!({"id": format!("n{i}"), "label": format!("node {i}")}))
         .collect();
-    let edges: Vec<Value> = (0..5_000)
+    let edges: Vec<Value> = (0..2_000)
         .map(|i| {
-            json!({"source": format!("n{}", i % 2_000), "target": format!("n{}", (i + 1) % 2_000),
-                   "relation": format!("r{}", i / 2_000)})
+            json!({"source": format!("n{}", i % 1_000), "target": format!("n{}", (i + 1) % 1_000),
+                   "relation": format!("r{}", i / 1_000)})
         })
         .collect();
     assert_eq!(
@@ -715,7 +715,7 @@ fn an_imported_graph_arrives_in_parts_and_is_read_in_pages() {
         ),
         (
             200,
-            json!({"graph": "big", "nodes": 2_000, "edges": 5_000, "located": 0})
+            json!({"graph": "big", "nodes": 1_000, "edges": 2_000, "located": 0})
         )
     );
     let (_, page) = reader.get("/graph/nodes");
@@ -726,7 +726,7 @@ fn an_imported_graph_arrives_in_parts_and_is_read_in_pages() {
     assert_eq!((status, code(&body)), (422, "memory_too_large"), "{body}");
     assert_eq!(
         body["data"],
-        json!({"field": "nodes", "limit": 2_000, "size": 2_001})
+        json!({"field": "nodes", "limit": 1_000, "size": 1_001})
     );
 }
 
@@ -821,7 +821,7 @@ fn a_model_annotates_the_memories_it_has_not_read() {
         .unwrap();
     assert_eq!(
         (entity["sort"].clone(), entity["label"].clone()),
-        (json!("entity"), json!("Database file"))
+        (json!("entity"), json!("database-file"))
     );
     let (_, held) = reader.get("/graph");
     assert_eq!(

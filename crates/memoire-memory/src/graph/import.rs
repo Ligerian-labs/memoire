@@ -7,9 +7,11 @@
 //! `g:<name>:<id>`, so several graphs, one per repository, live in one
 //! store. A graph larger than one request arrives in parts, the first
 //! with `reset`, which removes what the store held under that name, the
-//! last with `done`, which connects the graph to the memories: a memory
-//! that cites a file gets, through its evidence node, a `locates` edge to
-//! the node that stands for that file.
+//! last with `done`, which drops the edges whose ends the graph does not
+//! hold and connects the graph to the memories: a memory that cites a
+//! file gets, through its evidence node, a `locates` edge to the node that
+//! stands for that file. A `reset` and a `done` with nothing between them
+//! remove the graph.
 use super::{
     GraphInfo, GraphStatus, ImportEdge, ImportNode, Imported, LABEL_MAX_CHARS, NODE_ID_MAX_CHARS,
     Sort, StoredEdge, StoredNode, derive, graph_node_id, too_many, walk,
@@ -94,6 +96,7 @@ pub async fn import<B: Backend>(
             "file_type": node.file_type, "source_file": node.source_file,
             "source_location": node.source_location, "community": node.community,
             "anchor": i64::from(is_anchor(node)),
+            "file_name": node.source_file.as_deref().filter(|_| is_anchor(node)).map(derive::file_name),
         }));
     }
     let mut edges = Vec::with_capacity(part.edges.len());
@@ -127,15 +130,25 @@ pub async fn import<B: Backend>(
     // Labels and paths come from files: a credential in one is refused
     // like one in a memory.
     model::guard_secrets(
-        part.nodes
-            .iter()
-            .flat_map(|node| {
-                [Some(node.id.as_str()), Some(node.label.as_str())]
+        [("graph", graph.as_str())]
+            .into_iter()
+            .chain(part.nodes.iter().flat_map(|node| {
+                [
+                    Some(node.id.as_str()),
+                    Some(node.label.as_str()),
+                    node.file_type.as_deref(),
+                    node.source_file.as_deref(),
+                    node.source_location.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                .map(|text| ("nodes", text))
+            }))
+            .chain(part.edges.iter().flat_map(|edge| {
+                [&edge.source, &edge.target, &edge.relation]
                     .into_iter()
-                    .chain([node.source_file.as_deref()])
-                    .flatten()
-                    .map(|text| ("nodes", text))
-            })
+                    .map(|text| ("edges", text.as_str()))
+            }))
             .chain(labels.fields()),
     )?;
     let author = labels.actor(backend).await?;
@@ -156,11 +169,12 @@ pub async fn import<B: Backend>(
             format!(
                 "INSERT OR REPLACE INTO memoire_memory_nodes \
                  (id, sort, label, graph, file_type, source_file, source_location, community, \
-                  anchor, created_at) \
+                  anchor, file_name, created_at) \
                  SELECT json_extract(j.value, '$.id'), '{}', json_extract(j.value, '$.label'), ?1, \
                         json_extract(j.value, '$.file_type'), json_extract(j.value, '$.source_file'), \
                         json_extract(j.value, '$.source_location'), \
-                        json_extract(j.value, '$.community'), json_extract(j.value, '$.anchor'), {NOW} \
+                        json_extract(j.value, '$.community'), json_extract(j.value, '$.anchor'), \
+                        json_extract(j.value, '$.file_name'), {NOW} \
                  FROM json_each(?2) j",
                 Sort::Graph.as_str()
             ),
@@ -182,11 +196,45 @@ pub async fn import<B: Backend>(
         );
     }
     if part.done {
-        derive::locate(&mut batch, None);
+        // The graph is whole. Edges that name a node it does not hold go:
+        // its own, then the links memories declared, or a model made, to a
+        // node an earlier import had. Then the cited files are connected
+        // to it afresh.
+        let held = |end: &str| {
+            format!(
+                "NOT EXISTS (SELECT 1 FROM memoire_memory_nodes n \
+                 WHERE n.id = memoire_memory_edges.{end})"
+            )
+        };
         batch.push(
             format!(
-                "INSERT OR REPLACE INTO memoire_memory_meta (key, value) VALUES ('graph:' || ?1, \
-                 json_object('imported_at', {NOW}, 'principal', ?2, 'agent', ?3, 'session', ?4))"
+                "DELETE FROM memoire_memory_edges WHERE graph = ?1 \
+                 AND (origin = 'derived' OR {} OR {})",
+                held("src"),
+                held("dst")
+            ),
+            name(),
+        );
+        // By the range of ids the graph's prefix opens, through the index.
+        batch.push(
+            format!(
+                "DELETE FROM memoire_memory_edges WHERE graph IS NULL \
+                 AND dst >= ?1 AND dst < ?2 AND {}",
+                held("dst")
+            ),
+            vec![
+                text(&graph_node_id(&graph, "")),
+                text(&format!("g:{graph};")),
+            ],
+        );
+        derive::locate(&mut batch, derive::Located::Graph(&graph));
+        // A graph without a node is no graph: removing one leaves no row.
+        batch.push(
+            format!(
+                "INSERT OR REPLACE INTO memoire_memory_meta (key, value) \
+                 SELECT 'graph:' || ?1, \
+                 json_object('imported_at', {NOW}, 'principal', ?2, 'agent', ?3, 'session', ?4) \
+                 WHERE EXISTS (SELECT 1 FROM memoire_memory_nodes WHERE graph = ?1)"
             ),
             vec![
                 text(&graph),

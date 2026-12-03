@@ -17,6 +17,8 @@ use std::task::{Context, Poll, Waker};
 struct Db {
     conn: Connection,
     principal: &'static str,
+    /// SQL another client commits just before the next write batch.
+    before_write: std::cell::RefCell<Option<String>>,
 }
 
 #[derive(Debug)]
@@ -55,8 +57,13 @@ fn failed(statement: usize, error: &rusqlite::Error) -> Failed {
 impl Backend for Db {
     type Error = Failed;
 
-    async fn run(&self, _: QueryMode, batch: Batch) -> Result<Vec<StatementResult>, Failed> {
+    async fn run(&self, mode: QueryMode, batch: Batch) -> Result<Vec<StatementResult>, Failed> {
         let (statements, _) = batch.into_parts();
+        if mode == QueryMode::Write
+            && let Some(sql) = self.before_write.borrow_mut().take()
+        {
+            self.conn.execute_batch(&sql).unwrap();
+        }
         self.conn.execute_batch("BEGIN").unwrap();
         let mut results = Vec::new();
         for (i, statement) in statements.iter().enumerate() {
@@ -82,6 +89,7 @@ impl Db {
         let db = Self {
             conn: Connection::open_in_memory().unwrap(),
             principal: "key_a",
+            before_write: None.into(),
         };
         assert_eq!(ready(schema::migrate(&db)).unwrap(), 0);
         db
@@ -424,8 +432,36 @@ fn agents_declare_links_and_take_them_back() {
     );
     assert!(db.edges(&a, "declared").is_empty());
 
-    // A forgotten memory takes no new link.
+    // A far end purged between the check and the write: no link, no note
+    // and no event about it stay.
+    let gone = db.remember("Purged in between", Remember::default());
+    *db.before_write.borrow_mut() = Some(format!(
+        "DELETE FROM memoire_memory_memories WHERE id = '{gone}'"
+    ));
+    let raced = ready(links::link(
+        &db,
+        &labels(),
+        &a,
+        &link(&gone, "elaborates", Some("quotes it")),
+    ));
+    assert_eq!(refusal(raced).code(), "memory_not_found");
+    assert!(db.edges(&a, "declared").is_empty());
+    assert_eq!(
+        db.column("SELECT count(*) FROM memoire_memory_events WHERE summary LIKE '%quotes it%'"),
+        ["0"]
+    );
+
+    // A forgotten memory takes no new link, and its own are gone.
+    ready(links::link(
+        &db,
+        &labels(),
+        &a,
+        &link("ent:swarm", "about", None),
+    ))
+    .unwrap();
     ready(retire::forget(&db, &labels(), &a, "wrong")).unwrap();
+    assert!(db.edges(&a, "declared").is_empty());
+    assert!(db.nodes().is_empty());
     assert_eq!(
         refusal(ready(links::link(
             &db,
@@ -554,6 +590,8 @@ fn explain_reads_a_neighbourhood_within_a_budget() {
     assert_eq!(far.nodes.iter().find(|n| n.id == b).unwrap().depth, 2);
 
     // A budget that fits the seed and little more.
+    let seed_only = explain(&db, &a, 2, 1);
+    assert!(seed_only.truncated && seed_only.nodes.len() == 1);
     let tight = explain(&db, &a, 2, 45);
     assert!(tight.truncated);
     assert!(tight.nodes.len() < far.nodes.len());
@@ -638,8 +676,57 @@ fn query_starts_from_what_the_words_find() {
     let scoped = query("restore", Some(&global), 2);
     assert!(!ids(&scoped).contains(&other.as_str()));
     assert!(ids(&scoped).contains(&a.as_str()));
+    // What only a memory of another scope cites is no seed.
+    db.remember(
+        "Elsewhere",
+        Remember {
+            scope: Some("org:acme".into()),
+            evidence: strings(&["docs/quarterly-zebra-report.md"]),
+            ..Remember::default()
+        },
+    );
+    assert_eq!(
+        query("quarterly", None, 1).seeds,
+        ["ref:docs/quarterly-zebra-report.md"]
+    );
+    assert!(query("quarterly", Some(&global), 1).seeds.is_empty());
+    // The fan-out counts what may be reached: memories of another scope
+    // under a tag do not take the slots of the three that are asked for.
+    let tagged = |title: String, scope: &str| {
+        db.remember(
+            &title,
+            Remember {
+                scope: Some(scope.into()),
+                tags: strings(&["rollout"]),
+                force: true,
+                ..Remember::default()
+            },
+        )
+    };
+    for i in 0..15 {
+        tagged(format!("Unrelated note number {i}"), "org:acme");
+    }
+    let seed = tagged("Canary first".into(), "global");
+    let peers: Vec<String> = (0..3)
+        .map(|i| tagged(format!("Peer procedure {i}"), "global"))
+        .collect();
+    let around = ready(walk::query(
+        &db,
+        Query {
+            query: "canary",
+            scopes: Some(&global),
+            seeds: 1,
+            depth: 2,
+            budget: 2_000,
+        },
+    ))
+    .unwrap();
+    assert_eq!(around.seeds, std::slice::from_ref(&seed));
+    for peer in &peers {
+        assert!(ids(&around).contains(&peer.as_str()), "{peer}");
+    }
     // Words that find nothing give an empty answer, not an error.
-    let nothing = query("zebra", None, 2);
+    let nothing = query("okapi", None, 2);
     assert!(nothing.seeds.is_empty() && nothing.nodes.is_empty());
     let empty = ready(walk::query(
         &db,
@@ -798,7 +885,7 @@ fn an_imported_graph_meets_the_memories_that_cite_its_files() {
     let (rest, _) = ready(import::edges_page(&db, next.unwrap(), 1000)).unwrap();
     assert!(rest.iter().all(|e| e.seq > first[1].seq));
 
-    // An import in two parts replaces the graph; `reset` alone removes it.
+    // An import in parts replaces the graph. Until `done` it is under way.
     let mut part = app_graph();
     part.done = false;
     part.edges.clear();
@@ -809,18 +896,79 @@ fn an_imported_graph_meets_the_memories_that_cite_its_files() {
         ready(import::status(&db)).unwrap().graphs[0].imported_at,
         None
     );
+    // The last part names a node the graph does not hold: that edge goes,
+    // and so does the link a memory had declared to a node now gone.
+    assert_eq!(db.edges(&vague, "declared"), ["about g:app:lib_rs"]);
+    let last = ready(import::import(
+        &db,
+        &labels(),
+        Import {
+            graph: "app".into(),
+            edges: vec![ImportEdge {
+                source: "snapshot_rs".into(),
+                target: "gone".into(),
+                relation: "contains".into(),
+                confidence: None,
+                score: None,
+            }],
+            done: true,
+            ..Import::default()
+        },
+    ))
+    .unwrap();
+    assert_eq!((last.nodes, last.edges, last.located), (1, 0, 1));
+    assert!(db.edges(&vague, "declared").is_empty());
+    // A `reset` and a `done` with nothing between them remove the graph.
     let removed = ready(import::import(
         &db,
         &labels(),
         Import {
             graph: "app".into(),
             reset: true,
+            done: true,
             ..Import::default()
         },
     ))
     .unwrap();
-    assert_eq!((removed.nodes, removed.edges), (0, 0));
+    assert_eq!((removed.nodes, removed.edges, removed.located), (0, 0, 0));
     assert!(ready(import::status(&db)).unwrap().graphs.is_empty());
+    assert!(
+        db.column("SELECT key FROM memoire_memory_meta WHERE key LIKE 'graph:%'")
+            .is_empty()
+    );
+    assert!(
+        db.edges("ref:crates/gateway/src/snapshot.rs", "derived")
+            .is_empty()
+    );
+
+    // A credential is refused wherever an import would store it.
+    let token = format!("{}{}", ["mz", "k_"].concat(), "q7Rx".repeat(6));
+    let in_edge = Import {
+        edges: vec![ImportEdge {
+            source: token.clone(),
+            target: "b".into(),
+            relation: "calls".into(),
+            confidence: None,
+            score: None,
+        }],
+        ..app_graph()
+    };
+    let in_node = Import {
+        nodes: vec![ImportNode {
+            source_location: Some(token),
+            ..import_node("x", "x", "x")
+        }],
+        ..app_graph()
+    };
+    for (part, field) in [(in_edge, "edges"), (in_node, "nodes")] {
+        assert_eq!(
+            refusal(ready(import::import(&db, &labels(), part))),
+            Refusal::SecretDetected {
+                pattern: "memoire_api_key".into(),
+                field: field.into()
+            }
+        );
+    }
 
     let bad = Import {
         nodes: vec![ImportNode {
@@ -898,7 +1046,7 @@ fn a_model_annotates_what_it_read() {
     );
     assert_eq!(
         db.column("SELECT label FROM memoire_memory_nodes WHERE sort = 'entity' ORDER BY id"),
-        ["Database file", "Restore"]
+        ["database-file", "restore"]
     );
     let left: Vec<_> = ready(extract::pending(&db, None, 10))
         .unwrap()
@@ -1025,6 +1173,7 @@ fn a_store_from_before_the_graph_gets_its_derived_edges() {
     let db = Db {
         conn: Connection::open_in_memory().unwrap(),
         principal: "key_a",
+        before_write: None.into(),
     };
     // Version 1, as the previous engine left it, with one memory.
     for sql in schema::MIGRATIONS[0] {
@@ -1052,6 +1201,19 @@ fn a_store_from_before_the_graph_gets_its_derived_edges() {
         db.edges(id, "derived"),
         ["cites ref:src/old.rs", "tagged tag:legacy"]
     );
+    let marker = "SELECT key FROM memoire_memory_meta WHERE key = 'graph_derive'";
+    assert!(db.column(marker).is_empty());
+    // An `init` that failed before the pass ran whole left its marker:
+    // the next one finishes the pass.
+    db.conn
+        .execute_batch(
+            "DELETE FROM memoire_memory_edges; DELETE FROM memoire_memory_nodes;
+             INSERT INTO memoire_memory_meta (key, value) VALUES ('graph_derive', 'pending');",
+        )
+        .unwrap();
+    assert_eq!(ready(schema::migrate(&db)).unwrap(), 2);
+    assert_eq!(db.edges(id, "derived").len(), 2);
+    assert!(db.column(marker).is_empty());
     // Running it again changes nothing.
     assert_eq!(ready(derive::rebuild_all(&db)).unwrap(), 1);
     assert_eq!(db.edges(id, "derived").len(), 2);

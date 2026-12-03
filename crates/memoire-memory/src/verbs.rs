@@ -225,7 +225,7 @@ pub async fn remember<B: Backend>(
         }],
         false,
     );
-    links::insert(&mut batch, &id, &declared, &author);
+    let link_guards = links::insert(&mut batch, &id, &declared, &author);
     if let Some((old, _)) = replace {
         store::update_memory(&mut batch, &old.id, old.rev, false);
         store::update_status(&mut batch, &old.id);
@@ -244,6 +244,9 @@ pub async fn remember<B: Backend>(
     let results = match (Store { backend }).write(batch).await {
         Ok(results) => results,
         Err(e) => {
+            if let Some(gone) = links::end_gone(&e, &link_guards, &declared) {
+                return Err(gone.into());
+            }
             return Err(
                 match guarded.filter(|&(index, _)| store::guard_failed(&e, index)) {
                     Some((_, old)) => replaced_meanwhile(backend, old).await,

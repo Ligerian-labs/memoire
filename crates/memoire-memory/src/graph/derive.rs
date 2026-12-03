@@ -16,7 +16,6 @@ use crate::history;
 use crate::model::{self, Memory, parse_memory_id};
 use crate::store::{Batch, NOW, Store, text};
 use crate::{Backend, Error};
-use memoire_api::SqlValue;
 use memoire_api::graph::MAX_REBUILD_PAGE;
 use serde_json::{Value, json};
 
@@ -191,9 +190,11 @@ pub struct Source<'a> {
     pub references: Vec<Reference>,
 }
 
-/// Whether the source of `?1` named by `{id}` is still as it was read.
-const AS_READ: &str = "(json_extract(s.value, '$.rev') IS NULL \
-     OR m.rev = json_extract(s.value, '$.rev'))";
+/// The last segment of a path: what a cited file and the imported node
+/// standing for it are first matched on, through an index.
+pub fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
 
 /// Whether the cited text `r.label` and the imported file `n.source_file`
 /// are one path: the same text, or one ending the other at a `/`, when
@@ -205,22 +206,44 @@ const SAME_FILE: &str = "(r.label = n.source_file \
      OR (instr(r.label, '/') > 0 \
          AND substr(n.source_file, -(length(r.label) + 1)) = '/' || r.label))";
 
+/// Which evidence nodes [`locate`] connects.
+#[derive(Clone, Copy, Debug)]
+pub enum Located<'a> {
+    /// These, by id, to every imported graph.
+    Nodes(&'a [&'a str]),
+    /// Every one, to the imported graph of this name.
+    Graph(&'a str),
+}
+
 /// Adds the `locates` edges from evidence nodes to the imported nodes that
-/// stand for the same file: from the nodes `edges` (a JSON array, as
-/// [`write`] sends it) ends on, or from every evidence node with `None`.
-pub fn locate(batch: &mut Batch, edges: Option<&SqlValue>) -> usize {
-    batch.push(
-        format!(
-            "INSERT OR IGNORE INTO memoire_memory_edges \
-             (src, dst, relation, origin, score, graph, created_at) \
-             SELECT r.id, n.id, '{LOCATES}', 'derived', 1.0, n.graph, {NOW} \
-             FROM memoire_memory_nodes r JOIN memoire_memory_nodes n \
-               ON n.anchor = 1 AND n.source_file IS NOT NULL AND {SAME_FILE} \
-             WHERE r.sort = 'ref' AND (?1 IS NULL OR r.id IN \
-               (SELECT json_extract(j.value, '$.dst') FROM json_each(?1) j))"
+/// stand for the same file. Both sides are found by file name through an
+/// index, then compared as paths.
+pub fn locate(batch: &mut Batch, which: Located<'_>) -> usize {
+    let insert = format!(
+        "INSERT OR IGNORE INTO memoire_memory_edges \
+         (src, dst, relation, origin, score, graph, created_at) \
+         SELECT r.id, n.id, '{LOCATES}', 'derived', 1.0, n.graph, {NOW}"
+    );
+    match which {
+        Located::Nodes(ids) => batch.push(
+            format!(
+                "{insert} FROM json_each(?1) j \
+                 JOIN memoire_memory_nodes r ON r.id = j.value AND r.sort = 'ref' \
+                 JOIN memoire_memory_nodes n \
+                   ON n.anchor = 1 AND n.file_name = r.file_name AND {SAME_FILE}"
+            ),
+            vec![text(&json!(ids).to_string())],
         ),
-        vec![edges.cloned().unwrap_or(SqlValue::Null)],
-    )
+        Located::Graph(graph) => batch.push(
+            format!(
+                "{insert} FROM memoire_memory_nodes n \
+                 JOIN memoire_memory_nodes r \
+                   ON r.sort = 'ref' AND r.file_name = n.file_name AND {SAME_FILE} \
+                 WHERE n.anchor = 1 AND n.graph = ?1"
+            ),
+            vec![text(graph)],
+        ),
+    }
 }
 
 /// Writes the derived edges of `sources`. With `replace`, what the store
@@ -228,39 +251,50 @@ pub fn locate(batch: &mut Batch, edges: Option<&SqlValue>) -> usize {
 /// last; without, for a memory this batch creates, there is nothing to
 /// replace.
 pub fn write(batch: &mut Batch, sources: &[Source<'_>], replace: bool) {
-    let ids: Vec<Value> = sources
-        .iter()
-        .map(|s| json!({"id": s.id, "rev": s.rev}))
-        .collect();
+    // Each edge carries its source's rev, so one parameter says both what
+    // to write and whether its source is still as read.
     let edges: Vec<Value> = sources
         .iter()
         .flat_map(|s| {
             s.references.iter().map(|r| {
-                json!({"src": s.id, "dst": r.dst, "sort": r.sort.map(Sort::as_str),
-                       "label": r.label, "relation": r.relation, "score": r.score})
+                json!({"src": s.id, "rev": s.rev, "dst": r.dst,
+                       "sort": r.sort.map(Sort::as_str), "relation": r.relation,
+                       "score": r.score,
+                       "file_name": (r.sort == Some(Sort::Ref)).then(|| file_name(&r.label))})
             })
         })
         .collect();
-    let ids = text(&Value::Array(ids).to_string());
-    let has_edges = !edges.is_empty();
-    let edges = text(&Value::Array(edges).to_string());
+    let cited: Vec<&str> = sources
+        .iter()
+        .flat_map(|s| &s.references)
+        .filter(|r| r.sort == Some(Sort::Ref))
+        .map(|r| r.dst.as_str())
+        .collect();
     if replace {
+        let ids: Vec<Value> = sources
+            .iter()
+            .map(|s| json!({"id": s.id, "rev": s.rev}))
+            .collect();
         batch.push(
-            format!(
-                "DELETE FROM memoire_memory_edges WHERE origin = 'derived' AND src IN ( \
-                 SELECT m.id FROM json_each(?1) s \
-                 JOIN memoire_memory_memories m ON m.id = json_extract(s.value, '$.id') \
-                 WHERE {AS_READ})"
-            ),
-            vec![ids.clone()],
+            "DELETE FROM memoire_memory_edges WHERE origin = 'derived' AND src IN ( \
+             SELECT m.id FROM json_each(?1) s \
+             JOIN memoire_memory_memories m ON m.id = json_extract(s.value, '$.id') \
+             WHERE json_extract(s.value, '$.rev') IS NULL \
+                OR m.rev = json_extract(s.value, '$.rev'))",
+            vec![text(&Value::Array(ids).to_string())],
         );
     }
-    if has_edges {
+    if !edges.is_empty() {
+        let edges = text(&Value::Array(edges).to_string());
+        // A node of the store's own is labelled by its id: what follows
+        // the prefix.
         batch.push(
             format!(
-                "INSERT OR IGNORE INTO memoire_memory_nodes (id, sort, label, created_at) \
+                "INSERT OR IGNORE INTO memoire_memory_nodes (id, sort, label, file_name, created_at) \
                  SELECT json_extract(j.value, '$.dst'), json_extract(j.value, '$.sort'), \
-                        json_extract(j.value, '$.label'), {NOW} \
+                        substr(json_extract(j.value, '$.dst'), \
+                               instr(json_extract(j.value, '$.dst'), ':') + 1), \
+                        json_extract(j.value, '$.file_name'), {NOW} \
                  FROM json_each(?1) j WHERE json_extract(j.value, '$.sort') IS NOT NULL"
             ),
             vec![edges.clone()],
@@ -272,17 +306,19 @@ pub fn write(batch: &mut Batch, sources: &[Source<'_>], replace: bool) {
                  (src, dst, relation, origin, score, created_at) \
                  SELECT m.id, json_extract(j.value, '$.dst'), json_extract(j.value, '$.relation'), \
                         'derived', json_extract(j.value, '$.score'), {NOW} \
-                 FROM json_each(?2) j \
-                 JOIN json_each(?1) s \
-                   ON json_extract(s.value, '$.id') = json_extract(j.value, '$.src') \
+                 FROM json_each(?1) j \
                  JOIN memoire_memory_memories m ON m.id = json_extract(j.value, '$.src') \
-                 WHERE {AS_READ} AND (json_extract(j.value, '$.sort') IS NOT NULL \
-                   OR EXISTS (SELECT 1 FROM memoire_memory_memories t \
-                              WHERE t.id = json_extract(j.value, '$.dst')))"
+                 WHERE (json_extract(j.value, '$.rev') IS NULL \
+                        OR m.rev = json_extract(j.value, '$.rev')) \
+                   AND (json_extract(j.value, '$.sort') IS NOT NULL \
+                        OR EXISTS (SELECT 1 FROM memoire_memory_memories t \
+                                   WHERE t.id = json_extract(j.value, '$.dst')))"
             ),
-            vec![ids, edges.clone()],
+            vec![edges],
         );
-        locate(batch, Some(&edges));
+        if !cited.is_empty() {
+            locate(batch, Located::Nodes(&cited));
+        }
     }
     if replace {
         // Also the nodes just inserted for a source that had moved on.
@@ -418,6 +454,14 @@ mod tests {
     }
 
     #[test]
+    fn a_file_name_is_the_last_segment() {
+        assert_eq!(file_name("crates/a/src/lib.rs"), "lib.rs");
+        assert_eq!(file_name("lib.rs"), "lib.rs");
+        assert_eq!(file_name("https://example.com/o/r/blob/main/a.rs"), "a.rs");
+        assert_eq!(file_name("dir/"), "");
+    }
+
+    #[test]
     fn mentions_are_capped() {
         let body: String = (0..40)
             .map(|i| format!("mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7{i:02} "))
@@ -437,6 +481,14 @@ mod tests {
         write(&mut fresh, &[source(references.clone())], false);
         // Nodes, edges, locate.
         assert_eq!(fresh.len(), 3);
+        // Without a citation there is nothing to locate.
+        let mut tagged = Batch::new();
+        write(
+            &mut tagged,
+            &[source(super::references(A, "", &[], &strings(&["t"])))],
+            false,
+        );
+        assert_eq!(tagged.len(), 2);
         let mut replaced = Batch::new();
         write(&mut replaced, &[source(references)], true);
         // The delete first, the sweep's two last.

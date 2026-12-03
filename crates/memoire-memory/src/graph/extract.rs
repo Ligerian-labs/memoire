@@ -114,7 +114,9 @@ pub struct Annotate {
 }
 
 /// An entity's name: trimmed, one line, with a letter or digit, at most
-/// [`ENTITY_NAME_MAX_CHARS`]; with the id of its node.
+/// [`ENTITY_NAME_MAX_CHARS`]; the id of its node, and the name as given.
+/// Only the slug is stored: two spellings of one entity are one node, and
+/// no annotator's wording outlives its memory as a label.
 fn entity(index: usize, name: &str) -> Result<(String, String), Refusal> {
     let name = name.trim();
     let invalid = || model::invalid_field(format!("/entities/{index}"), "invalid");
@@ -149,6 +151,7 @@ pub async fn annotate<B: Backend>(
         }
     }
     let mut links = Vec::new();
+    let mut relations = Vec::new();
     for (i, link) in args.links.iter().enumerate() {
         let to = model::memory_id(&format!("links/{i}/to"), &link.to)?;
         if to == id {
@@ -159,12 +162,14 @@ pub async fn annotate<B: Backend>(
             &format!("links/{i}/score"),
             link.score.unwrap_or(DEFAULT_SCORE),
         )?;
-        links.push(json!({"dst": to, "relation": relation, "score": score}));
+        links.push(json!({"dst": to, "relation": &relation, "score": score}));
+        relations.push(relation);
     }
     model::guard_secrets(
         entities
             .iter()
             .map(|(_, name)| ("entities", name.as_str()))
+            .chain(relations.iter().map(|r| ("links", r.as_str())))
             .chain(labels.fields()),
     )?;
     let memory: Memory = read_memory(backend, &id).await?;
@@ -176,7 +181,7 @@ pub async fn annotate<B: Backend>(
 
     let nodes: Vec<Value> = entities
         .iter()
-        .map(|(node, name)| json!({"id": node, "label": name}))
+        .map(|(node, _)| json!({"id": node, "label": super::own_label(node)}))
         .collect();
     let (nodes, links) = (
         text(&Value::Array(nodes).to_string()),

@@ -19,13 +19,15 @@ pub const MAX_SEEDS: i64 = 20;
 /// Default and largest number of hops `path` looks through.
 pub const DEFAULT_PATH_DEPTH: i64 = 6;
 pub const MAX_PATH_DEPTH: i64 = 8;
-/// Most nodes and edges in one import request.
-pub const MAX_IMPORT_NODES: usize = 2_000;
-pub const MAX_IMPORT_EDGES: usize = 5_000;
+/// Most nodes and edges in one import request: what fits the request
+/// limit with ids and labels of ordinary length.
+pub const MAX_IMPORT_NODES: usize = 1_000;
+pub const MAX_IMPORT_EDGES: usize = 2_000;
 /// Largest page of the node and edge exports.
 pub const MAX_GRAPH_PAGE: i64 = 1_000;
-/// Largest page of `rebuild`.
-pub const MAX_REBUILD_PAGE: i64 = 200;
+/// Largest page of `rebuild`: the memories whose derived edges fit one
+/// request at their largest.
+pub const MAX_REBUILD_PAGE: i64 = 50;
 /// Default and largest `limit` of `pending`.
 pub const DEFAULT_PENDING_LIMIT: i64 = 10;
 pub const MAX_PENDING_LIMIT: i64 = 50;
@@ -163,6 +165,10 @@ pub struct Subgraph {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GraphPath {
     pub found: bool,
+    /// Whether the search gave up at its caps before arriving: a path
+    /// may exist that it did not find.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exhausted: bool,
     /// From `from` to `to`, in order; empty when none was found.
     pub nodes: Vec<Node>,
     /// The edge of each hop, in order.

@@ -162,6 +162,18 @@ pub async fn forget<B: Backend>(
     store::update_memory(&mut batch, id, memory.rev, false);
     store::mark_forgotten(&mut batch, id);
     store::update_status(&mut batch, id);
+    // What a forgotten memory linked to is no longer said: its own edges
+    // go, with the nodes only they reached. Edges other memories hold to
+    // it stay, and no traversal reaches it through them.
+    batch.push(
+        "DELETE FROM memoire_memory_edges WHERE src = ?1",
+        vec![store::text(id)],
+    );
+    batch.push(
+        "DELETE FROM memoire_memory_extractions WHERE memory_id = ?1",
+        vec![store::text(id)],
+    );
+    crate::graph::sweep(&mut batch);
     store::append_event(&mut batch, id, "forget", &author, &reason);
     store::select_memory(&mut batch, id);
     let results = match (Store { backend }).write(batch).await {

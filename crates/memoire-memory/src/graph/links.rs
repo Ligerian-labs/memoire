@@ -5,7 +5,7 @@
 //! removes: derived, model and imported edges belong to what produced
 //! them. Linking the same pair with the same relation again replaces the
 //! note.
-use super::{EDGE_COLUMNS, LinkInput, Sort, StoredEdge, node_not_found, sweep};
+use super::{EDGE_COLUMNS, LinkInput, Sort, StoredEdge, derive, node_not_found, sweep};
 use crate::model::{self, Author, Memory, Status};
 use crate::store::{self, Batch, CONFIRMABLE, NOW, Store, opt_text, text};
 use crate::verbs::{conflict, not_current, not_found, read_memory};
@@ -111,28 +111,59 @@ pub async fn require_ends<B: Backend>(
     Ok(())
 }
 
+/// Whether the far end of a link to `?2` is still held, as SQL: a memory
+/// that is not forgotten, a node of an imported graph. The store's own
+/// nodes are written with the link.
+fn end_held(sort: Sort) -> Option<&'static str> {
+    match sort {
+        Sort::Memory => Some(
+            "EXISTS (SELECT 1 FROM memoire_memory_memories t \
+             WHERE t.id = ?2 AND t.status <> 'forgotten')",
+        ),
+        Sort::Graph => Some("EXISTS (SELECT 1 FROM memoire_memory_nodes n WHERE n.id = ?2)"),
+        Sort::Tag | Sort::Ref | Sort::Entity => None,
+    }
+}
+
 /// Writes the declared edges `links` from memory `src`, with their nodes.
-/// An edge that exists takes the new note and writer.
-pub fn insert(batch: &mut Batch, src: &str, links: &[Checked], author: &Author) {
-    for link in links {
+/// An edge that exists takes the new note and writer. An edge to a memory
+/// or to an imported node is guarded: its statement fails when the far
+/// end went after [`require_ends`] read it, so no link, note or event is
+/// left about a memory purged in between. Returns those statements, each
+/// with the index of its link.
+pub fn insert(
+    batch: &mut Batch,
+    src: &str,
+    links: &[Checked],
+    author: &Author,
+) -> Vec<(usize, usize)> {
+    let mut guards = Vec::new();
+    for (i, link) in links.iter().enumerate() {
         if matches!(link.sort, Sort::Tag | Sort::Ref | Sort::Entity) {
+            let label = super::own_label(&link.dst);
             batch.push(
                 format!(
-                    "INSERT OR IGNORE INTO memoire_memory_nodes (id, sort, label, created_at) \
-                     VALUES (?1, ?2, ?3, {NOW})"
+                    "INSERT OR IGNORE INTO memoire_memory_nodes \
+                     (id, sort, label, file_name, created_at) VALUES (?1, ?2, ?3, ?4, {NOW})"
                 ),
                 vec![
                     text(&link.dst),
                     text(link.sort.as_str()),
-                    text(super::own_label(&link.dst)),
+                    text(label),
+                    opt_text((link.sort == Sort::Ref).then(|| derive::file_name(label))),
                 ],
             );
         }
-        batch.push(
+        let held = end_held(link.sort);
+        let clock = match held {
+            Some(held) => format!("(SELECT {NOW} WHERE {held})"),
+            None => NOW.to_owned(),
+        };
+        let index = batch.push(
             format!(
                 "INSERT INTO memoire_memory_edges \
                  (src, dst, relation, origin, score, note, principal, agent, session, created_at) \
-                 VALUES (?1, ?2, ?3, 'declared', 1.0, ?4, ?5, ?6, ?7, {NOW}) \
+                 VALUES (?1, ?2, ?3, 'declared', 1.0, ?4, ?5, ?6, ?7, {clock}) \
                  ON CONFLICT (src, dst, relation, origin) DO UPDATE SET \
                  note = excluded.note, principal = excluded.principal, agent = excluded.agent, \
                  session = excluded.session, created_at = excluded.created_at"
@@ -147,7 +178,31 @@ pub fn insert(batch: &mut Batch, src: &str, links: &[Checked], author: &Author) 
                 text(&author.session),
             ],
         );
+        if held.is_some() {
+            guards.push((index, i));
+        }
+        if link.sort == Sort::Ref {
+            derive::locate(batch, derive::Located::Nodes(&[&link.dst]));
+        }
     }
+    guards
+}
+
+/// The refusal for the link whose guard failed in `error`, if one did: its
+/// far end is gone.
+pub fn end_gone<E: crate::BackendError>(
+    error: &Error<E>,
+    guards: &[(usize, usize)],
+    links: &[Checked],
+) -> Option<Refusal> {
+    let (_, link) = guards
+        .iter()
+        .find(|(index, _)| store::guard_failed(error, *index))?;
+    let link = &links[*link];
+    Some(match link.sort {
+        Sort::Memory => not_found(&link.dst, None),
+        _ => node_not_found(&link.dst),
+    })
 }
 
 /// What a `link` event says.
@@ -201,7 +256,7 @@ pub async fn link<B: Backend>(
         &summary(&link),
         CONFIRMABLE,
     );
-    insert(&mut batch, &id, std::slice::from_ref(&link), &author);
+    let guards = insert(&mut batch, &id, std::slice::from_ref(&link), &author);
     batch.push(
         format!(
             "SELECT {EDGE_COLUMNS} FROM memoire_memory_edges e \
@@ -212,7 +267,12 @@ pub async fn link<B: Backend>(
     let results = match (Store { backend }).write(batch).await {
         Ok(results) => results,
         Err(e) if store::guard_failed(&e, guarded) => return Err(moved(backend, &id).await),
-        Err(e) => return Err(e),
+        Err(e) => {
+            return Err(match end_gone(&e, &guards, std::slice::from_ref(&link)) {
+                Some(gone) => gone.into(),
+                None => e,
+            });
+        }
     };
     results
         .last()
@@ -339,8 +399,15 @@ mod tests {
         ])
         .unwrap();
         let mut batch = Batch::new();
-        insert(&mut batch, "mem_src", &links, &author);
-        // A node and an edge for the entity; an edge alone for the others.
+        let guards = insert(&mut batch, "mem_src", &links, &author);
+        // A node and an edge for the entity; an edge alone for the others,
+        // each guarded on its far end.
         assert_eq!(batch.len(), 4);
+        assert_eq!(guards, [(2, 1), (3, 2)]);
+        // A cited text is also connected to the imported file it names.
+        let cited = check_all(&[link("ref:src/a.rs", "cites", None)]).unwrap();
+        let mut batch = Batch::new();
+        assert!(insert(&mut batch, "mem_src", &cited, &author).is_empty());
+        assert_eq!(batch.len(), 3);
     }
 }
