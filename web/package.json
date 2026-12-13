@@ -16,7 +16,8 @@
     "typecheck": "ng build --configuration development && tsc --project tsconfig.e2e.json",
     "lint": "prettier --check src server tests *.json *.ts",
     "format": "prettier --write src server tests *.json *.ts",
-    "e2e": "node tests/e2e/run.mjs"
+    "e2e": "node tests/e2e/run.mjs",
+    "demo": "node tests/e2e/run.mjs --demo"
   },
   "dependencies": {
     "@angular/common": "^22.3.0",

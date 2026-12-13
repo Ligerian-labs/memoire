@@ -24,6 +24,19 @@ link.
 
 ## Try the SQL studio
 
+For an interactive demo, run `pnpm exec playwright install chromium` once,
+then `pnpm demo` from `web/` with the local gateway build prerequisites
+and PostgreSQL 17 installed. A fresh Chromium window opens in **Flow** on
+26 synthetic agent memories. Select **disputed**, choose **Map 7**, then
+open **Sync packets before each burn**. Follow the link to the clock
+observation to see the revision and the independent review.
+
+The demo uses loopback ports 29121–29123 and its own temporary database.
+Close the tab to discard the session and database. `pnpm demo --check`
+exercises the same journey headlessly and exits.
+
+In any database, you can start with the following steps.
+
 1. Open a database and choose **Explore flows** in a blank read tab. The
    example produces 240 synthetic rows without creating tables. Run it
    with Ctrl/⌘ Enter. The same shortcut runs a selection when one is active.
@@ -54,7 +67,8 @@ link.
    response limits still apply. Stopping a read stops waiting in the browser.
    SQLite can continue until its deadline.
 
-Each tab keeps its draft and last result during the database visit. New tabs
+Each tab keeps its draft, undo history, last result, filters and chart
+selection during the database visit. New tabs
 start in read mode. **Library** lists the last 30 successful runs during the
 visit and can open a SQL file up to 1 MiB. **Save** persists only the SQL and
 title in browser local storage, scoped by user, team and database ID.
@@ -87,6 +101,7 @@ The explorer never initializes or writes a store.
 | `pnpm typecheck` | development build and the end-to-end sources |
 | `pnpm build` | production build in `dist/memoire-web/browser` |
 | `pnpm e2e` | Playwright against a real gateway (below) |
+| `pnpm demo --check` | Trace a disputed memory in an isolated sample database |
 
 `pnpm e2e` starts everything it needs on loopback and removes it afterwards:
 a throwaway PostgreSQL 17 (`scripts/dev-postgres.sh`, port 28982), the
