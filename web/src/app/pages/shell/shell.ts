@@ -1,17 +1,20 @@
 import { Component, inject, signal } from '@angular/core';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { GameControls } from '../../ui/game-controls';
+import { Icon } from '../../ui/icon';
 import { describe } from '../../messages';
 import { SessionStore } from '../../session';
 
 @Component({
   selector: 'app-shell',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, GameControls, Icon],
   styleUrl: './shell.css',
   template: `
-    <nav class="rail" aria-label="Main">
+    <nav class="menu" aria-label="Main">
       <a class="brand" routerLink="/databases"><img src="favicon.svg" alt="" />memoire</a>
+
       <label class="team">
-        <span>Team</span>
+        <span class="sr-only">Team</span>
         <select
           #picker
           (change)="switchTeam(picker)"
@@ -28,17 +31,32 @@ import { SessionStore } from '../../session';
           }
         </select>
       </label>
-      <a class="new-team" routerLink="/teams/new" routerLinkActive="on">New team</a>
+      <a
+        class="btn new-team"
+        aria-label="New team"
+        title="New team"
+        routerLink="/teams/new"
+        routerLinkActive="on"
+        ><app-icon name="plus"
+      /></a>
+
       @if (error()) {
-        <p class="rail-error" role="alert">{{ error() }}</p>
+        <p class="alert" role="alert">{{ error() }}</p>
       }
       <ul class="links">
-        <li><a routerLink="/databases" routerLinkActive="on">Databases</a></li>
-        <li><a routerLink="/machines" routerLinkActive="on">Machines and API keys</a></li>
+        <li>
+          <a routerLink="/databases" routerLinkActive="on"><app-icon name="database" />Databases</a>
+        </li>
+        <li>
+          <a routerLink="/machines" routerLinkActive="on"
+            ><app-icon name="key" />Machines and API keys</a
+          >
+        </li>
       </ul>
+      <app-game-controls />
       <div class="me">
         <span class="email" [title]="session.user()?.email ?? ''">{{ session.user()?.email }}</span>
-        <button class="btn small ghost" type="button" (click)="signOut()">Sign out</button>
+        <button class="btn small" type="button" (click)="signOut()">Sign out</button>
       </div>
     </nav>
     <div class="main"><router-outlet /></div>

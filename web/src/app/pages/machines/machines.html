@@ -1,7 +1,9 @@
 <section class="page">
   <div class="page-head">
-    <h1>Machines and API keys</h1>
-    <span class="faint">{{ session.team()?.name }}</span>
+    <div>
+      <div class="eyebrow">{{ session.team()?.name }}</div>
+      <h1 class="period">Machines and API keys</h1>
+    </div>
     <span class="spacer"></span>
     <button class="btn" type="button" (click)="load()" [disabled]="loading()">Refresh</button>
   </div>

@@ -1,0 +1,256 @@
+:host {
+  min-height: 100svh;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  isolation: isolate;
+  overflow: clip;
+  position: relative;
+}
+header,
+footer {
+  width: min(89%, 1530px);
+  margin: auto;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding-block: clamp(20px, 3.8vh, 46px);
+  z-index: 1;
+}
+app-game-controls {
+  margin-left: auto;
+}
+.home {
+  height: 44px;
+  padding-inline: 20px;
+  gap: 10px;
+}
+main {
+  display: grid;
+  align-items: center;
+  width: min(85%, 1420px);
+  margin: auto;
+  grid-template-columns: 46% 54%;
+  position: relative;
+}
+section {
+  max-width: 430px;
+  z-index: 1;
+}
+.eyebrow {
+  margin-bottom: 20px;
+}
+app-stack {
+  width: min(54vw, 88svh, 920px);
+  position: absolute;
+  left: 79%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+.star {
+  position: absolute;
+  left: 14%;
+  top: 29%;
+  translate: -50% -50%;
+}
+.star.right {
+  left: 90%;
+  top: 35%;
+}
+.star.low {
+  left: 29%;
+  top: 86%;
+}
+.star button {
+  width: 48px;
+  height: 48px;
+  padding: 11px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  display: grid;
+  place-items: center;
+}
+.star svg {
+  width: 100%;
+  fill: #f2ffdc;
+  filter: drop-shadow(0 0 5px #c2ff49) drop-shadow(0 0 13px #baff39);
+  animation: shine 2.4s ease-in-out infinite alternate;
+  transition: transform 0.35s;
+}
+.star.right svg {
+  animation-delay: -0.8s;
+}
+.star.low svg {
+  animation-delay: -1.6s;
+}
+.star button:hover svg,
+.star button:focus-visible svg {
+  transform: rotate(90deg) scale(1.4);
+}
+.star i {
+  display: block;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: 1px solid var(--accent);
+  opacity: 0;
+  animation: ripple 0.6s ease-out;
+}
+.shower {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.shower i {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  height: 2px;
+  width: 13%;
+  transform-origin: 0 50%;
+  background: linear-gradient(90deg, transparent, #e0ffab);
+  opacity: 0;
+  animation: shoot 0.85s ease-out;
+}
+@keyframes shoot {
+  from {
+    opacity: 0;
+    transform: translateX(210%);
+  }
+  30% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: translateX(500%);
+  }
+}
+@keyframes ripple {
+  from {
+    opacity: 1;
+    scale: 0.35;
+  }
+  to {
+    opacity: 0;
+    scale: 1.75;
+  }
+}
+@keyframes shine {
+  to {
+    scale: 0.68;
+    opacity: 0.72;
+  }
+}
+footer {
+  justify-content: space-between;
+  font: 410 10px/1.6 var(--mono);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.score,
+footer span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.score {
+  min-height: 34px;
+}
+.score app-icon,
+.hint app-icon {
+  color: var(--accent);
+  font-size: 19px;
+}
+.score button {
+  font: 500 13px var(--sans);
+}
+@media (max-width: 900px) {
+  main {
+    width: 89%;
+    grid-template-columns: 48% 52%;
+  }
+  app-stack {
+    width: 53vw;
+    left: 78%;
+  }
+  header {
+    gap: 10px;
+  }
+}
+@media (max-width: 720px) {
+  header,
+  footer {
+    width: 90%;
+    padding-block: 14px;
+  }
+  .brand {
+    font-size: 23px;
+  }
+  .home,
+  footer .hint,
+  .eyebrow {
+    display: none;
+  }
+  main {
+    display: flex;
+    flex-direction: column-reverse;
+    width: 90%;
+    max-width: 410px;
+    gap: 6px;
+  }
+  section {
+    width: 100%;
+  }
+  app-stack {
+    width: min(85vw, 38svh, 325px);
+    position: relative;
+    inset: auto;
+    transform: none;
+  }
+  .star.low {
+    left: 18%;
+    top: 78%;
+  }
+  .star svg {
+    width: 19px;
+  }
+  footer {
+    justify-content: center;
+    padding-block: 10px;
+  }
+}
+@media (max-height: 680px) and (max-width: 720px) {
+  app-stack {
+    width: 28svh;
+  }
+  header,
+  footer {
+    padding-block: 6px;
+  }
+  .score {
+    min-height: 32px;
+  }
+}
+
+:host(.launching) app-stack {
+  animation: lift 0.26s ease-in both;
+}
+:host(.launching) section {
+  animation: depart 0.24s ease-in both;
+}
+@keyframes lift {
+  30% {
+    scale: 0.96;
+  }
+  to {
+    scale: 1.38;
+    rotate: -10deg;
+  }
+}
+@keyframes depart {
+  to {
+    opacity: 0;
+    scale: 0.92;
+  }
+}

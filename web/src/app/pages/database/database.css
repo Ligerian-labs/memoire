@@ -7,20 +7,22 @@
   color: var(--accent);
 }
 h1.mono {
-  font-size: 17px;
+  font-size: 20px;
 }
 .facts {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 28px;
+  gap: 10px 32px;
   margin: 0;
-  padding: 10px 14px;
+  padding: 14px 18px;
   border: 1px solid var(--rule);
   border-radius: var(--radius);
   background: var(--surface);
 }
 .facts div {
   display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .facts dt {
   font-size: 11.5px;
@@ -40,13 +42,16 @@ h1.mono {
 .objects {
   position: sticky;
   top: 12px;
-  padding: 10px 0;
+  padding: 14px 0;
   border: 1px solid var(--rule);
   border-radius: var(--radius);
   background: var(--surface);
 }
 .objects h3 {
-  padding: 0 12px 4px;
+  padding: 0 14px 8px;
+  font-family: var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   font-size: 11.5px;
   font-weight: 600;
   color: var(--ink-3);
@@ -59,7 +64,7 @@ h1.mono {
 .objects a {
   display: block;
   overflow: hidden;
-  padding: 4px 12px;
+  padding: 6px 14px;
   color: var(--ink);
   text-decoration: none;
   text-overflow: ellipsis;
@@ -70,7 +75,7 @@ h1.mono {
 }
 .objects a.on {
   background: var(--accent-soft);
-  color: #0a4d62;
+  color: var(--accent);
   box-shadow: inset 2px 0 0 var(--accent);
 }
 .objects a:has(> .tag) {
@@ -94,7 +99,7 @@ h1.mono {
   border-top: 1px solid var(--rule);
 }
 .store summary {
-  padding: 4px 12px;
+  padding: 6px 14px;
   color: var(--ink-3);
   font-size: 12px;
   cursor: pointer;
@@ -118,30 +123,147 @@ h1.mono {
 }
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
   border-bottom: 1px solid var(--rule-strong);
 }
 .tabs a {
-  padding: 6px 12px;
+  padding: 8px 16px;
   margin-bottom: -1px;
   border-bottom: 2px solid transparent;
   color: var(--ink-2);
-  font-size: 13.5px;
-  font-weight: 500;
+  font: 540 15px var(--sans);
   text-decoration: none;
 }
 .tabs a:hover {
   color: var(--ink);
 }
 .tabs a.on {
-  border-bottom-color: var(--ink);
-  color: var(--ink);
+  border-bottom-color: var(--accent);
+  color: var(--accent);
+}
+.mobile {
+  display: none;
 }
 @media (max-width: 900px) {
+  .mobile {
+    display: flex;
+    gap: 8px;
+  }
+  .mobile button::after {
+    content: '+' / '';
+    color: var(--accent);
+  }
+  .mobile button[aria-expanded='true']::after {
+    content: '−' / '';
+  }
+  .facts:not(.visible),
+  .objects:not(.visible),
+  .page-head .back,
+  .page-head .back + span {
+    display: none;
+  }
+  .page {
+    gap: 12px;
+  }
+  .page-head {
+    gap: 8px;
+  }
+  .page-head .btn {
+    font-size: 13px;
+    height: 34px;
+    padding: 0 12px;
+  }
+  .page-head .spacer {
+    flex-basis: 100%;
+    height: 0;
+  }
+  .page-head h1.mono {
+    font-size: 17px;
+  }
+  .page-head app-drive {
+    --drive-size: 36px;
+  }
+  .objects {
+    max-height: 40svh;
+    overflow: auto;
+  }
   .workbench {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .objects {
     position: static;
+  }
+}
+
+@media (max-width: 420px) {
+  .tabs a {
+    padding: 6px 8px;
+    font-size: 13px;
+  }
+}
+.page {
+  gap: 12px;
+  padding: 14px clamp(12px, 2.4vw, 48px) 36px;
+}
+.facts {
+  gap: 6px 20px;
+  padding: 6px 12px;
+  border-radius: 8px;
+}
+.facts div {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.facts dd {
+  font-size: 12px;
+}
+.facts .mono {
+  font-size: 10px;
+}
+.page-head app-drive {
+  --drive-size: 38px;
+}
+.tabs .atlas {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tabs .atlas app-icon {
+  color: var(--accent);
+}
+.workbench:has(app-atlas) {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: 901px) {
+  .workbench:has(app-atlas) .objects {
+    display: none;
+  }
+  .objects {
+    max-height: calc(100svh - 32px);
+    overflow: auto;
+  }
+}
+.lookup {
+  padding: 0 10px 12px;
+}
+.lookup input {
+  width: 100%;
+  height: 30px;
+  background: var(--sunken);
+  border: 1px solid var(--rule);
+  padding: 0 9px;
+  border-radius: 6px;
+  font: 13px var(--sans);
+}
+@media (max-width: 440px) {
+  .tabs a {
+    font-size: 12px;
+    padding: 8px 6px;
+  }
+  .tabs .atlas app-icon {
+    display: none;
   }
 }

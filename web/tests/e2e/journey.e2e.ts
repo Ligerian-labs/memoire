@@ -9,7 +9,12 @@ mkdirSync(shots, { recursive: true });
 let shot = 0;
 async function screenshot(page: Page, name: string): Promise<void> {
   shot += 1;
-  await page.screenshot({ path: join(shots, `${String(shot).padStart(2, '0')}-${name}.png`) });
+  // Finish entry transitions before capturing. Infinite scenery loops start at frame zero.
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.screenshot({
+    animations: 'disabled',
+    path: join(shots, `${String(shot).padStart(2, '0')}-${name}.png`),
+  });
 }
 
 const suffix = Date.now().toString(36);
@@ -61,7 +66,9 @@ async function fill(field: Locator, value: string): Promise<void> {
 }
 
 async function runSql(page: Page, sql: string): Promise<void> {
-  await fill(page.getByLabel('SQL'), sql);
+  const editor = page.getByLabel('SQL', { exact: true });
+  await editor.press('ControlOrMeta+a');
+  await page.keyboard.insertText(sql);
   await page.getByRole('button', { name: /^Run/ }).click();
 }
 
@@ -79,21 +86,25 @@ test('register, create a team and databases, write, read, browse rows, restore a
 
   await test.step('register and confirm the email', async () => {
     await page.goto('/');
-    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
     await screenshot(page, 'sign-in');
     await page.getByRole('link', { name: 'Create one' }).click();
     // Both pages have an Email field: fill only once the register page is up.
     await expect(page.getByRole('heading', { name: 'Create an account' })).toBeVisible();
     await fill(page.getByLabel('Email'), email);
-    await fill(page.getByLabel('Password'), password);
+    await fill(page.getByLabel('Password', { exact: true }), password);
     await screenshot(page, 'register');
     await page.getByRole('button', { name: 'Create account' }).click();
+    await expect(page.locator('app-warp.mail')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible();
+    await expect(page.locator('app-warp')).toHaveCount(0);
     const link = await verificationLink(page);
     expect(new URL(link).origin).toBe(new URL(baseURL!).origin);
     await page.goto(link);
+    await expect(page.locator('app-warp.enter')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'New team' })).toBeVisible();
     expect(page.url()).not.toContain('token');
+    await expect(page.locator('app-warp')).toHaveCount(0);
   });
 
   await test.step('create a team', async () => {
@@ -115,6 +126,34 @@ test('register, create a team and databases, write, read, browse rows, restore a
     await dialog.getByRole('button', { name: 'Create database' }).click();
     await expect(page).toHaveURL(/\/databases\/scratch\/console$/);
     await expect(page.locator('.facts')).toContainText('6h');
+  });
+
+  await test.step('preview a read-only melody and play the result without issuing another query', async () => {
+    let requests = 0;
+    page.on('request', (req) => {
+      if (req.url().endsWith('/scratch/query')) requests++;
+    });
+    await page.getByRole('button', { name: 'Try a melody' }).click();
+    const draft = page.getByLabel('SQL', { exact: true });
+    await expect(draft).toContainText(/WITH melody/);
+    expect(requests).toBe(0);
+    await page.getByRole('button', { name: /^Run/ }).click();
+    await page.getByRole('button', { name: 'Explore rows' }).click();
+    const explorer = page.getByRole('dialog', { name: 'Explore rows' });
+    await expect(explorer.getByLabel('Pitch column')).toHaveValue('0');
+    await explorer.getByRole('button', { name: 'Play rows' }).click();
+    await expect(explorer.getByRole('slider')).not.toHaveValue('0');
+    await explorer.getByRole('button', { name: 'Pause rows' }).click();
+    await page.keyboard.press('Home');
+    await expect(explorer.getByRole('slider')).toHaveValue('0');
+    await explorer.getByRole('button', { name: 'Row 6', exact: true }).click();
+    await expect(explorer.getByRole('slider')).toHaveValue('5');
+    await explorer.getByRole('button', { name: 'Play row 3', exact: true }).click();
+    await expect(explorer.getByRole('slider')).toHaveValue('2');
+    await expect(explorer.locator('dd').last()).toHaveText('G');
+    await page.keyboard.press('Escape');
+    await expect(draft).toContainText(/WITH melody/);
+    expect(requests).toBe(1);
   });
 
   await test.step('write in the console', async () => {
@@ -167,6 +206,13 @@ INSERT INTO notes (body, score) SELECT 'note ' || i, i * 0.5 FROM n;`,
     await expect(grid.locator('tbody tr')).toContainText('hello');
     await expect(grid.locator('tbody tr')).toContainText('blob 2 B');
     await expect(grid.locator('tbody tr')).toContainText('9007199254740993');
+    const draft = await page.getByLabel('SQL', { exact: true }).innerText();
+    await page.getByRole('button', { name: 'Explore row 1', exact: true }).click();
+    const inspector = page.getByRole('dialog', { name: 'Explore rows' });
+    await expect(inspector).toContainText('9007199254740993');
+    await expect(inspector).toContainText('AAE=');
+    await page.keyboard.press('Escape');
+    await expect(page.getByLabel('SQL', { exact: true })).toHaveText(draft);
     await fill(page.getByRole('textbox', { name: /Parameters/ }), '');
     await runSql(page, `SELECT body, score FROM notes ORDER BY id LIMIT 5`);
     await expect(page.getByTestId('results').locator('tbody tr')).toHaveCount(5);
@@ -185,6 +231,21 @@ INSERT INTO notes (body, score) SELECT 'note ' || i, i * 0.5 FROM n;`,
     await expect(page.getByText('Rows 51–100')).toBeVisible();
     await expect(page.locator('table.grid tbody tr').first()).toContainText('note 49');
     await screenshot(page, 'rows');
+    await page.getByRole('button', { name: 'Explore row 51', exact: true }).click();
+    const inspector = page.getByRole('dialog', { name: 'Explore rows' });
+    await expect(inspector).toContainText('note 49');
+    await inspector.getByLabel('Pitch column').selectOption({ label: 'score' });
+    await expect(inspector.getByLabel('Pitch column')).toHaveValue('2');
+    await inspector.getByRole('button', { name: 'Next row' }).focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(inspector).toContainText('note 50');
+    await page.keyboard.press('End');
+    await expect(inspector).toContainText('note 98');
+    await inspector.getByRole('button', { name: 'Row 99', exact: true }).click();
+    await expect(inspector).toContainText('note 97');
+    await screenshot(page, 'explore');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: 'Explore row 51', exact: true })).toBeFocused();
     await page.getByRole('button', { name: 'Next' }).click();
     await expect(page.getByText('Rows 101–120')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Next' })).toBeDisabled();
@@ -309,6 +370,51 @@ CREATE VIRTUAL TABLE memoire_memory_fts USING fts5(title, body);`,
       .getByRole('navigation', { name: 'Main' })
       .getByRole('link', { name: 'Databases' })
       .click();
+    const search = page.getByRole('searchbox', { name: 'Filter loaded databases' });
+    await search.fill('KeE');
+    await expect(page.getByRole('link', { name: 'scratch', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Open keeper' })).toBeVisible();
+    await search.fill('absent');
+    await expect(page.getByText('No matches in loaded databases.')).toBeVisible();
+    await search.press('Escape');
+    const databaseLink = page.getByRole('link', { name: 'scratch', exact: true });
+    await expect(databaseLink).toBeVisible();
+    await expect(databaseLink).toHaveAccessibleDescription(/burstable.*active/);
+    await databaseLink.focus();
+    await page.keyboard.press('ArrowLeft');
+    await expect(page.getByRole('link', { name: 'keeper', exact: true })).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(databaseLink).toBeFocused();
+    await expect(page.getByRole('link', { name: 'Open scratch' })).toBeVisible();
+    await screenshot(page, 'orbit');
+    await databaseLink.press('Enter');
+    await expect(page).toHaveURL(/\/databases\/scratch\/console$/);
+    await page
+      .getByRole('navigation', { name: 'Main' })
+      .getByRole('link', { name: 'Databases' })
+      .click();
+    await page.getByRole('button', { name: 'Next database' }).click();
+    await page.getByRole('button', { name: 'Show layers' }).click();
+    await page.getByRole('link', { name: 'Schema', exact: true }).click();
+    await expect(page).toHaveURL(/\/databases\/scratch\/schema$/);
+    await page.setViewportSize({ width: 320, height: 568 });
+    await expect(page.locator('.facts')).toBeHidden();
+    await page.getByRole('button', { name: 'Details', exact: true }).click();
+    await expect(page.locator('.facts')).toBeVisible();
+    await page.getByRole('button', { name: 'Tables and views' }).click();
+    await page
+      .getByRole('complementary', { name: 'Tables and views' })
+      .getByRole('link', { name: 'notes' })
+      .click();
+    await expect(page.locator('.objects')).toBeHidden();
+    await expect(page.locator('table.grid')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page
+      .getByRole('navigation', { name: 'Main' })
+      .getByRole('link', { name: 'Databases' })
+      .click();
+    await page.getByRole('button', { name: 'Table view' }).click();
     const row = page.locator('tbody tr', { hasText: 'scratch' });
     await expect(row).toContainText('burstable');
     await expect(row).toContainText('active');
@@ -319,6 +425,10 @@ CREATE VIRTUAL TABLE memoire_memory_fts USING fts5(title, body);`,
   let key = '';
   await test.step('create a machine and mint its API key', async () => {
     await page.getByRole('link', { name: 'Machines and API keys' }).click();
+    await page.setViewportSize({ width: 320, height: 568 });
+    await expect(page.getByRole('button', { name: 'New API key' })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByRole('button', { name: 'New machine' }).click();
     const machine = page.getByRole('dialog', { name: 'New machine' });
     await fill(machine.getByLabel('Name'), 'ci-runner');
@@ -372,11 +482,32 @@ CREATE VIRTUAL TABLE memoire_memory_fts USING fts5(title, body);`,
 
   await test.step('sign out and back in', async () => {
     await page.getByRole('button', { name: 'Sign out' }).click();
-    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
     await fill(page.getByLabel('Email'), email);
-    await fill(page.getByLabel('Password'), password);
+    await fill(page.getByLabel('Password', { exact: true }), password);
     await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.locator('app-warp.enter')).toBeVisible();
+    await expect(page.locator('app-warp')).toHaveCount(0);
     await expect(page.locator('tbody tr', { hasText: 'scratch' })).toBeVisible();
+  });
+
+  await test.step('failed sign-in and reduced motion both skip the launch on a deep link', async () => {
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
+    await page.goto('/databases/scratch/console');
+    await fill(page.getByLabel('Email'), email);
+    const field = page.getByLabel('Password', { exact: true });
+    await fill(field, 'incorrect-example');
+    await field.press('Enter');
+    await expect(page.getByRole('alert')).toBeVisible();
+    await expect(page.locator('app-warp')).toHaveCount(0);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(page.getByRole('button', { name: 'Resume animations' })).toBeVisible();
+    await fill(field, password);
+    await field.press('Enter');
+    await expect(page).toHaveURL(/\/databases\/scratch\/console$/);
+    await expect(page.getByLabel('SQL', { exact: true })).toBeVisible();
+    await expect(page.locator('app-warp')).toHaveCount(0);
   });
 
   expect(violations).toEqual([]);

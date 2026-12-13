@@ -1,9 +1,11 @@
+import { Icon } from '../../ui/icon';
 import { Component, OnDestroy, effect, inject, input, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { Api } from '../../api/api';
 import { bytes, duration, relative, timestamp } from '../../format';
 import { describe } from '../../messages';
+import { Drive } from '../../ui/drive';
 import { Modal } from '../../ui/modal';
 import { TTL_CHOICES } from '../databases/create-dialog';
 import { DatabaseContext } from './context';
@@ -11,7 +13,7 @@ import { MEMORY_PREFIX } from './groups';
 
 @Component({
   selector: 'app-database',
-  imports: [FormsModule, RouterOutlet, RouterLink, RouterLinkActive, Modal],
+  imports: [FormsModule, RouterOutlet, RouterLink, RouterLinkActive, Modal, Drive, Icon],
   providers: [DatabaseContext],
   templateUrl: './database.html',
   styleUrl: './database.css',
@@ -22,6 +24,12 @@ export class DatabasePage implements OnDestroy {
   readonly ctx = inject(DatabaseContext);
   readonly name = input.required<string>();
   readonly now = signal(Date.now());
+  readonly search = signal('');
+  hidden(name: string) {
+    return !name.toLowerCase().includes(this.search().trim().toLowerCase());
+  }
+  readonly details = signal(false);
+  readonly tables = signal(false);
   readonly dialog = signal<'extend' | 'delete' | null>(null);
   readonly busy = signal(false);
   readonly actionError = signal('');
@@ -38,6 +46,9 @@ export class DatabasePage implements OnDestroy {
   constructor() {
     effect(() => {
       const name = this.name();
+      this.search.set('');
+      this.details.set(false);
+      this.tables.set(false);
       untracked(() => void this.ctx.open(name));
     });
   }

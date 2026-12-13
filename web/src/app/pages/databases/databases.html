@@ -1,90 +1,248 @@
-<section class="page">
-  <div class="page-head">
-    <h1>Databases</h1>
-    <span class="faint">{{ session.team()?.name }}</span>
-    <span class="spacer"></span>
-    <label class="check">
-      <input type="checkbox" [(ngModel)]="showExpired" (ngModelChange)="load()" />
-      Show expired
-    </label>
-    <button class="btn" type="button" (click)="load()" [disabled]="loading()">Refresh</button>
-    <button class="btn primary" type="button" (click)="creating.set(true)">New database</button>
-  </div>
-
-  @if (error()) {
-    <p class="alert" role="alert">{{ error() }}</p>
-  }
-
-  <div class="table-wrap">
-    <table class="data">
-      <thead>
-        <tr>
-          <th scope="col">Name</th>
-          <th scope="col">Kind</th>
-          <th scope="col">State</th>
-          <th scope="col">Expires</th>
-          <th scope="col" class="num">Size</th>
-          <th scope="col">Last used</th>
-          <th scope="col">Created</th>
-        </tr>
-      </thead>
-      <tbody>
-        @for (db of items(); track db.id) {
-          <tr class="link" (click)="open(db)">
-            <td>
-              <a class="mono" [href]="'/databases/' + db.name" (click)="$event.preventDefault()">{{
-                db.name
-              }}</a>
-            </td>
-            <td>
-              <span class="badge" [class]="db.kind">{{ db.kind }}</span>
-            </td>
-            <td>
-              <span class="badge" [class]="db.state"><span class="dot"></span>{{ db.state }}</span>
-            </td>
-            <td [title]="db.expires_at ? timestamp(db.expires_at) : ''">
-              @if (db.kind === 'persistent') {
-                <span class="faint">never</span>
-              } @else if (db.state === 'expired') {
-                <span class="faint">expired</span>
-              } @else {
-                {{ relative(db.expires_at, now()) }}
-                <span class="faint idle">idle {{ duration(db.idle_ttl_seconds ?? 0) }}</span>
-              }
-            </td>
-            <td class="num">{{ bytes(db.size_bytes) }}</td>
-            <td [title]="timestamp(db.last_used_at)">{{ relative(db.last_used_at, now()) }}</td>
-            <td class="faint" [title]="timestamp(db.created_at)">
-              {{ relative(db.created_at, now()) }}
-            </td>
-          </tr>
-        } @empty {
-          <tr>
-            <td colspan="7">
-              <div class="empty">
-                @if (loading()) {
-                  <p>Loading…</p>
-                } @else if (error()) {
-                  <p>The list could not be loaded.</p>
-                } @else {
-                  <p>No databases in this team yet.</p>
-                  <button class="btn primary" type="button" (click)="creating.set(true)">
-                    Create the first one
-                  </button>
-                }
-              </div>
-            </td>
-          </tr>
-        }
-      </tbody>
-    </table>
-  </div>
-  @if (next()) {
-    <div>
-      <button class="btn" type="button" (click)="load(true)" [disabled]="loading()">
-        Load more
+@if (!tableView()) {
+  <canvas appDust></canvas>
+}
+<section class="page" [class.orbit]="!tableView()">
+  <div class="catalog">
+    <div class="page-head">
+      <div>
+        <div class="eyebrow">{{ session.team()?.name }}</div>
+        <h1 class="period">Databases</h1>
+      </div>
+      <span class="spacer"></span>
+      <button class="btn primary" type="button" (click)="creating.set(true)">
+        <app-icon name="plus" />New database
       </button>
     </div>
+    <div class="toolbar">
+      <div class="segmented" role="group" aria-label="Database view">
+        <button
+          type="button"
+          [attr.aria-pressed]="!tableView()"
+          (click)="tableView.set(false)"
+          aria-label="Orbit view"
+        >
+          <app-icon name="orbit" />Orbit
+        </button>
+        <button
+          type="button"
+          [attr.aria-pressed]="tableView()"
+          (click)="tableView.set(true)"
+          aria-label="Table view"
+        >
+          <app-icon name="list" />Table
+        </button>
+      </div>
+      <label class="check">
+        <input type="checkbox" [(ngModel)]="showExpired" (ngModelChange)="load()" />
+        Show expired
+      </label>
+      <button
+        class="btn refresh"
+        type="button"
+        (click)="load()"
+        [disabled]="loading()"
+        title="Refresh"
+      >
+        <app-icon name="refresh" />
+      </button>
+    </div>
+    @if (error()) {
+      <p class="alert" role="alert">{{ error() }}</p>
+    }
+    @if (items().length) {
+      <label class="filter">
+        <app-icon name="search" />
+        <input
+          type="search"
+          aria-label="Filter loaded databases"
+          placeholder="Filter loaded databases"
+          [(ngModel)]="search"
+          (keydown.escape)="search.set('')"
+        />
+        <span aria-live="polite">{{ filtered().length }} / {{ items().length }}</span>
+      </label>
+    }
+    @if (!items().length) {
+      <div class="empty">
+        @if (loading()) {
+          <p>Loading…</p>
+        } @else if (error()) {
+          <p>The list could not be loaded.</p>
+        } @else {
+          <p>No databases in this team yet.</p>
+          <p class="faint">Start with scratch space or keep your data with automatic snapshots.</p>
+          <button class="btn" type="button" (click)="creating.set(true)">
+            Create the first one <app-icon name="arrow" />
+          </button>
+        }
+      </div>
+    } @else if (!filtered().length) {
+      <div class="empty">
+        <p>No matches in loaded databases.</p>
+        <button class="btn" type="button" (click)="search.set('')">Clear filter</button>
+      </div>
+    } @else if (!tableView()) {
+      <span class="sr-only" id="directions"
+        >Use the arrow keys to move between databases. Enter opens the console.</span
+      >
+      <div class="drives">
+        @for (db of filtered(); track db.id; let i = $index) {
+          <a
+            #databaseLink
+            (focus)="selectedId.set(db.id)"
+            (pointerenter)="selectedId.set(db.id)"
+            (keydown.arrowleft)="focusDatabase(i - 1); $event.preventDefault()"
+            (keydown.arrowright)="focusDatabase(i + 1); $event.preventDefault()"
+            (keydown.arrowup)="focusDatabase(i - 1); $event.preventDefault()"
+            (keydown.arrowdown)="focusDatabase(i + 1); $event.preventDefault()"
+            [routerLink]="['/databases', db.name]"
+            [attr.aria-label]="db.name"
+            [attr.aria-describedby]="'details-' + i + ' directions'"
+            [class.selected]="db.id === selected()?.id"
+            [class.expired]="db.state === 'expired'"
+          >
+            <app-drive [kind]="db.kind" />
+            <div class="label">
+              <strong>{{ db.name }}</strong>
+              <div [id]="'details-' + i">
+                <span>{{ db.kind }}</span>
+                <span class="state"><span class="dot"></span>{{ db.state }}</span>
+                <span>{{ bytes(db.size_bytes) }}</span>
+                @if (db.state === 'active' && db.expires_at) {
+                  <span>Expires {{ relative(db.expires_at, now()) }}</span>
+                }
+              </div>
+            </div>
+            <app-icon name="arrow" />
+          </a>
+        }
+      </div>
+    } @else {
+      <div class="table-wrap">
+        <table class="data">
+          <thead>
+            <tr>
+              <th scope="col">Name</th>
+              <th scope="col">Kind</th>
+              <th scope="col">State</th>
+              <th scope="col">Expires</th>
+              <th scope="col" class="num">Size</th>
+              <th scope="col">Last used</th>
+              <th scope="col">Created</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (db of filtered(); track db.id) {
+              <tr class="link" (click)="open(db)">
+                <td>
+                  <a
+                    class="mono"
+                    [href]="'/databases/' + db.name"
+                    (click)="$event.preventDefault()"
+                    >{{ db.name }}</a
+                  >
+                </td>
+                <td>
+                  <span class="badge" [class]="db.kind">{{ db.kind }}</span>
+                </td>
+                <td>
+                  <span class="badge" [class]="db.state"
+                    ><span class="dot"></span>{{ db.state }}</span
+                  >
+                </td>
+                <td [title]="db.expires_at ? timestamp(db.expires_at) : ''">
+                  @if (db.kind === 'persistent') {
+                    <span class="faint">never</span>
+                  } @else if (db.state === 'expired') {
+                    <span class="faint">expired</span>
+                  } @else {
+                    {{ relative(db.expires_at, now()) }}
+                    <span class="faint idle">idle {{ duration(db.idle_ttl_seconds ?? 0) }}</span>
+                  }
+                </td>
+                <td class="num">{{ bytes(db.size_bytes) }}</td>
+                <td [title]="timestamp(db.last_used_at)">{{ relative(db.last_used_at, now()) }}</td>
+                <td class="faint" [title]="timestamp(db.created_at)">
+                  {{ relative(db.created_at, now()) }}
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+    @if (next()) {
+      <div>
+        <button class="btn" type="button" (click)="load(true)" [disabled]="loading()">
+          Load more
+        </button>
+      </div>
+    }
+  </div>
+  @if (!tableView()) {
+    @if (selected(); as db) {
+      <div class="stage">
+        <app-stack
+          [kind]="db.kind"
+          [expired]="db.state === 'expired'"
+          [open]="layers() && db.state === 'active'"
+        >
+          @if (layers() && db.state === 'active') {
+            <div class="shortcuts">
+              @for (view of ['Console', 'Schema', 'Snapshots']; track view) {
+                <a class="btn" [routerLink]="['/databases', db.name, view.toLowerCase()]"
+                  >{{ view }}<app-icon name="arrow"
+                /></a>
+              }
+            </div>
+          }
+        </app-stack>
+        @if (filtered().length > 1) {
+          <button
+            type="button"
+            aria-label="Previous database"
+            class="btn cycle prev"
+            (click)="cycle(-1)"
+          >
+            <app-icon name="back" />
+          </button>
+          <button
+            type="button"
+            aria-label="Next database"
+            class="btn cycle next"
+            (click)="cycle(1)"
+          >
+            <app-icon name="arrow" />
+          </button>
+        }
+        <div class="caption" aria-live="polite">
+          <span class="mono">{{ db.name }}</span>
+          <span class="faint">{{
+            db.state === 'expired' ? 'Expired' : 'Last used ' + relative(db.last_used_at, now())
+          }}</span>
+        </div>
+        <div class="actions">
+          @if (db.state === 'active') {
+            <button
+              type="button"
+              class="btn"
+              [attr.aria-pressed]="layers()"
+              (click)="layers.set(!layers())"
+            >
+              <app-icon name="database" />{{ layers() ? 'Close layers' : 'Show layers' }}
+            </button>
+          }
+          <a
+            class="btn"
+            [attr.aria-label]="'Open ' + db.name"
+            [routerLink]="['/databases', db.name]"
+            >Open <app-icon name="arrow"
+          /></a>
+        </div>
+      </div>
+    } @else if (!loading() && !error() && !items().length) {
+      <div class="stage"><app-stack [open]="true" /></div>
+    }
   }
 </section>
 

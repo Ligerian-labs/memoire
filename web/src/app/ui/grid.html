@@ -1,0 +1,310 @@
+@if (expanded()) {
+  <dialog appModal aria-label="Result workspace" (closed)="expanded.set(false)">
+    <ng-container *ngTemplateOutlet="content" />
+  </dialog>
+} @else {
+  <ng-container *ngTemplateOutlet="content" />
+}
+<ng-template #content>
+  @let l = lens();
+  <div class="tools">
+    <label class="search"
+      ><app-icon name="search" /><input
+        type="search"
+        #term
+        aria-label="Search rows"
+        [placeholder]="table() ? 'Search this page…' : 'Search all values…'"
+        [value]="l.criteria().search"
+        (input)="search(term.value)"
+    /></label>
+    <span class="count" role="status"
+      >{{ matches().length }} / {{ rows().length }} {{ table() ? 'on page' : 'rows' }}</span
+    >
+    <span class="stretch"></span>
+    @if (hits().length) {
+      <a
+        class="btn small cohort"
+        [routerLink]="['/databases', memory(), 'memory', hits()[0].id]"
+        (click)="cohort.emit(hits())"
+        title="Explore the unique memory IDs in these matches"
+        ><app-icon name="graph" />Map {{ hits().length }}</a
+      >
+    }
+    @if (columns().length > 1 && rows().length) {
+      <button
+        class="btn small ghost"
+        [attr.aria-pressed]="l.flow()"
+        (click)="l.flow.set(!l.flow()); l.profiles.set(false)"
+      >
+        <app-icon name="flow" />Flow
+      </button>
+    }
+    <button
+      class="btn small ghost"
+      [attr.aria-pressed]="l.profiles()"
+      (click)="l.profiles.set(!l.profiles()); l.flow.set(false)"
+    >
+      <app-icon name="bars" />Profiles
+    </button>
+    <button
+      class="btn small ghost"
+      [attr.aria-expanded]="l.column() !== null"
+      (click)="l.column.set(l.column() === null ? 0 : null)"
+    >
+      <app-icon name="filter" />Filter
+    </button>
+    <button
+      class="btn small ghost"
+      [attr.aria-expanded]="chooser()"
+      aria-label="Choose columns"
+      title="Choose columns for grid and downloads"
+      (click)="chooser.set(!chooser())"
+    >
+      <app-icon name="columns" />
+      @if (l.hidden().size) {
+        {{ shown().length }}/{{ columns().length }}
+      }
+    </button>
+    @if (!l.pin()) {
+      <button
+        class="btn small"
+        [disabled]="!matches().length"
+        aria-label="Pin comparison"
+        title="Freeze this selection to compare with the next"
+        (click)="l.pin.set(l.criteria()); l.profiles.set(true); l.flow.set(false)"
+      >
+        <app-icon name="pin" />Compare
+      </button>
+    }
+    <button
+      class="btn small ghost"
+      aria-label="Download CSV"
+      title="Download matching rows as CSV"
+      (click)="export('csv')"
+    >
+      <app-icon name="download" />CSV
+    </button>
+    <button
+      class="btn small ghost"
+      aria-label="Download JSON"
+      title="Download matching rows as JSON"
+      (click)="export('json')"
+    >
+      JSON
+    </button>
+    <button
+      class="btn small ghost"
+      [attr.aria-label]="expanded() ? 'Exit focus' : 'Focus results'"
+      title="Focus results"
+      (click)="expanded.set(!expanded())"
+    >
+      <app-icon [name]="expanded() ? 'shrink' : 'expand'" />
+    </button>
+  </div>
+  @if (chooser()) {
+    <div class="picker">
+      <span>Grid and downloads only. Filters, profiles and Explore use every field.</span>
+      <button class="btn small" (click)="l.showAll()">Show all</button>
+      @for (c of columns(); track $index; let i = $index) {
+        <label class="check"
+          ><input
+            type="checkbox"
+            [checked]="!l.hidden().has(i)"
+            [disabled]="shown().length === 1 && !l.hidden().has(i)"
+            (change)="l.toggleField(i)"
+          />{{ c.name }}</label
+        >
+      }
+    </div>
+  }
+  @if (l.pin(); as pin) {
+    <div class="compare">
+      <strong>{{ pinned().size }} pinned</strong>
+      <span class="matches">{{ matches().length }} live</span>
+      @if (shift(); as change) {
+        <button
+          type="button"
+          class="shift"
+          title="Largest change in share for a repeated value outside the filter fields, across the first 32 columns"
+          (click)="l.column.set(change.column)"
+        >
+          <span>{{ columns()[change.column].name }} · {{ change.name }}</span>
+          <strong>{{ change.then }}%</strong> → <span class="matches">{{ change.now }}%</span>
+        </button>
+      } @else {
+        <span>Change filters to compare shares in percentage points.</span>
+      }
+      <button class="btn small" (click)="l.swap()">Swap</button>
+      <button class="btn small ghost" (click)="l.pin.set(null)" aria-label="Unpin comparison">
+        <app-icon name="close" />
+      </button>
+    </div>
+  }
+  @if (filtered() || l.order().length || table()) {
+    <div class="chips">
+      @for (f of l.criteria().filters; track f.column) {
+        @let name = columns()[f.column].name;
+        <button
+          class="btn small"
+          [title]="name + ' ' + description(f)"
+          (click)="l.setFilter(empty(f.column))"
+        >
+          <span>{{ name }} {{ description(f) }}</span
+          ><app-icon name="close" />
+        </button>
+      }
+      @if (filtered()) {
+        <button class="btn small ghost" (click)="l.clear()">Clear filters</button>
+      }
+      @if (l.order().length) {
+        <button class="btn small ghost" (click)="l.order.set([])">Clear sort</button>
+      }
+      @if (table()) {
+        <button
+          class="btn small"
+          title="Prepare a read query for the entire table with these filters"
+          (click)="queryTable.emit(l)"
+        >
+          Query whole table <app-icon name="arrow" />
+        </button>
+      }
+    </div>
+  }
+  @if (l.flow()) {
+    <app-streams [fields]="columns()" [lens]="l" [rows]="all()" [live]="live()" />
+  }
+  @if (l.profiles() && rows().length) {
+    <app-profiles
+      [fields]="columns()"
+      [lens]="l"
+      [rows]="all()"
+      [live]="live()"
+      [pinned]="pinned()"
+    />
+  }
+  @if (l.column() !== null) {
+    <app-facet
+      [column]="l.column()!"
+      [fields]="columns()"
+      [lens]="l"
+      [rows]="all()"
+      [live]="live()"
+      [pinned]="pinned()"
+    />
+  }
+  <div class="table-wrap" [style.max-height]="expanded() ? '75svh' : maxHeight()">
+    <table class="data grid">
+      <thead>
+        <tr>
+          <th class="rownum" scope="col">
+            @if (matches().length) {
+              <button type="button" (click)="explore(start(), $event)" aria-label="Explore rows">
+                <app-icon name="orbit" />Explore
+              </button>
+            } @else {
+              #
+            }
+          </th>
+          @for (column of shown(); track column.index) {
+            @let i = column.index;
+            <th
+              scope="col"
+              [attr.aria-sort]="
+                column.sort ? (column.sort.startsWith('↑') ? 'ascending' : 'descending') : null
+              "
+            >
+              <button
+                type="button"
+                class="sort"
+                [attr.aria-label]="'Sort ' + column.name"
+                title="Sort · Shift-click to combine columns"
+                (click)="l.sort(i, $event.shiftKey)"
+              >
+                {{ column.name }}
+                @if (column.decltype) {
+                  <span class="type">{{ column.decltype }}</span>
+                }
+                <span [class.on]="column.sort">{{ column.sort || '↕' }}</span>
+              </button>
+              <button
+                type="button"
+                class="filter"
+                [class.on]="column.filtered || l.column() === i"
+                [attr.aria-label]="'Filter ' + column.name"
+                (click)="l.column.set(l.column() === i ? null : i)"
+              >
+                <app-icon name="filter" />
+              </button>
+            </th>
+          }
+        </tr>
+      </thead>
+      <tbody>
+        @for (row of visible(); track row.number; let i = $index) {
+          <tr>
+            <td class="rownum">
+              <button
+                type="button"
+                [attr.aria-label]="'Explore row ' + row.number"
+                (click)="explore(start() + i, $event)"
+              >
+                {{ row.number }}
+              </button>
+            </td>
+            @for (v of row.cells; track v.index) {
+              @let j = v.index;
+              <td [class]="'v-' + v.kind" [attr.title]="v.title ?? null">
+                @if (v.memory) {
+                  <a
+                    (click)="cohort.emit(hits())"
+                    [routerLink]="['/databases', memory(), 'memory', v.text]"
+                    [attr.aria-label]="'Trace ' + v.text"
+                    ><app-icon name="orbit" />{{ v.text }}</a
+                  >
+                } @else {
+                  <button
+                    class="value"
+                    [title]="(v.title ?? v.text) + ' · Click to filter by this value'"
+                    (click)="l.toggle(j, matches()[start() + i].values[j], 'include')"
+                  >
+                    {{ v.text === '' ? '""' : v.text }}
+                  </button>
+                }
+              </td>
+            }
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+  @if (!matches().length) {
+    <p class="empty">
+      {{ rows().length ? 'No matching rows. Change or clear the filters.' : 'No rows returned.' }}
+    </p>
+  }
+  @if (matches().length > pageSize()) {
+    <div class="tools">
+      <button class="btn small" (click)="start.set(start() - pageSize())" [disabled]="!start()">
+        Earlier matches
+      </button>
+      <span>{{ start() + 1 }}–{{ start() + visible().length }} of {{ matches().length }}</span>
+      <button
+        class="btn small"
+        (click)="start.set(start() + pageSize())"
+        [disabled]="start() + pageSize() >= matches().length"
+      >
+        Later matches
+      </button>
+    </div>
+  }
+  @if (exploring(); as current) {
+    <app-row-explorer
+      [columns]="columns()"
+      [rows]="values()"
+      [numbers]="numbers()"
+      [offset]="offset()"
+      [start]="current.index"
+      (closed)="dismiss()"
+    />
+  }
+</ng-template>

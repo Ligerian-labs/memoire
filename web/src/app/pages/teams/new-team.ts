@@ -4,17 +4,20 @@ import { Router } from '@angular/router';
 import { slugify } from '../../format';
 import { describe } from '../../messages';
 import { SessionStore } from '../../session';
+import { Stack } from '../../ui/stack/stack';
+import { Dust } from '../../ui/dust';
 
 @Component({
   selector: 'app-new-team',
-  imports: [FormsModule],
+  imports: [FormsModule, Stack, Dust],
   template: `
+    <canvas appDust></canvas>
     <section class="page">
-      <div class="page-head"><h1>New team</h1></div>
+      <app-stack [open]="!name.trim()" />
+      <div class="page-head"><h1 class="period">New team</h1></div>
       @if (!session.teams().length) {
         <p class="muted">
-          Databases, machines and keys belong to a team. Create one to start; you can invite others
-          later.
+          Databases, machines and keys belong to a team. Create one to get started.
         </p>
       }
       <form class="panel content-form" (ngSubmit)="submit()">
@@ -54,11 +57,36 @@ import { SessionStore } from '../../session';
     </section>
   `,
   styles: `
+    .page {
+      max-width: 620px;
+      margin-inline: auto;
+      gap: 14px;
+      padding-bottom: 60px;
+    }
+    app-stack,
+    .page-head {
+      justify-self: center;
+    }
+    app-stack {
+      width: clamp(140px, 24svh, 270px);
+    }
+    .muted {
+      text-align: center;
+      color: var(--ink-2);
+    }
     .content-form {
       display: grid;
       gap: 14px;
-      max-width: 440px;
-      padding: 16px;
+      padding: 24px;
+      border-radius: 20px;
+    }
+    button {
+      width: 100%;
+      height: 42px;
+      justify-content: center;
+    }
+    .field {
+      gap: 6px;
     }
   `,
 })

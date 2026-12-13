@@ -2,6 +2,9 @@
   <div class="page-head">
     <a class="back" routerLink="/databases">Databases</a>
     <span class="faint">/</span>
+    @if (ctx.database(); as db) {
+      <app-drive [kind]="db.kind" />
+    }
     <h1 class="mono">{{ ctx.name() }}</h1>
     @if (ctx.database(); as db) {
       <span class="badge" [class]="db.kind">{{ db.kind }}</span>
@@ -24,7 +27,29 @@
   }
 
   @if (ctx.database(); as db) {
-    <dl class="facts">
+    <div class="mobile">
+      <button
+        class="btn small"
+        type="button"
+        aria-controls="details"
+        [attr.aria-expanded]="details()"
+        (click)="details.set(!details())"
+      >
+        Details
+      </button>
+      @if (db.state === 'active') {
+        <button
+          class="btn small"
+          type="button"
+          aria-controls="tables"
+          [attr.aria-expanded]="tables()"
+          (click)="tables.set(!tables())"
+        >
+          Tables and views
+        </button>
+      }
+    </div>
+    <dl class="facts" id="details" [class.visible]="details()">
       <div>
         <dt>Size</dt>
         <dd>{{ bytes(db.size_bytes) }}</dd>
@@ -68,12 +93,25 @@
       </div>
     } @else {
       <div class="workbench">
-        <aside class="objects" aria-label="Tables and views">
+        <aside class="objects" id="tables" [class.visible]="tables()" aria-label="Tables and views">
+          <div class="lookup">
+            <input
+              type="search"
+              aria-label="Find tables or views"
+              placeholder="Find tables…"
+              [ngModel]="search()"
+              (ngModelChange)="search.set($event)"
+            />
+          </div>
           <h3>Tables</h3>
           <ul>
             @for (table of ctx.groups()?.tables ?? []; track table.name) {
-              <li>
-                <a class="mono" [routerLink]="['tables', table.name]" routerLinkActive="on"
+              <li [hidden]="hidden(table.name)">
+                <a
+                  class="mono"
+                  (click)="tables.set(false)"
+                  [routerLink]="['tables', table.name]"
+                  routerLinkActive="on"
                   ><span class="name">{{ table.name }}</span>
                   @if (ctx.groups()!.ftsInternals.has(table.name)) {
                     <span class="faint tag" title="Storage of a full-text search index">fts5</span>
@@ -96,10 +134,14 @@
             <h3>Views</h3>
             <ul>
               @for (view of ctx.schema()!.views; track view.name) {
-                <li>
-                  <a class="mono" [routerLink]="['tables', view.name]" routerLinkActive="on">{{
-                    view.name
-                  }}</a>
+                <li [hidden]="hidden(view.name)">
+                  <a
+                    class="mono"
+                    (click)="tables.set(false)"
+                    [routerLink]="['tables', view.name]"
+                    routerLinkActive="on"
+                    >{{ view.name }}</a
+                  >
                 </li>
               }
             </ul>
@@ -111,9 +153,10 @@
               <p class="faint small mono">{{ prefix }}*</p>
               <ul>
                 @for (table of memory.tables; track table.name) {
-                  <li>
+                  <li [hidden]="hidden(table.name)">
                     <a
                       class="mono"
+                      (click)="tables.set(false)"
                       [routerLink]="['tables', table.name]"
                       routerLinkActive="on"
                       [title]="table.name"
@@ -133,9 +176,10 @@
                   <summary>Search index internals ({{ memory.internals.length }})</summary>
                   <ul>
                     @for (table of memory.internals; track table.name) {
-                      <li>
+                      <li [hidden]="hidden(table.name)">
                         <a
                           class="mono"
+                          (click)="tables.set(false)"
                           [routerLink]="['tables', table.name]"
                           routerLinkActive="on"
                           [title]="table.name"
@@ -156,6 +200,9 @@
         <div class="tabs-area">
           <nav class="tabs" aria-label="Database views">
             <a routerLink="console" routerLinkActive="on">Console</a>
+            <a routerLink="memory" routerLinkActive="on" class="atlas"
+              ><app-icon name="graph" />Memory</a
+            >
             <a routerLink="schema" routerLinkActive="on">Schema</a>
             <a routerLink="snapshots" routerLinkActive="on">Snapshots</a>
           </nav>

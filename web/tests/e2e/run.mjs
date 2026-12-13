@@ -5,6 +5,7 @@
 // test-results/e2e-runtime/ and is removed afterwards unless the run fails.
 //
 //   pnpm e2e [playwright args…]
+//   pnpm demo [--check]   disposable, synthetic SQL and memory exploration
 //
 // MEMOIRE_GATEWAY_BIN   prebuilt memoire-gateway (default: cargo build)
 // MEMOIRE_E2E_REUSE_BUILD=1  test the existing dist/ instead of running pnpm build
@@ -33,11 +34,12 @@ const port = (name, fallback) => {
     throw new Error(`bad ${name} port`);
   return value;
 };
-const webPort = port('WEB', 28981);
-const pgPort = port('PG', 28982);
-const gatewayPort = port('GATEWAY', 28983);
+const demo = process.argv[2] === '--demo';
+const webPort = port('WEB', demo ? 29121 : 28981);
+const pgPort = port('PG', demo ? 29122 : 28982);
+const gatewayPort = port('GATEWAY', demo ? 29123 : 28983);
 const origin = `http://localhost:${webPort}`;
-const runtime = join(web, 'test-results/e2e-runtime');
+const runtime = join(web, 'test-results', demo ? 'demo-runtime' : 'e2e-runtime');
 const children = [];
 let pgDir = null;
 let failed = true;
@@ -110,7 +112,8 @@ try {
   // Always test the current sources; CI, which built in the step before, opts out.
   if (process.env.MEMOIRE_E2E_REUSE_BUILD !== '1') run('pnpm', ['build'], { cwd: web });
 
-  let databaseUrl = process.env.MEMOIRE_E2E_DATABASE_URL;
+  // An interactive demo always gets its own throwaway cluster.
+  let databaseUrl = demo ? undefined : process.env.MEMOIRE_E2E_DATABASE_URL;
   if (!databaseUrl) {
     pgDir = join(runtime, 'pg');
     const started = spawnSync(
@@ -166,8 +169,7 @@ try {
       '--set',
       `modules.identity.app_origin=${JSON.stringify(origin)}`,
       // Snapshots every 2 seconds instead of 6 hours, so the journey can restore one.
-      '--set',
-      'modules.memoire.snapshot_interval_seconds=2',
+      ...(demo ? [] : ['--set', 'modules.memoire.snapshot_interval_seconds=2']),
     ],
     { MEMOIRE_DATABASE_URL: databaseUrl },
   );
@@ -182,13 +184,19 @@ try {
   ]);
   await ready(`http://127.0.0.1:${webPort}/health/ready`, webProcess, 'web');
 
-  const result = spawnSync('pnpm', ['exec', 'playwright', 'test', ...process.argv.slice(2)], {
-    cwd: web,
-    stdio: 'inherit',
-    env: { ...process.env, MEMOIRE_E2E_BASE_URL: origin },
-  });
-  failed = result.status !== 0;
-  process.exitCode = result.status ?? 1;
+  if (demo) {
+    const { showcase } = await import('./mission.mts');
+    await showcase(origin, process.argv.includes('--check'));
+    failed = false;
+  } else {
+    const result = spawnSync('pnpm', ['exec', 'playwright', 'test', ...process.argv.slice(2)], {
+      cwd: web,
+      stdio: 'inherit',
+      env: { ...process.env, MEMOIRE_E2E_BASE_URL: origin },
+    });
+    failed = result.status !== 0;
+    process.exitCode = result.status ?? 1;
+  }
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

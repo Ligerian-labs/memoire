@@ -71,6 +71,7 @@ export class Http {
     body?: unknown,
     query?: Query,
     team?: string | null,
+    signal?: AbortSignal,
   ): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -85,6 +86,7 @@ export class Http {
           : body instanceof JsonText
             ? body.text
             : JSON.stringify(body),
+      signal,
       credentials: 'same-origin',
       cache: 'no-store',
     });
