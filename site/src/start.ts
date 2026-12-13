@@ -1,21 +1,15 @@
-import type { Painter } from "./heat/field";
-import { must, type Scene } from "./scene";
+import { must } from "./scene";
 
 /** How long a button says what happened before it reads "Copy" again. */
 const SAID_FOR = 2000;
 
 /**
- * The install steps: each command block gets a working copy button, and a
- * copy leaves a touch of warmth under it. Where the browser gives no
- * clipboard the buttons stay hidden; the commands are plain text either way.
+ * Show a copy button for each command if the browser provides a clipboard.
  * A block holds one command, so a paste never types into the prompt of the
  * command before it.
  */
-export function createStart(root: HTMLElement): Scene {
+export function createStart(root: HTMLElement): void {
   const status = must<HTMLElement>(root, "[data-copy-status]");
-  /** Buttons whose copy the field has not absorbed yet. */
-  const warm: HTMLElement[] = [];
-
   const blocks = navigator.clipboard ? Array.from(root.querySelectorAll<HTMLElement>("[data-copy]")) : [];
   for (const block of blocks) {
     const button = must<HTMLButtonElement>(block, "button");
@@ -42,7 +36,6 @@ export function createStart(root: HTMLElement): Scene {
       const text = (command.textContent ?? "").replace(/\s+/g, " ").trim();
       navigator.clipboard.writeText(text).then(
         () => {
-          warm.push(button);
           say("Copied", `Copied ${what}.`, true);
         },
         () => {
@@ -53,19 +46,4 @@ export function createStart(root: HTMLElement): Scene {
       );
     });
   }
-
-  return {
-    el: root,
-    get animating(): boolean {
-      return warm.length > 0;
-    },
-    paint(painter: Painter): void {
-      for (const button of warm) {
-        const r = button.getBoundingClientRect();
-        painter.pulse(r.left + r.width / 2, r.top + r.height / 2, 64, 0.5);
-      }
-      warm.length = 0;
-    },
-    update(): void {},
-  };
 }

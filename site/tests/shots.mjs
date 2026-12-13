@@ -9,7 +9,7 @@ const url = args[0] ?? "http://127.0.0.1:4173/";
 const outDir = args[1] ?? "tests/out";
 const reduced = flags.has("--reduced");
 const full = flags.has("--full");
-// Software WebGL is slow: a small drawing buffer keeps the field near real time.
+// Software WebGL is slow: a small drawing buffer keeps the model near real time.
 const scale = full ? 2 : 0.75;
 
 const PROFILES = [
@@ -72,7 +72,7 @@ for (const profile of PROFILES.filter((p) => !only || p.name === only)) {
   const steps = Math.ceil((height - vh) / (vh * 0.8));
   for (let i = 1; i <= steps; i++) {
     const y = Math.min(height - vh, Math.round(i * vh * 0.8));
-    // Scroll in small moves, like a thumb, so the field has frames to follow.
+    // Scroll in small moves, like a thumb, so the model has frames to follow.
     await page.evaluate(async (target) => {
       const start = window.scrollY;
       for (let k = 1; k <= 12; k++) {

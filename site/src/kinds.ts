@@ -1,5 +1,4 @@
-import type { Painter } from "./heat/field";
-import { approach, clamp, must, type Env, type Scene } from "./scene";
+import { clamp, must } from "./scene";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -39,12 +38,10 @@ function hours(h: number): string {
  * and expires; the persistent one gains a ring per snapshot and drops rings
  * older than seven days.
  */
-export function createKinds(root: HTMLElement, reduced: boolean, gl: boolean): Scene {
+export function createKinds(root: HTMLElement, motion: MediaQueryList): void {
   const burstable = must<HTMLElement>(root, '[data-kind="burstable"]');
   const persistent = must<HTMLElement>(root, '[data-kind="persistent"]');
   const scratchCore = must<HTMLElement>(burstable, "[data-core]");
-  const notesCore = must<HTMLElement>(persistent, "[data-core]");
-  const scratchView = must<HTMLElement>(burstable, ".specimen__view");
   const state = must<HTMLElement>(burstable, "[data-state]");
   const scratchReadout = must<HTMLElement>(burstable, "[data-readout]");
   const notesReadout = must<HTMLElement>(persistent, "[data-readout]");
@@ -64,15 +61,11 @@ export function createKinds(root: HTMLElement, reduced: boolean, gl: boolean): S
   });
 
   let now = 54;
-  let playing = !reduced;
+  let playing = !motion.matches;
   let scratch: Scratch = { created: 38, lastUsed: 46, expiredAt: null, scripted: 0 };
   const snapshots: number[] = [];
   for (let h = SNAPSHOT_EVERY; h <= now; h += SNAPSHOT_EVERY) snapshots.push(h);
   let refused = 0;
-  let queryFlash = 0;
-  let snapshotFlash = 0;
-  let scratchHeat = 0;
-  let cores = { sx: 0, sy: 0, nx: 0, ny: 0, size: 160 };
 
   const expiresAt = (): number => Math.min(scratch.lastUsed + IDLE_TTL, scratch.created + LIFETIME);
 
@@ -82,7 +75,6 @@ export function createKinds(root: HTMLElement, reduced: boolean, gl: boolean): S
       return;
     }
     scratch.lastUsed = now;
-    queryFlash = 1;
   };
 
   const advance = (dh: number): void => {
@@ -94,28 +86,35 @@ export function createKinds(root: HTMLElement, reduced: boolean, gl: boolean): S
         if (next !== undefined && now - scratch.created >= next) {
           scratch.scripted += 1;
           scratch.lastUsed = now;
-          queryFlash = 1;
         }
         if (now >= expiresAt()) scratch.expiredAt = now;
       } else if (now - scratch.expiredAt >= EXPIRED_FOR) {
         // The name is free again: a new database, with a new id.
         scratch = { created: now, lastUsed: now, expiredAt: null, scripted: 0 };
-        queryFlash = 1;
       }
       const due = (snapshots[snapshots.length - 1] ?? 0) + SNAPSHOT_EVERY;
       if (now >= due) {
         snapshots.push(due);
-        snapshotFlash = 1;
       }
       while (snapshots.length > 0 && now - (snapshots[0] ?? now) > SNAPSHOT_KEPT) snapshots.shift();
     }
   };
 
-  queryButton.addEventListener("click", query);
-  if (reduced) toggleButton.textContent = "Advance 6 hours";
+  queryButton.addEventListener("click", () => {
+    query();
+    render();
+  });
+  function setMotion() {
+    playing = !motion.matches;
+    toggleButton.textContent = playing ? "Pause" : "Advance 6 hours";
+    toggleButton.setAttribute("aria-pressed", "false");
+  }
+  setMotion();
+  motion.addEventListener("change", setMotion);
   toggleButton.addEventListener("click", () => {
-    if (reduced) {
+    if (motion.matches) {
       advance(SNAPSHOT_EVERY);
+      render();
       return;
     }
     playing = !playing;
@@ -134,7 +133,7 @@ export function createKinds(root: HTMLElement, reduced: boolean, gl: boolean): S
     lifeMeter.style.transform = `scaleX(${
       active ? clamp((scratch.created + LIFETIME - now) / LIFETIME).toFixed(3) : 0
     })`;
-    burstable.classList.toggle("is-expired", !active);
+    scratchCore.style.setProperty("--t", active ? String(0.16 + 0.74 * clamp(left / IDLE_TTL) ** 0.8) : "0");
 
     const last = snapshots[snapshots.length - 1] ?? 0;
     setText(notesReadout, `${snapshots.length} snapshots, last ${hours(Math.max(0.02, now - last))} ago`);
@@ -155,34 +154,16 @@ export function createKinds(root: HTMLElement, reduced: boolean, gl: boolean): S
   };
   render();
 
-  return {
-    el: root,
-    get animating(): boolean {
-      return playing || queryFlash > 0.02 || refused > 0;
-    },
-
-    paint(painter: Painter, env: Env): void {
-      const s = scratchCore.getBoundingClientRect();
-      const n = notesCore.getBoundingClientRect();
-      cores = { sx: s.left, sy: s.top, nx: n.left, ny: n.top, size: scratchView.getBoundingClientRect().width };
-      const breathe = env.reduced ? 1 : 1 + 0.03 * Math.sin(env.time * 1.7);
-      painter.spot(cores.sx, cores.sy, cores.size * 0.4, scratchHeat * breathe);
-      if (queryFlash > 0.02) painter.spot(cores.sx, cores.sy, cores.size * 0.52, queryFlash * 0.5);
-      painter.spot(cores.nx, cores.ny, cores.size * 0.3, 0.9 * breathe);
-      if (snapshotFlash > 0.02) painter.spot(cores.nx, cores.ny, cores.size * 0.5, snapshotFlash * 0.4);
-    },
-
-    update(env: Env): void {
-      if (playing) advance(env.dt * HOURS_PER_SECOND);
-      const left = scratch.expiredAt === null ? clamp((expiresAt() - now) / IDLE_TTL) : 0;
-      const target = scratch.expiredAt === null ? 0.16 + 0.74 * left ** 0.8 : 0;
-      scratchHeat = approach(scratchHeat, target, 4, env.dt);
-      queryFlash = approach(queryFlash, 0, 3.5, env.dt);
-      snapshotFlash = approach(snapshotFlash, 0, 3, env.dt);
-      refused = Math.max(0, refused - env.dt);
-      // Without WebGL a CSS glow stands in for the field; it follows the same heat.
-      if (!gl) scratchCore.style.setProperty("--t", scratchHeat.toFixed(2));
+  // The clock sleeps while the disclosure is closed or off screen.
+  let timer: number | undefined;
+  new IntersectionObserver(([entry]) => {
+    clearInterval(timer);
+    if (!entry?.isIntersecting) return;
+    timer = window.setInterval(() => {
+      if (!playing && refused <= 0) return;
+      if (playing) advance(0.1 * HOURS_PER_SECOND);
+      if (refused > 0) refused = Math.max(0, refused - 0.1);
       render();
-    },
-  };
+    }, 100);
+  }).observe(svg);
 }

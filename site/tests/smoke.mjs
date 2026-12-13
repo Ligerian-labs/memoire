@@ -36,12 +36,15 @@ const results = [];
 async function check(name, options, query, body) {
   const context = await browser.newContext(options);
   const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  page.setDefaultNavigationTimeout(30000);
   const problems = [];
   page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
   page.on("pageerror", (e) => problems.push(e.message));
   page.on("requestfailed", (r) => problems.push(`request failed: ${r.url()}`));
   try {
     await page.goto(`${origin}/${query}`, { waitUntil: "networkidle" });
+    await page.evaluate(() => (document.documentElement.style.scrollBehavior = "auto"));
     await body(page);
     assert.deepEqual(problems, [], "console errors");
     results.push(`ok    ${name}`);
@@ -66,7 +69,7 @@ const scrollInto = (page, selector, offset = 0) =>
 
 try {
   await check("server: headers, health and errors", phone, "", async (page) => {
-    // The page's own CSP forbids fetch, so ask through the test client.
+    // Ask through the HTTP client to inspect the served headers.
     const get = async (path, method = "GET") => {
       const response = await page.request.fetch(`${origin}${path}`, { method });
       return [response.status(), response.headers()];
@@ -83,23 +86,82 @@ try {
     assert.equal((await get("/", "POST"))[0], 405);
   });
 
-  await check("phone: content, heat field and story", phone, "?scale=0.5", async (page) => {
-    assert.equal(await page.getByRole("heading", { level: 1 }).getAttribute("aria-label"), "Agents forget.");
-    assert.equal(await page.locator("html.gl").count(), 1, "WebGL heat field is on");
-    assert.ok(await page.getByText("v1 in progress").first().isVisible());
-    const github = page.getByRole("link", { name: "View on GitHub" });
-    assert.equal(await github.getAttribute("href"), "https://github.com/ligerian-labs/memoire");
-    assert.equal(await overflow(page), 0, "no horizontal overflow");
+  await check(
+    "desktop: database model and conversion paths",
+    { viewport: { width: 1440, height: 900 } },
+    "?scale=0.75",
+    async (page) => {
+      assert.match(await page.locator("h1").innerText(), /Databases\s+on demand\./);
+      assert.equal(await page.locator("html.gl").count(), 1);
+      const model = page.getByRole("slider", { name: "Rotate database" });
+      await model.press("ArrowRight");
+      assert.equal(await model.getAttribute("aria-valuenow"), "15");
+      const box = await model.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.6, { steps: 5 });
+      await page.mouse.up();
+      assert.ok(Number(await model.getAttribute("aria-valuenow")) > 15);
+      assert.equal(
+        await page.getByRole("link", { name: "View on GitHub" }).getAttribute("href"),
+        "https://github.com/ligerian-labs/memoire",
+      );
+      assert.equal(
+        await page.getByRole("link", { name: "Open app" }).first().getAttribute("href"),
+        "https://app.memoire.network",
+      );
+      assert.match(await page.locator("#start").innerText(), /invite-only/i);
+      assert.match(await page.locator("#start a[href*='dokploy']").getAttribute("href"), /deploy\/dokploy.md/);
+    },
+  );
 
-    // Scrolling types the first commands and brings the scratch database up.
-    assert.equal(await page.locator("html.js-life").count(), 1);
-    const vh = page.viewportSize().height;
-    await scrollInto(page, ".life__track", vh * 0.9);
-    await page.waitForFunction(() => document.querySelector('[data-mark="scratch"]').classList.contains("is-on"));
-    const typed = await page.evaluate(() =>
-      Array.from(document.querySelectorAll('[data-beat="create"] .cmd:first-of-type .t'), (t) => t.textContent).join(" "),
+  await check("phone: navigation, sound and touch controls", phone, "?scale=0.5", async (page) => {
+    const menu = page.getByRole("button", { name: "Menu" });
+    await menu.tap();
+    assert.ok(await page.getByRole("link", { name: "Playground" }).isVisible());
+    await page.keyboard.press("Escape");
+    assert.equal(await menu.getAttribute("aria-expanded"), "false");
+    const sound = page.locator(".sound");
+    await sound.tap();
+    await page.getByText("Sound on", { exact: true }).waitFor();
+    await page.locator(".scroll").tap();
+    await sound.tap();
+    assert.equal(await sound.getAttribute("aria-pressed"), "false");
+    assert.equal(new URL(page.url()).hash, "#life");
+  });
+
+  await check("phone: local demo, query, export and reset", phone, "?nogl", async (page) => {
+    assert.equal(await page.getByRole("link", { name: "Try demo" }).getAttribute("href"), "#life");
+    await page.getByLabel("Database name").fill("Bad Name");
+    const create = page.getByRole("button", { name: "Create database" });
+    await create.tap();
+    assert.ok(await page.locator("#name:invalid").count());
+    await page.getByLabel("Database name").fill("demo-db");
+    await create.tap();
+    const sql = page.getByLabel("SQL query");
+    await sql.fill("SELECT 6 * 7 AS answer");
+    const run = page.getByRole("button", { name: "Run query" });
+    await run.tap();
+    await page.getByRole("cell", { name: "42", exact: true }).waitFor();
+    await sql.fill("UPDATE agents SET tasks = 200 WHERE id = 1; SELECT tasks FROM agents WHERE id = 1");
+    await run.tap();
+    await page.getByRole("cell", { name: "200", exact: true }).waitFor();
+    await sql.fill("SELECT * FROM missing_table");
+    await run.tap();
+    await page.getByText(/no such table/).waitFor();
+    const promise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download SQLite file" }).tap();
+    const file = await promise;
+    assert.equal(file.suggestedFilename(), "demo-db.sqlite");
+    assert.equal(
+      await page.locator(".transfer code").textContent(),
+      "memoire db create demo-db --persistent\nmemoire import demo-db demo-db.sqlite",
     );
-    assert.equal(typed, "memoire db create scratch --burstable --ttl 24h");
+    const { readFile } = await import("node:fs/promises");
+    assert.equal((await readFile(await file.path())).subarray(0, 15).toString(), "SQLite format 3");
+    assert.equal(await overflow(page), 0);
+    await page.getByRole("button", { name: "Reset demo" }).tap();
+    assert.ok(await create.isVisible());
     assert.equal(await overflow(page), 0);
   });
 
@@ -112,6 +174,7 @@ try {
     await page.locator('[data-action="query"]').tap();
     assert.match(await page.locator("[data-state]").textContent(), /active|410 database_expired/);
 
+    await page.locator("#access summary").tap();
     await scrollInto(page, "#access");
     await page.locator(".switch").tap();
     assert.equal(await page.locator(".perms li.is-off").count(), 4);
@@ -119,22 +182,28 @@ try {
     assert.equal(await overflow(page), 0);
   });
 
-  await check("phone, reduced motion: plain story, manual time", { ...phone, reducedMotion: "reduce" }, "?scale=0.5", async (page) => {
-    assert.equal(await page.locator("html.js-life").count(), 0);
-    for (const beat of await page.locator(".beat").all()) assert.ok(await beat.isVisible());
-    const toggle = page.locator('[data-action="toggle"]');
-    assert.equal(await toggle.textContent(), "Advance 6 hours");
-    await scrollInto(page, "#kinds");
-    const before = await page.locator(".lapse__clock").textContent();
-    await toggle.tap();
-    await page.waitForFunction((was) => document.querySelector(".lapse__clock").textContent !== was, before);
-    assert.equal(await overflow(page), 0);
-  });
+  await check(
+    "phone, reduced motion: plain story, manual time",
+    { ...phone, reducedMotion: "reduce" },
+    "?scale=0.5",
+    async (page) => {
+      assert.ok(await page.locator(".poster").isVisible());
+      assert.equal(await page.locator("#model[role=slider]").count(), 0);
+      const toggle = page.locator('[data-action="toggle"]');
+      assert.equal(await toggle.textContent(), "Advance 6 hours");
+      await scrollInto(page, "#kinds");
+      const before = await page.locator(".lapse__clock").textContent();
+      await toggle.tap();
+      await page.waitForFunction((was) => document.querySelector(".lapse__clock").textContent !== was, before);
+      assert.equal(await overflow(page), 0);
+    },
+  );
 
   const install = "cargo install --locked --git https://github.com/ligerian-labs/memoire memoire-cli";
   const clipboard = { permissions: ["clipboard-read", "clipboard-write"] };
   await check("phone: get started, copy a command", { ...phone, ...clipboard }, "?scale=0.5", async (page) => {
     assert.equal(await page.getByRole("link", { name: "Get started" }).getAttribute("href"), "#start");
+    await page.locator("#start summary").click();
     await scrollInto(page, "#start");
     const copy = page.locator("#start .copy").first();
     assert.equal(await copy.getAttribute("aria-label"), "Copy the install command");
@@ -152,17 +221,23 @@ try {
     assert.equal(await overflow(page), 0);
   });
 
-  await check("phone, no scripts: steps readable, no dead buttons", { ...phone, javaScriptEnabled: false }, "", async (page) => {
-    assert.ok(await page.getByText(install).isVisible());
-    assert.equal(await page.locator("#start .copy").count(), 6);
-    for (const button of await page.locator("#start .copy").all()) assert.ok(await button.isHidden());
-    assert.ok(await page.getByRole("table", { name: /Latency per request/ }).isVisible());
-    assert.equal(await overflow(page), 0);
-  });
+  await check(
+    "phone, no scripts: steps readable, no dead buttons",
+    { ...phone, javaScriptEnabled: false },
+    "",
+    async (page) => {
+      await page.locator("#start summary").click();
+      assert.ok(await page.getByText(install).isVisible());
+      assert.equal(await page.locator("#start .copy").count(), 6);
+      for (const button of await page.locator("#start .copy").all()) assert.ok(await button.isHidden());
+      assert.ok(await page.getByRole("table", { name: /Latency per request/ }).isVisible());
+      assert.equal(await overflow(page), 0);
+    },
+  );
 
   await check("phone, no WebGL: still readable", phone, "?nogl", async (page) => {
     assert.equal(await page.locator("html.no-gl").count(), 1);
-    assert.ok(await page.getByRole("heading", { name: "The life of a database" }).isVisible());
+    assert.ok(await page.locator(".poster").isVisible());
   });
 
   await check("phone: benchmark table", phone, "?scale=0.5", async (page) => {
@@ -170,9 +245,14 @@ try {
     const table = page.getByRole("table", { name: /Latency per request/ });
     assert.ok(await table.isVisible());
     // The round trip leads, and every row has a median, a p95 and a p99.
-    const rows = await table.locator("tbody tr").evaluateAll((trs) =>
-      trs.map((tr) => [tr.querySelector("th").textContent, ...Array.from(tr.querySelectorAll("td"), (td) => Number(td.textContent))]),
-    );
+    const rows = await table
+      .locator("tbody tr")
+      .evaluateAll((trs) =>
+        trs.map((tr) => [
+          tr.querySelector("th").textContent,
+          ...Array.from(tr.querySelectorAll("td"), (td) => Number(td.textContent)),
+        ]),
+      );
     assert.match(rows[0][0], /Round trip alone/);
     for (const [name, p50, p95, p99] of rows) {
       assert.ok(p50 > 0 && p50 <= p95 && p95 <= p99, `${name.trim()}: ${p50} ${p95} ${p99}`);
@@ -180,32 +260,46 @@ try {
     }
     // Every row has a bar that fits its cell. Every bar but the round trip's
     // own has a notch, inside the bar.
-    const bars = await table.locator("svg.bar").evaluateAll((svgs) =>
-      svgs.map((svg) => [svg.getBoundingClientRect().width, svg.parentElement.clientWidth, parseFloat(svg.firstElementChild?.getAttribute("x"))]),
-    );
+    const bars = await table
+      .locator("svg.bar")
+      .evaluateAll((svgs) =>
+        svgs.map((svg) => [
+          svg.getBoundingClientRect().width,
+          svg.parentElement.getBoundingClientRect().width,
+          parseFloat(svg.firstElementChild?.getAttribute("x")),
+        ]),
+      );
     assert.equal(bars.length, rows.length);
     for (const [index, [width, room, notch]] of bars.entries()) {
       assert.ok(width > 0 && width <= room);
       if (index > 0) assert.ok(notch > 0 && notch < 100, `row ${index}: notch at ${notch}%`);
     }
     const method = page.getByRole("link", { name: /Method, full results/ });
-    assert.equal(await method.getAttribute("href"), "https://github.com/ligerian-labs/memoire/blob/main/docs/benchmarks.md");
+    assert.equal(
+      await method.getAttribute("href"),
+      "https://github.com/ligerian-labs/memoire/blob/main/docs/benchmarks.md",
+    );
     assert.equal(await overflow(page), 0);
   });
 
   for (const width of [320, 768, 1440]) {
-    await check(`${width}px wide: no horizontal overflow`, { viewport: { width, height: 800 } }, "?scale=0.5", async (page) => {
-      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-      await page.waitForTimeout(300);
-      assert.equal(await overflow(page), 0);
-      // The page clips sideways overflow, so check the widest table directly.
-      const spill = await page.evaluate(() => {
-        const table = document.querySelector(".timing__table");
-        const frame = table.parentElement.getBoundingClientRect();
-        return Math.max(table.getBoundingClientRect().right - frame.right, frame.right - window.innerWidth);
-      });
-      assert.ok(spill <= 0, `benchmark table spills ${spill}px past its frame`);
-    });
+    await check(
+      `${width}px wide: no horizontal overflow`,
+      { viewport: { width, height: 800 } },
+      "?scale=0.5",
+      async (page) => {
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        await page.waitForTimeout(300);
+        assert.equal(await overflow(page), 0);
+        // The page clips sideways overflow, so check the widest table directly.
+        const spill = await page.evaluate(() => {
+          const table = document.querySelector(".timing__table");
+          const frame = table.parentElement.getBoundingClientRect();
+          return Math.max(table.getBoundingClientRect().right - frame.right, frame.right - window.innerWidth);
+        });
+        assert.ok(spill <= 0, `benchmark table spills ${spill}px past its frame`);
+      },
+    );
   }
 } finally {
   await browser.close();
