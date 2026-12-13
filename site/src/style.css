@@ -513,8 +513,6 @@ details a:hover,
   text-underline-offset: 0.25em;
 }
 .panel,
-.lapse,
-.keycard,
 pre,
 .code {
   background: #101210;
@@ -534,9 +532,7 @@ textarea,
   overflow-wrap: anywhere;
 }
 pre,
-.code,
-.keycard,
-.lapse {
+.code {
   padding: clamp(18px, 2.45vw, 40px);
   margin: 25px 0 0;
 }
@@ -655,10 +651,6 @@ pre {
   padding: 10px 12px 10px 0;
 }
 
-/* Feature controls */
-.features {
-  min-width: 0;
-}
 details {
   border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
@@ -691,109 +683,6 @@ summary::after {
 details[open] > summary::after {
   content: "−";
 }
-.features details:first-child {
-  border-top: 1px solid var(--line);
-}
-.features p:not(.eyebrow),
-.guide p:not(.eyebrow) {
-  font-size: 16px;
-}
-.lapse,
-.switch {
-  display: none;
-}
-.js .lapse {
-  display: block;
-}
-.lapse__pair,
-.lapse__clock,
-.lapse__controls {
-  display: flex;
-  gap: 24px;
-  justify-content: space-between;
-}
-.lapse__clock {
-  color: var(--lime) !important;
-  font-size: 12px !important;
-}
-.lapse__pair {
-  margin-bottom: 25px;
-}
-.specimen {
-  width: calc(50% - 12px);
-}
-.specimen__view {
-  width: 100%;
-  aspect-ratio: 1;
-  position: relative;
-  display: grid;
-  place-items: center;
-  max-width: 240px;
-  margin: 0 auto;
-}
-.specimen__core {
-  --t: 1;
-  width: 14%;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: var(--lime);
-  opacity: var(--t);
-  box-shadow:
-    0 0 16px #baff4aab,
-    0 0 60px 18px #acff3577;
-}
-.specimen__rings {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  fill: none;
-  stroke: var(--lime);
-}
-.specimen__state {
-  position: absolute;
-  bottom: 8%;
-  font: 400 11px var(--mono);
-}
-.specimen strong {
-  color: var(--text);
-  font-size: 18px;
-  font-weight: 480;
-}
-.readout,
-.meter,
-.meter-label {
-  display: block;
-  font-size: 11px;
-}
-.meter {
-  height: 3px;
-  margin: 14px 0 5px;
-  background: #333a31;
-  border-radius: 9px;
-  overflow: hidden;
-}
-.meter i {
-  display: block;
-  height: 100%;
-  background: var(--lime);
-  transform-origin: left;
-}
-.lapse__controls {
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.js .switch {
-  display: flex;
-  position: relative;
-  align-items: center;
-  gap: 12px;
-  cursor: pointer;
-  margin-top: 19px;
-}
-.switch input {
-  position: absolute;
-  opacity: 0;
-}
 .switch__track {
   width: 42px;
   padding: 4px;
@@ -819,45 +708,6 @@ details[open] > summary::after {
   outline: 2px solid white;
   outline-offset: 3px;
 }
-.perms {
-  padding: 20px 0;
-  list-style: none;
-}
-.perms li {
-  padding: 10px 0;
-  border-top: 1px solid var(--line);
-  display: grid;
-  grid-template-columns: 16px 1fr;
-  align-items: center;
-}
-.perms li > :last-child {
-  grid-column: 2;
-  font-size: 14px;
-}
-.perms__dot {
-  width: 6px;
-  height: 6px;
-  background: var(--lime);
-  border-radius: 100%;
-}
-.perms code {
-  color: var(--text);
-}
-.is-off .perms__dot {
-  background: #62685e;
-}
-.is-off code {
-  color: var(--mute);
-  text-decoration: line-through;
-}
-.flag {
-  display: none;
-  color: var(--lime);
-}
-.flag.is-on {
-  display: inline;
-}
-
 /* Timings, CLI and footer */
 #bench h2 {
   font-size: clamp(80px, 8.5vw, 142px);
@@ -1225,32 +1075,6 @@ footer .wordmark img {
   .section-head h2 {
     font-size: 44px;
   }
-  .lapse__pair {
-    gap: 12px;
-  }
-  .lapse__controls .btn {
-    font-size: 13px;
-    padding: 0 12px;
-    min-height: 42px;
-  }
-  .specimen {
-    width: calc(50% - 6px);
-  }
-  .specimen__state {
-    font-size: 9px;
-    text-align: center;
-    overflow-wrap: anywhere;
-  }
-  .specimen strong {
-    font-size: 15px;
-  }
-  .readout,
-  .meter-label {
-    font-size: 9px;
-  }
-  .readout {
-    min-height: 3.5em;
-  }
   .timing {
     font-size: 13px;
   }
@@ -1325,14 +1149,6 @@ footer .wordmark img {
     transition: none !important;
   }
 }
-.network {
-  display: block;
-  width: 100%;
-  max-width: 430px;
-  height: min(27vw, 346px);
-  margin-top: 18px;
-  mask-image: radial-gradient(ellipse, black 62%, transparent 76%);
-}
 .start {
   position: relative;
   isolation: isolate;
@@ -1351,9 +1167,6 @@ footer .wordmark img {
   opacity: 0.45;
 }
 @media (max-width: 930px) {
-  .network {
-    display: none;
-  }
   .horizon {
     height: 540px;
     opacity: 0.58;

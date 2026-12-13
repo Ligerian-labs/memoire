@@ -1,5 +1,7 @@
 import { horizon, network } from "./orbits";
 import { createAccess } from "./access";
+import { createBench } from "./bench";
+import { createFeatures } from "./features";
 import { createHero } from "./hero";
 import { createKinds } from "./kinds";
 import { playground } from "./playground";
@@ -36,8 +38,10 @@ const motion = matchMedia("(prefers-reduced-motion: reduce)");
 document.documentElement.classList.add("js");
 const sound = setupSound(must(document, ".sound"));
 playground(must(document, "#life"), sound.cue);
+createFeatures(must(document, "#kinds"));
 createKinds(must(document, "#kinds"), motion);
 createAccess(must(document, "#access"));
+createBench(must(document, "#bench"));
 createStart(must(document, "#start"));
 createHero(must(document, "#hero"), motion, sound.travel);
 

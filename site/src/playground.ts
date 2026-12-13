@@ -56,7 +56,6 @@ export function playground(root: HTMLElement, cue: (operation: string) => void) 
   const personal = must<HTMLElement>(document, "#start-title strong[hidden]");
   const hint = must<HTMLElement>(document, "#save-hint");
   const transfer = must<HTMLElement>(document, ".transfer");
-  const cli = must<HTMLDetailsElement>(document, "#cli");
   let worker: Worker | undefined;
   let timeout = 0;
 
@@ -298,8 +297,5 @@ export function playground(root: HTMLElement, cue: (operation: string) => void) 
   });
   download.addEventListener("click", () => request({ action: "download" }));
   take.addEventListener("click", () => request({ action: "download" }, true));
-  must(transfer, "a").addEventListener("click", () => {
-    cli.open = true;
-  });
   must(root, "#reset").addEventListener("click", () => reset());
 }

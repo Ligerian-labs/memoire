@@ -28,7 +28,13 @@ await new Promise((resolve, reject) => {
 });
 
 const browser = await chromium.launch({
-  args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
+  args: [
+    "--use-gl=angle",
+    "--use-angle=swiftshader",
+    "--enable-unsafe-swiftshader",
+    "--ignore-gpu-blocklist",
+    ...(process.argv.includes("--disable-gpu") ? ["--disable-gpu"] : []),
+  ],
 });
 const phone = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
 
@@ -449,7 +455,7 @@ try {
   await check("phone: navigation, sound and touch controls", phone, "?scale=0.5", async (page) => {
     const menu = page.getByRole("button", { name: "Menu" });
     await menu.tap();
-    assert.ok(await page.getByRole("link", { name: "Playground" }).isVisible());
+    assert.ok(await page.locator("#nav").getByRole("link", { name: "Playground" }).isVisible());
     await page.keyboard.press("Escape");
     assert.equal(await menu.getAttribute("aria-expanded"), "false");
     const sound = page.locator(".sound");
@@ -497,18 +503,134 @@ try {
     assert.equal(await overflow(page), 0);
   });
 
+  await check("chapters: compare revisions and try an HTTP parameter", narrowPhone, "?nogl#kinds", async (page) => {
+    const features = page.getByRole("group", { name: "Explore features" });
+    assert.equal(await features.getByRole("button").count(), 4);
+    await features.getByRole("button", { name: /Memory/i }).tap();
+    const memory = page.locator("#memory");
+    await memory.getByRole("button", { name: /Echo/ }).tap();
+    assert.match(await memory.innerText(), /batches of 25/);
+    await memory.getByRole("button", { name: /Scout/ }).tap();
+    assert.match(await memory.innerText(), /batches of 50/);
+    await features.getByRole("button", { name: /HTTP/ }).tap();
+    const slider = page.getByRole("slider", { name: /Tasks/ });
+    await slider.press("End");
+    assert.match(await page.locator("#api pre").innerText(), /\[28\]/);
+    assert.match(await page.locator("#api output").innerText(), /0 rows/);
+    await slider.press("ArrowLeft");
+    assert.match(await page.locator("#api output").innerText(), /1 row\b/);
+    assert.match(await page.locator("#api output").innerText(), /Atlas/);
+    await slider.press("Home");
+    assert.match(await page.locator("#api output").innerText(), /3 rows/);
+    await features.getByRole("button", { name: /memory/i }).tap();
+    assert.equal(await memory.getByRole("button", { name: /Scout/ }).getAttribute("aria-pressed"), "true");
+    assert.equal(await overflow(page), 0);
+  });
+
+  await check(
+    "chapters: advance to expiry and start a fresh scratch database",
+    narrowPhone,
+    "?nogl#kinds",
+    async (page) => {
+      const fresh = page.getByRole("button", { name: "New scratch" });
+      const advance = page.getByRole("button", { name: "Advance 6 hours" });
+      await page.locator('[data-action="query"]').tap();
+      const scratch = page.locator('[data-kind="burstable"] [data-readout]');
+      assert.match(await scratch.innerText(), /24h/);
+      for (let i = 0; i < 4; i++) await advance.tap();
+      assert.ok(await fresh.isVisible());
+      assert.match(await scratch.innerText(), /expired/i);
+      const notes = page.locator('[data-kind="persistent"] [data-readout]');
+      assert.match(await notes.innerText(), /13 snapshots/);
+      await fresh.tap();
+      assert.match(await scratch.innerText(), /24h/);
+      assert.match(await notes.innerText(), /13 snapshots/);
+      // Keep querying before the idle TTL. The seven-day cap still wins.
+      await page.evaluate(() => {
+        for (let i = 1; i <= 28; i++) {
+          document.querySelector("[data-action=advance]").click();
+          if (i % 3 === 0) document.querySelector("[data-action=query]").click();
+        }
+      });
+      assert.ok(await fresh.isVisible());
+      assert.match(await notes.innerText(), /28 snapshots/);
+      assert.equal(await overflow(page), 0);
+    },
+  );
+
+  await check("chapters: scope a key to memory alone", narrowPhone, "?nogl#access", async (page) => {
+    const key = page.locator("#access");
+    assert.ok(await key.getByLabel("Memory only").isVisible());
+    await key.getByLabel("Memory only").check();
+    await key.getByLabel("Read-only key").check();
+    assert.match(await key.locator(".cmd").innerText(), /--memory --read-only/);
+    assert.match(await key.locator(".perms:visible").innerText(), /memoire.memory.read/);
+    assert.doesNotMatch(await key.locator(".perms:visible").innerText(), /databases/);
+    assert.equal(await key.locator(".perms .is-off:visible").count(), 1);
+    await key.getByLabel("Read-only key").uncheck();
+    assert.equal(await key.locator(".perms .is-off:visible").count(), 0);
+    assert.doesNotMatch(await key.locator(".cmd").innerText(), /--read-only/);
+    assert.equal(await overflow(page), 0);
+  });
+
+  await check("chapters: switch percentile and request", narrowPhone, "?nogl#bench", async (page) => {
+    const bench = page.locator("#bench");
+    const number = bench.locator("#bench-title");
+    const p99 = bench.getByRole("button", { name: "p99" });
+    assert.ok(await p99.isVisible());
+    await p99.tap();
+    assert.match(await number.textContent(), /55\.6\s*ms/);
+    const insert = bench.getByRole("button", { name: "Insert one row" });
+    await insert.tap();
+    assert.match(await number.textContent(), /79\.5\s*ms/);
+    const bars = bench.locator(".bar");
+    assert.equal(await bars.nth(6).getAttribute("width"), "100%");
+    const lookup = bars.nth(2);
+    assert.ok(Math.abs(parseFloat(await lookup.getAttribute("width")) - (100 * 55.6) / 79.5) < 0.01);
+    const notch = await lookup.locator("rect").getAttribute("x");
+    assert.ok(Math.abs(parseFloat(notch) - (100 * 18) / 55.6) < 0.01);
+    await bench.getByRole("button", { name: "p95" }).tap();
+    assert.match(await number.textContent(), /31\.2\s*ms/);
+    await bench.getByRole("button", { name: "p50" }).tap();
+    assert.match(await number.textContent(), /13\.3\s*ms/);
+    await bench.getByRole("button", { name: "Previous request" }).tap();
+    assert.match(await number.textContent(), /14\.1\s*ms/);
+    assert.equal(await overflow(page), 0);
+  });
+
+  await check("chapters: walk all six CLI steps and go back", narrowPhone, "?nogl#cli", async (page) => {
+    const cli = page.locator("#cli");
+    const steps = cli.locator(".step");
+    assert.ok(await steps.first().isVisible());
+    for (let index = 1; index < 6; index++) {
+      await cli.getByRole("button", { name: "Next step" }).tap();
+      assert.ok(await steps.nth(index).isVisible());
+      assert.ok(await steps.nth(index - 1).isHidden());
+      assert.equal(await overflow(page), 0);
+    }
+    await cli.getByRole("button", { name: "Previous step" }).tap();
+    assert.ok(await steps.nth(4).isVisible());
+    await cli.getByRole("button", { name: /Create a machine key/ }).tap();
+    assert.ok(await steps.nth(2).isVisible());
+    await cli.locator("summary").tap();
+    await page.getByRole("link", { name: "CLI setup" }).tap();
+    assert.ok(await steps.nth(2).isVisible());
+  });
+
   await check("phone: time-lapse and key controls", phone, "?scale=0.5", async (page) => {
     await scrollInto(page, "#kinds");
     const toggle = page.locator('[data-action="toggle"]');
     await toggle.tap();
-    assert.equal(await toggle.getAttribute("aria-pressed"), "true");
     assert.equal(await toggle.textContent(), "Play");
+    const pausedAt = await page.locator(".lapse__clock").textContent();
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator(".lapse__clock").textContent(), pausedAt);
     await page.locator('[data-action="query"]').tap();
-    assert.match(await page.locator("[data-state]").textContent(), /active|410 database_expired/);
+    assert.match(await page.locator("[data-state]").textContent(), /Query accepted|New scratch database/);
 
-    await page.locator("#access summary").tap();
+    await page.getByRole("button", { name: /keys/i }).tap();
     await scrollInto(page, "#access");
-    await page.locator(".switch").tap();
+    await page.getByLabel("Read-only key").check();
     assert.equal(await page.locator(".perms li.is-off").count(), 4);
     assert.match(await page.locator("[data-perm-status]").textContent(), /can read/);
     assert.equal(await overflow(page), 0);
@@ -523,7 +645,7 @@ try {
       assert.ok(await page.locator(".fly").isHidden());
       assert.ok(await page.locator(".signal").isHidden());
       assert.equal(await page.locator("#model[role=slider]").count(), 0);
-      const toggle = page.locator('[data-action="toggle"]');
+      const toggle = page.locator('[data-action="advance"]');
       assert.equal(await toggle.textContent(), "Advance 6 hours");
       await scrollInto(page, "#kinds");
       const before = await page.locator(".lapse__clock").textContent();
@@ -546,11 +668,13 @@ try {
     assert.equal(await copy.textContent(), "Copied");
     assert.equal(await copy.getAttribute("aria-label"), "Copied the install command");
     assert.equal(await page.locator("[data-copy-status]").textContent(), "Copied the install command.");
+    for (let i = 0; i < 3; i++) await page.getByRole("button", { name: "Next step" }).tap();
     await page.getByRole("button", { name: "Copy the sign-in command" }).tap();
     assert.equal(
       await page.evaluate(() => navigator.clipboard.readText()),
       "memoire login --server https://app.memoire.network",
     );
+    for (let i = 0; i < 3; i++) await page.getByRole("button", { name: "Previous step" }).tap();
     await page.getByRole("button", { name: "Copy the install command" }).waitFor();
     assert.equal(await overflow(page), 0);
   });
@@ -563,6 +687,9 @@ try {
       await page.locator("#start summary").click();
       assert.ok(await page.getByText(install).isVisible());
       assert.equal(await page.locator("#start .copy").count(), 6);
+      assert.equal(await page.locator(".step:visible").count(), 6);
+      assert.equal(await page.locator(".features > section:visible").count(), 4);
+      assert.equal(await page.locator("#kinds button:visible, #bench button:visible, #cli button:visible").count(), 0);
       for (const button of await page.locator("#start .copy").all()) assert.ok(await button.isHidden());
       assert.ok(await page.getByRole("table", { name: /Latency per request/ }).isVisible());
       assert.equal(await overflow(page), 0);

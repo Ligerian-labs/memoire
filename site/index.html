@@ -18,6 +18,7 @@
     <link rel="stylesheet" href="./src/tour.css" />
     <link rel="stylesheet" href="./src/relay.css" />
     <link rel="stylesheet" href="./src/flight.css" />
+    <link rel="stylesheet" href="./src/chapters.css" />
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
@@ -374,161 +375,225 @@ SELECT * FROM agents ORDER BY tasks DESC;</textarea>
       <section class="chapter wrap" id="kinds" aria-labelledby="kinds-title">
         <div class="section-head">
           <p class="eyebrow">02 &nbsp; / &nbsp; Features</p>
-          <h2 id="kinds-title">
-            Keep what<br />
-            matters<span>.</span>
-          </h2>
-          <p>Give a test run its own scratch space, or let your agents pick up where the last session ended.</p>
-          <canvas class="network" aria-hidden="true"></canvas>
+          <h2 id="kinds-title">Keep what<br /> matters<span>.</span></h2>
+          <p>Give each run a scratch database. Keep the discoveries your agents need next time.</p>
+          <div class="topics" role="group" aria-label="Explore features" hidden>
+            <button type="button" aria-controls="lifetime">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
+              </svg>
+              <span><span>Database </span>lifetimes</span>
+              <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
+            </button>
+            <button type="button" aria-controls="memory">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="5" r="3" /><circle cx="5" cy="18" r="3" /><circle cx="19" cy="18" r="3" />
+                <path d="m6 15 5-7m2 0 5 7m-10 3h8" />
+              </svg>
+              <span><span>Shared </span>memory</span>
+              <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
+            </button>
+            <button type="button" aria-controls="access">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M10 10a6 6 0 1 1 4 4l-3 3H8v3H3v-4z" /><circle cx="16" cy="8" r="1" />
+              </svg>
+              <span><span>Scoped API </span>keys</span>
+              <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
+            </button>
+            <button type="button" aria-controls="api">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16" />
+              </svg>
+              <span><span>SQL over </span>HTTP</span>
+              <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
+            </button>
+          </div>
         </div>
-        <div class="features">
-          <details open>
-            <summary>Two database lifetimes</summary>
-            <p>
-              <b>Burstable</b> databases expire after 24 hours idle by default. Each query resets the timer, up to 7
-              days from creation. There are no backups.
-            </p>
-            <p>
-              <b>Persistent</b> databases last until you delete them. The gateway takes a snapshot every 6 hours and
-              keeps it for 7 days.
-            </p>
-            <div class="lapse">
-              <p>Watch a week go by. Query the scratch database to reset its idle timer.</p>
-              <p class="lapse__clock" aria-hidden="true">
-                <span data-clock-day>day 1</span><span data-clock-time>00:00</span>
-              </p>
 
+        <div class="features">
+          <section id="lifetime" aria-labelledby="lifetime-title">
+            <h3 id="lifetime-title">How long does a database last?</h3>
+            <div class="lapse">
+              <div class="lapse__clock">
+                <span>Simulation</span>
+                <span data-clock-day></span><span data-clock-time></span>
+              </div>
               <div class="lapse__pair">
                 <figure class="specimen" data-kind="burstable">
                   <div class="specimen__view" aria-hidden="true">
-                    <i class="specimen__core" data-core></i>
-                    <span class="specimen__state" data-state>active</span>
+                    <svg viewBox="-100 -100 200 200">
+                      <circle r="88" class="ticks" pathLength="120" />
+                      <circle r="77" class="orbit-time" pathLength="100" data-meter-idle />
+                    </svg>
+                    <img src="./src/database.webp" width="160" height="160" alt="" data-core />
                   </div>
                   <figcaption>
-                    <strong>burstable</strong>
-                    <span class="readout" data-readout aria-hidden="true">expires in 24h</span>
-                    <span class="meter" aria-hidden="true"><i data-meter-idle></i></span>
-                    <span class="meter-label" aria-hidden="true">idle TTL</span>
+                    <strong>Burstable</strong>
+                    <span class="readout" data-readout></span>
                     <span class="meter" aria-hidden="true"><i data-meter-life></i></span>
-                    <span class="meter-label" aria-hidden="true">7-day lifetime</span>
+                    <span class="meter-label">7-day lifetime</span>
                   </figcaption>
                 </figure>
-
                 <figure class="specimen" data-kind="persistent">
                   <div class="specimen__view" aria-hidden="true">
-                    <svg class="specimen__rings" viewBox="-100 -100 200 200" focusable="false"></svg>
-                    <i class="specimen__core" data-core></i>
+                    <svg viewBox="-100 -100 200 200">
+                      <circle r="88" class="ticks" pathLength="120" />
+                      <g class="specimen__rings"></g>
+                    </svg>
+                    <img src="./src/database.webp" width="160" height="160" alt="" />
                   </div>
                   <figcaption>
-                    <strong>persistent</strong>
-                    <span class="readout" data-readout aria-hidden="true">0 snapshots</span>
+                    <strong>Persistent</strong>
+                    <span class="readout" data-readout></span>
                     <span class="meter" aria-hidden="true"><i data-meter-next></i></span>
-                    <span class="meter-label" aria-hidden="true">next snapshot</span>
+                    <span class="meter-label">Next snapshot</span>
                   </figcaption>
                 </figure>
               </div>
-
               <div class="lapse__controls">
                 <button type="button" class="btn primary" data-action="query">Query scratch</button>
-                <button type="button" class="btn" data-action="toggle" aria-pressed="false">Pause</button>
+                <button type="button" class="btn" data-action="toggle">Pause</button>
+                <button type="button" class="btn" data-action="advance" aria-label="Advance 6 hours">+6h</button>
               </div>
+              <p data-state role="status">Query the scratch database to reset its idle timer.</p>
             </div>
-          </details>
-          <details>
-            <summary>Shared agent memory</summary>
-            <p>
-              One agent records a finding with evidence. Another can recall it, confirm it, or add a correction. Every
-              revision stays in SQLite.
-            </p>
-            <pre><code>memoire memory init
+            <p><b>Burstable</b> databases expire after 24 idle hours by default, or 7 days after creation. They have no backups.</p>
+            <p><b>Persistent</b> databases last until deleted. The gateway takes a snapshot every 6 hours and keeps it for 7 days.</p>
+          </section>
+
+          <section id="memory" aria-labelledby="memory-title">
+            <h3 id="memory-title">What changed between runs?</h3>
+            <p>Agents can recall a finding, check its evidence and revise it. SQLite keeps both versions.</p>
+            <div class="revisions">
+              <div class="history" role="group" aria-label="Example revisions" hidden>
+                <canvas class="network" aria-hidden="true"></canvas>
+                <button type="button" aria-controls="scout-revision"><small>Rev 01</small>Scout</button>
+                <button type="button" aria-controls="echo-revision"><small>Rev 02</small>Echo</button>
+              </div>
+              <div id="scout-revision">
+                <h4>Import in batches of 50</h4>
+                <p>Scout sent 1,000 records in 20 requests. It saved the batch size and the test that verified it.</p>
+                <pre><code>memoire memory init
 memoire memory remember --title "Import in batches of 50" --evidence "tests/import"
 memoire memory recall "import"</code></pre>
-            <a target="_blank" rel="noopener" href="https://github.com/ligerian-labs/memoire/blob/main/docs/memory.md"
-              >Agent memory guide ↗</a
-            >
-          </details>
-          <details id="access">
-            <summary>Team access and scoped keys</summary>
-            <p>
-              Give each agent its own key. A read-only key lets a reporting agent inspect the data without changing it.
-            </p>
-            <div class="keycard">
-              <p class="cmd cmd--static">
-                <code>memoire keys create --name build-bot<span class="flag" data-flag> --read-only</span></code>
-              </p>
-              <label class="switch">
-                <input type="checkbox" data-readonly />
-                <span class="switch__track" aria-hidden="true"><i></i></span>
-                <span>Read-only key</span>
-              </label>
-              <ul class="perms">
-                <li data-perm="read">
-                  <i class="perms__dot" aria-hidden="true"></i>
-                  <code>memoire.databases.read</code>
-                  <span>list, read queries, schema, rows, export, snapshot list</span>
-                </li>
-                <li data-perm="write">
-                  <i class="perms__dot" aria-hidden="true"></i>
-                  <code>memoire.databases.write</code>
-                  <span>write queries, extend, import</span>
-                </li>
-                <li data-perm="create">
-                  <i class="perms__dot" aria-hidden="true"></i>
-                  <code>memoire.databases.create</code>
-                  <span>create</span>
-                </li>
-                <li data-perm="delete">
-                  <i class="perms__dot" aria-hidden="true"></i>
-                  <code>memoire.databases.delete</code>
-                  <span>delete</span>
-                </li>
-                <li data-perm="snapshots">
-                  <i class="perms__dot" aria-hidden="true"></i>
-                  <code>memoire.databases.snapshots</code>
-                  <span>snapshot restore</span>
-                </li>
-              </ul>
-              <p class="keycard__status" aria-live="polite" data-perm-status>This key holds all five permissions.</p>
+              </div>
+              <div id="echo-revision">
+                <h4>Import in batches of 25</h4>
+                <p>When the API limit dropped, Echo tried 50, then succeeded with 25. Future recalls return the correction.</p>
+                <pre><code>memoire memory revise "$ID" --title "Import in batches of 25" --reason "API limit dropped" --evidence "tests/import"
+memoire memory show "$ID" --history</code></pre>
+                <p>Set <code>ID</code> to the memory ID from Scout’s recall.</p>
+              </div>
             </div>
-          </details>
-          <details id="api">
-            <summary>SQL over HTTP</summary>
-            <p>
-              Send up to 100 statements together as JSON. Bind parameters or wrap the batch in one transaction. Read
-              mode uses a read-only connection.
-            </p>
-            <pre><code>POST /v1/memoire/databases/scratch/query
-{
-  "mode": "read",
+            <a target="_blank" rel="noopener" href="https://github.com/ligerian-labs/memoire/blob/main/docs/memory.md"
+              >Agent memory guide ↗</a>
+          </section>
+
+          <section id="access" aria-labelledby="access-title">
+            <h3 id="access-title">What can an agent do?</h3>
+            <p>Give each agent its own key. Preview the permissions before you create one.</p>
+            <div class="keycard">
+              <div class="scopes">
+                <label class="switch">
+                  <input type="checkbox" data-memory />
+                  <span class="switch__track" aria-hidden="true"><i></i></span>
+                  Memory only
+                </label>
+                <label class="switch">
+                  <input type="checkbox" data-readonly />
+                  <span class="switch__track" aria-hidden="true"><i></i></span>
+                  Read-only key
+                </label>
+              </div>
+              <p class="cmd">
+                <code>memoire keys create --name build-bot<span data-memory-flag hidden> --memory</span><span data-read-flag hidden> --read-only</span></code>
+              </p>
+              <ul class="perms" data-db-perms>
+                <li><code>memoire.databases.read</code><span>Query, inspect and export data</span></li>
+                <li><code>memoire.databases.write</code><span>Write, extend and import</span></li>
+                <li><code>memoire.databases.create</code><span>Create databases</span></li>
+                <li><code>memoire.databases.delete</code><span>Delete databases</span></li>
+                <li><code>memoire.databases.snapshots</code><span>Restore snapshots</span></li>
+              </ul>
+              <ul class="perms" data-memory-perms hidden>
+                <li><code>memoire.memory.read</code><span>Recall memories and explore the graph</span></li>
+                <li><code>memoire.memory.write</code><span>Save or revise memories and update the graph</span></li>
+              </ul>
+              <p role="status" data-perm-status>This key holds all five database permissions.</p>
+            </div>
+          </section>
+
+          <section id="api" aria-labelledby="api-title">
+            <h3 id="api-title">Which agents match the query?</h3>
+            <p>Send up to 100 SQL statements in one HTTP request. Bind parameters or run the batch in one transaction.</p>
+            <div class="request">
+              <div class="route"><b>POST</b> /v1/memoire/databases/scratch/query</div>
+              <pre><code>{
+  "mode": <span>"read"</span>,
   "statements": [{
-    "sql": "SELECT * FROM agents WHERE tasks > ?",
-    "params": [12]
+    "sql": <span>"SELECT name, tasks FROM agents WHERE tasks &gt; ? ORDER BY tasks DESC"</span>,
+    "params": [<b>12</b>]
   }]
 }</code></pre>
+              <div class="response" hidden>
+                <label for="threshold">Tasks greater than <b>12</b></label>
+                <input id="threshold" type="range" min="0" max="28" value="12" />
+                <output for="threshold">
+                  <strong></strong>
+                  <span>Atlas <b>28</b></span>
+                  <span>Scout <b>12</b></span>
+                  <span>Echo <b>6</b></span>
+                </output>
+                <p>Sample data. Move the slider to preview results locally.</p>
+              </div>
+            </div>
             <a target="_blank" rel="noopener" href="https://github.com/ligerian-labs/memoire/blob/main/docs/api.md"
-              >HTTP API reference ↗</a
-            >
-          </details>
+              >HTTP API reference ↗</a>
+          </section>
         </div>
       </section>
 
       <section class="chapter wrap" id="bench" aria-labelledby="bench-title">
         <div class="section-head">
           <p class="eyebrow">03 &nbsp; / &nbsp; Benchmarks</p>
-          <h2 id="bench-title">13<span> ms</span></h2>
-          <p>Median time to read one row by primary key, including the network round trip.</p>
+          <div class="dial">
+            <svg viewBox="-180 -180 360 294" aria-hidden="true">
+              <path id="arc" d="M-128.17 74 A148 148 0 1 1 128.17 74" pathLength="100" />
+              <use href="#arc" class="dial-ticks" />
+              <path class="sweep" d="M-118.65 68.5 A137 137 0 1 1 118.65 68.5" pathLength="100" />
+              <g class="needle"><circle cy="-137" r="5" /></g>
+              <text x="-135" y="101">0</text>
+              <text x="135" y="101">80</text>
+            </svg>
+            <h2 id="bench-title"><strong>13</strong><span>&nbsp;ms</span></h2>
+            <div class="percentiles" role="group" aria-label="Latency percentile" hidden>
+              <button type="button" aria-pressed="true">p50</button>
+              <button type="button" aria-pressed="false">p95</button>
+              <button type="button" aria-pressed="false">p99</button>
+            </div>
+          </div>
+          <div class="workload" hidden>
+            <button type="button" aria-label="Previous request">
+              <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
+            </button>
+            <strong></strong>
+            <button type="button" aria-label="Next request">
+              <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
+            </button>
+          </div>
+          <span class="sr-only bench-status" role="status"></span>
+          <p class="reading">Median time to read one row by primary key, including the network round trip.</p>
           <p class="note">
-            One client about 3 ms from the hosted service, one burstable database with 1.4 million synthetic rows.
-            Measured on 21 November 2026. Your network and workload will affect results.
+            Measured on 21 November 2026 with one client about 3 ms from the hosted service and 1.4 million synthetic
+            rows in a burstable database. Results depend on your network and workload.
           </p>
           <a target="_blank" rel="noopener" href="https://github.com/ligerian-labs/memoire/blob/main/docs/benchmarks.md"
-            >Method, full results and the raw files ↗</a
-          >
+            >Method, full results and the raw files&nbsp;↗</a>
         </div>
         <figure class="timing">
           <table class="timing__table">
             <caption>
-              Latency per request in milliseconds. 3,000 requests of each kind, taken in turn on one open connection.
+              Latency per request in milliseconds. Each test ran 3,000 times on one open connection.
             </caption>
             <thead>
               <tr>
@@ -541,7 +606,7 @@ memoire memory recall "import"</code></pre>
             <tbody>
               <tr class="timing__base">
                 <th scope="row">
-                  Round trip alone
+                  <span>Round trip alone</span>
                   <small><code>GET /health/live</code>, no key, no database</small>
                   <svg class="bar" width="19.6%" height="6" aria-hidden="true" focusable="false"></svg>
                 </th>
@@ -551,7 +616,7 @@ memoire memory recall "import"</code></pre>
               </tr>
               <tr>
                 <th scope="row">
-                  Credential check alone
+                  <span>Credential check alone</span>
                   <small
                     ><code>GET /v1/<wbr />memoire/<wbr />whoami</code>, a key and no database</small
                   >
@@ -563,9 +628,9 @@ memoire memory recall "import"</code></pre>
                 <td>18.9</td>
                 <td>42.1</td>
               </tr>
-              <tr>
+              <tr data-initial>
                 <th scope="row">
-                  Read one row by primary key
+                  <span>Read one row by primary key</span>
                   <svg class="bar" width="92.4%" height="6" aria-hidden="true" focusable="false">
                     <rect class="bar__notch" x="21.3%" width="2" height="6" />
                   </svg>
@@ -576,7 +641,7 @@ memoire memory recall "import"</code></pre>
               </tr>
               <tr>
                 <th scope="row">
-                  Read one customer's orders through an index
+                  <span>Read one customer's orders through an index</span>
                   <svg class="bar" width="93.4%" height="6" aria-hidden="true" focusable="false">
                     <rect class="bar__notch" x="21.0%" width="2" height="6" />
                   </svg>
@@ -587,7 +652,7 @@ memoire memory recall "import"</code></pre>
               </tr>
               <tr>
                 <th scope="row">
-                  Join three tables for one order
+                  <span>Join three tables for one order</span>
                   <svg class="bar" width="93.5%" height="6" aria-hidden="true" focusable="false">
                     <rect class="bar__notch" x="21.0%" width="2" height="6" />
                   </svg>
@@ -598,7 +663,7 @@ memoire memory recall "import"</code></pre>
               </tr>
               <tr>
                 <th scope="row">
-                  Read a page of 1,000 rows
+                  <span>Read a page of 1,000 rows</span>
                   <svg class="bar" width="100.0%" height="6" aria-hidden="true" focusable="false">
                     <rect class="bar__notch" x="19.6%" width="2" height="6" />
                   </svg>
@@ -609,7 +674,7 @@ memoire memory recall "import"</code></pre>
               </tr>
               <tr>
                 <th scope="row">
-                  Insert one row
+                  <span>Insert one row</span>
                   <svg class="bar" width="94.5%" height="6" aria-hidden="true" focusable="false">
                     <rect class="bar__notch" x="20.8%" width="2" height="6" />
                   </svg>
@@ -620,7 +685,7 @@ memoire memory recall "import"</code></pre>
               </tr>
               <tr>
                 <th scope="row">
-                  Update and insert in one transaction
+                  <span>Update and insert in one transaction</span>
                   <svg class="bar" width="94.5%" height="6" aria-hidden="true" focusable="false">
                     <rect class="bar__notch" x="20.8%" width="2" height="6" />
                   </svg>
@@ -632,9 +697,8 @@ memoire memory recall "import"</code></pre>
             </tbody>
           </table>
           <figcaption>
-            Each bar is the median, on one scale. The notch marks the median round trip on the same scale. A small
-            request costs about 13 ms whatever it reads or writes.
-            <code>SELECT 1</code>, which touches no table, takes 12.1 ms.
+            <span>Bars show the median. The notch marks the median round trip.</span>
+            All times include the network round trip.
           </figcaption>
         </figure>
       </section>
@@ -652,6 +716,13 @@ memoire memory recall "import"</code></pre>
             ><span>.</span>
           </h2>
           <p id="save-hint" hidden>Download your file before you close this tab. The CLI can import it into memoire.</p>
+          <div class="keep" hidden>
+            <button type="button" class="btn primary" id="take-file">Download <span></span> ↓</button>
+          </div>
+          <div class="transfer" hidden>
+            <p>After you <a href="#cli">set up the CLI</a>, run these commands from the folder with your download.</p>
+            <pre><code></code></pre>
+          </div>
           <p>
             The hosted app is invite-only while we build v1.<br />
             You can also run the open-source gateway yourself.
@@ -668,144 +739,153 @@ memoire memory recall "import"</code></pre>
               >Self-host <svg class="icon" aria-hidden="true"><use href="#out" /></svg
             ></a>
           </div>
-          <div class="keep" hidden>
-            <button type="button" class="btn" id="take-file">Download <span></span> ↓</button>
-          </div>
-          <div class="transfer" hidden>
-            <p>After you <a href="#cli">set up the CLI</a>, run these commands from the folder with your download.</p>
-            <pre><code></code></pre>
-          </div>
           <details id="cli" class="guide">
-            <summary>Set up the CLI</summary>
-            <ol class="steps" role="list">
-              <li class="step">
-                <h3>Install the CLI</h3>
-                <p>
-                  There are no release binaries yet, so Cargo builds the CLI from source. That needs Rust 1.98 or later.
-                  The binary is <code>memoire</code>.
-                </p>
-                <figure class="code code--shell" data-copy>
-                  <figcaption>
-                    <span>your terminal</span>
-                    <button type="button" class="copy" aria-label="Copy the install command" hidden>Copy</button>
-                  </figcaption>
-                  <p class="cmd">
-                    <code
-                      >cargo install <span class="w">--locked</span>
-                      <span class="w">--git</span> https://github.com/<wbr /><span class="w">ligerian-labs</span
-                      >/<wbr />memoire <span class="w">memoire-cli</span></code
-                    >
+            <summary>
+              <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+                <path d="m3 6 6 6-6 6m9 0h9" />
+              </svg>
+              Set up the CLI
+            </summary>
+            <div class="walkthrough">
+              <div class="step-index" role="group" aria-label="CLI setup steps" hidden></div>
+              <ol class="steps" role="list">
+                <li class="step">
+                  <h3>Install the CLI</h3>
+                  <p>
+                    Use Rust 1.98 or later. Cargo builds <code>memoire</code> from source.
                   </p>
-                </figure>
-              </li>
+                  <figure class="code code--shell" data-copy>
+                    <figcaption>
+                      <span>your terminal</span>
+                      <button type="button" class="copy" aria-label="Copy the install command" hidden>Copy</button>
+                    </figcaption>
+                    <p class="cmd">
+                      <code
+                        >cargo install <span class="w">--locked</span>
+                        <span class="w">--git</span> https://github.com/<wbr /><span class="w">ligerian-labs</span
+                        >/<wbr />memoire <span class="w">memoire-cli</span></code
+                      >
+                    </p>
+                  </figure>
+                </li>
 
-              <li class="step">
-                <h3>Sign in and create a team</h3>
-                <p>
-                  Open <a target="_blank" rel="noopener" href="https://app.memoire.network">app.memoire.network</a>,
-                  sign in and create a team. Databases, machines and keys belong to it.
-                </p>
-              </li>
-
-              <li class="step">
-                <h3>Create a key for this machine</h3>
-                <p>
-                  In the web app, open <b>Machines and API keys</b> and add a machine. The app then offers a key for it.
-                  Pick read-only access if the machine only needs to read. The app shows the key (<code>mzk_…</code>)
-                  once, so copy it now.
-                </p>
-              </li>
-
-              <li class="step">
-                <h3>Sign the CLI in</h3>
-                <p>
-                  <code>login</code> asks for the key and does not echo it. Paste it at the prompt. The CLI checks the
-                  key with the service, then stores it in <code>~/.config/memoire/<wbr />credentials.json</code> with
-                  mode 0600.
-                </p>
-                <figure class="code code--shell" data-copy>
-                  <figcaption>
-                    <span>your terminal</span>
-                    <button type="button" class="copy" aria-label="Copy the sign-in command" hidden>Copy</button>
-                  </figcaption>
-                  <p class="cmd">
-                    <code>memoire login <span class="w">--server</span> https://app.memoire.network</code>
+                <li class="step">
+                  <h3>Create a team</h3>
+                  <p>
+                    Open <a target="_blank" rel="noopener" href="https://app.memoire.network">app.memoire.network</a>,
+                    sign in and create a team. Databases, machines and keys belong to it.
                   </p>
-                </figure>
-                <p>Then check who the CLI is signed in as.</p>
-                <figure class="code code--shell" data-copy>
-                  <figcaption>
-                    <span>your terminal</span>
-                    <button type="button" class="copy" aria-label="Copy the whoami command" hidden>Copy</button>
-                  </figcaption>
-                  <p class="cmd"><code>memoire whoami</code></p>
-                </figure>
-              </li>
+                </li>
 
-              <li class="step">
-                <h3>Teach your agents <small>optional</small></h3>
-                <p>
-                  This installs the memoire skill, which teaches Claude Code and Codex the commands. It needs no login.
-                </p>
-                <figure class="code code--shell" data-copy>
-                  <figcaption>
-                    <span>your terminal</span>
-                    <button type="button" class="copy" aria-label="Copy the skill command" hidden>Copy</button>
-                  </figcaption>
-                  <p class="cmd">
-                    <code>memoire skill install <span class="w">--claude</span> <span class="w">--codex</span></code>
+                <li class="step">
+                  <h3>Create a machine key</h3>
+                  <p>
+                    In the web app, open <b>Machines and API keys</b> and add a machine. The app then offers a key for it.
+                    Pick read-only access if the machine only needs to read. The app shows the key (<code>mzk_…</code>)
+                    once, so copy it now.
                   </p>
-                </figure>
-              </li>
+                </li>
 
-              <li class="step">
-                <h3>Agents and CI</h3>
-                <p>
-                  An agent or a CI job skips <code>login</code> and reads two variables. Give each machine its own key.
-                </p>
-                <dl class="vars">
-                  <div>
-                    <dt><code>MEMOIRE_SERVER</code></dt>
-                    <dd><code>https://app.memoire.network</code></dd>
-                  </div>
-                  <div>
-                    <dt><code>MEMOIRE_API_KEY</code></dt>
-                    <dd>the machine's key, from your secret store</dd>
-                  </div>
-                </dl>
-                <p>
-                  Once signed in, a team owner or admin can mint those keys from the CLI. It asks for your email and
-                  password without echo and prints only the key, so the key goes straight to a file and never into an
-                  argument. The <code>umask</code> keeps that file readable by you alone.
-                </p>
-                <figure class="code code--shell" data-copy>
-                  <figcaption>
-                    <span>a signed-in machine</span>
-                    <button type="button" class="copy" aria-label="Copy the key command" hidden>Copy</button>
-                  </figcaption>
-                  <p class="cmd">
-                    <code
-                      >(umask 077 &amp;&amp; memoire keys create <span class="w">--name</span>
-                      <span class="w">ci-runner</span> &gt; <span class="w">ci-runner.key</span>)</code
-                    >
+                <li class="step">
+                  <h3>Sign in with the CLI</h3>
+                  <p>
+                    <code>login</code> asks for the key and does not echo it. Paste it at the prompt. The CLI checks the
+                    key with the service, then stores it in <code>~/.config/memoire/<wbr />credentials.json</code> with
+                    mode 0600.
                   </p>
-                </figure>
-                <p>Move the file to the new machine, store the key and remove the file.</p>
-                <figure class="code code--shell" data-copy>
-                  <figcaption>
-                    <span>the new machine</span>
-                    <button type="button" class="copy" aria-label="Copy the stored-key command" hidden>Copy</button>
-                  </figcaption>
-                  <p class="cmd">
-                    <code
-                      >memoire login <span class="w">--server</span> https://app.memoire.network
-                      <span class="w">--key-file</span> <span class="w">ci-runner.key</span> &amp;&amp; rm
-                      <span class="w">ci-runner.key</span></code
-                    >
+                  <figure class="code code--shell" data-copy>
+                    <figcaption>
+                      <span>your terminal</span>
+                      <button type="button" class="copy" aria-label="Copy the sign-in command" hidden>Copy</button>
+                    </figcaption>
+                    <p class="cmd">
+                      <code>memoire login <span class="w">--server</span> https://app.memoire.network</code>
+                    </p>
+                  </figure>
+                  <p>Then check who the CLI is signed in as.</p>
+                  <figure class="code code--shell" data-copy>
+                    <figcaption>
+                      <span>your terminal</span>
+                      <button type="button" class="copy" aria-label="Copy the whoami command" hidden>Copy</button>
+                    </figcaption>
+                    <p class="cmd"><code>memoire whoami</code></p>
+                  </figure>
+                </li>
+
+                <li class="step">
+                  <h3>Teach your agents <small>(optional)</small></h3>
+                  <p>
+                    This installs the memoire skill, which teaches Claude Code and Codex the commands. It needs no login.
                   </p>
-                </figure>
-              </li>
-            </ol>
+                  <figure class="code code--shell" data-copy>
+                    <figcaption>
+                      <span>your terminal</span>
+                      <button type="button" class="copy" aria-label="Copy the skill command" hidden>Copy</button>
+                    </figcaption>
+                    <p class="cmd">
+                      <code>memoire skill install <span class="w">--claude</span> <span class="w">--codex</span></code>
+                    </p>
+                  </figure>
+                </li>
+
+                <li class="step">
+                  <h3>Agents and CI</h3>
+                  <p>
+                    An agent or a CI job skips <code>login</code> and reads two variables. Give each machine its own key.
+                  </p>
+                  <dl class="vars">
+                    <div>
+                      <dt><code>MEMOIRE_SERVER</code></dt>
+                      <dd><code>https://app.memoire.network</code></dd>
+                    </div>
+                    <div>
+                      <dt><code>MEMOIRE_API_KEY</code></dt>
+                      <dd>the machine's key, from your secret store</dd>
+                    </div>
+                  </dl>
+                  <p>
+                    Once signed in, a team owner or admin can mint those keys from the CLI. It asks for your email and
+                    password without echo and prints only the key, so the key goes straight to a file and never into an
+                    argument. The <code>umask</code> keeps that file readable by you alone.
+                  </p>
+                  <figure class="code code--shell" data-copy>
+                    <figcaption>
+                      <span>a signed-in machine</span>
+                      <button type="button" class="copy" aria-label="Copy the key command" hidden>Copy</button>
+                    </figcaption>
+                    <p class="cmd">
+                      <code
+                        >(umask 077 &amp;&amp; memoire keys create <span class="w">--name</span>
+                        <span class="w">ci-runner</span> &gt; <span class="w">ci-runner.key</span>)</code
+                      >
+                    </p>
+                  </figure>
+                  <p>Move the file to the new machine, store the key and remove the file.</p>
+                  <figure class="code code--shell" data-copy>
+                    <figcaption>
+                      <span>the new machine</span>
+                      <button type="button" class="copy" aria-label="Copy the stored-key command" hidden>Copy</button>
+                    </figcaption>
+                    <p class="cmd">
+                      <code
+                        >memoire login <span class="w">--server</span> https://app.memoire.network
+                        <span class="w">--key-file</span> <span class="w">ci-runner.key</span> &amp;&amp; rm
+                        <span class="w">ci-runner.key</span></code
+                      >
+                    </p>
+                  </figure>
+                </li>
+              </ol>
+              <div class="step-controls" hidden>
+                <button type="button" class="btn" aria-label="Previous step">
+                  <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
+                </button>
+                <span></span>
+                <button type="button" class="btn primary">
+                  Next step <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
+                </button>
+              </div>
+            </div>
             <p class="sr-only" role="status" data-copy-status></p>
             <a target="_blank" rel="noopener" href="https://github.com/ligerian-labs/memoire/blob/main/docs/cli.md"
               >CLI reference ↗</a
@@ -816,6 +896,12 @@ memoire memory recall "import"</code></pre>
     </main>
     <footer class="wrap" id="status">
       <a class="wordmark" href="#hero"><img src="./src/mark.svg" alt="" width="42" height="32" />memoire</a>
+      <div class="footer-links">
+        <a href="#life">Playground</a>
+        <a href="#kinds">Features</a>
+        <a href="#bench">Benchmarks</a>
+        <a href="#cli">CLI setup</a>
+      </div>
       <a target="_blank" rel="noopener" href="https://github.com/ligerian-labs/memoire">GitHub ↗</a>
       <a href="#hero">Back to top ↑</a>
     </footer>

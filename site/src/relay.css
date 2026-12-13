@@ -383,10 +383,15 @@
   min-height: 44px;
 }
 .start:has(.keep:not([hidden])) .actions {
-  margin-bottom: 16px;
+  margin-top: 20px;
+}
+.start:has(.keep:not([hidden])) .actions .primary {
+  background: #ffffff0d;
+  border-color: #ffffff47;
+  color: white;
 }
 .keep {
-  margin: 0 auto 34px;
+  margin: 22px auto 30px;
 }
 #take-file {
   gap: 0.38em;

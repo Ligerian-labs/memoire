@@ -67,6 +67,34 @@ it into an empty memoire database. To check the transfer, change a value in
 the playground, import the file into a fresh test database, then use
 `memoire query` to read the changed value.
 
+## Features, benchmarks and setup
+
+The four feature examples use illustrative data, separate from the
+playground. They never create a key, send a request or edit a visitor’s
+database.
+
+- **Database lifetimes** compares a scratch database with a persistent
+  one. **Query scratch** resets the idle timer up to the seven-day cap.
+  **+6h** pauses playback and advances one snapshot interval. Reduced
+  motion starts in manual mode. Once scratch expires, **New scratch**
+  replaces it without interrupting the persistent database’s snapshots.
+- **Shared memory** shows two revisions of one example finding. Select
+  Scout or Echo to see the advice, evidence and CLI commands.
+- **Scoped API keys** combines memory-only and read-only access. The
+  flags and permissions change together.
+- **SQL over HTTP** binds a minimum task count in the example JSON and
+  previews the rows above that threshold using the original sample data.
+
+In **Benchmarks**, select a row or use the arrows to change the request.
+The dial reads the selected table cell on a fixed 0–80 ms scale. The
+p50, p95 and p99 buttons also rescale the bars against the largest value
+in that column. The notch shows the same percentile for the round trip.
+
+**Set up the CLI** opens a six-step guide. Pick a step directly or move
+one step at a time. Both the import instructions and the footer link to
+`#cli`. Without JavaScript, the examples, benchmark table and complete
+ordered list of setup instructions remain available.
+
 ## Commands
 
 Node 22 or later and pnpm through Corepack.
@@ -86,8 +114,12 @@ node tests/poster.mjs      # regenerate the three WebP stills on the dev server
 `corepack pnpm exec playwright install chromium`. `pnpm shots` takes the URL
 of a running site as its first argument (default `http://127.0.0.1:4173/`,
 which is `pnpm preview`) and writes to `tests/out/`. The extra views use the
-same arguments. Run the poster script after editing the shader. It takes the
-URL of the Vite development server (default `http://127.0.0.1:5173/`).
+same arguments. If Chromium stalls before its first frames on a busy
+machine, try `corepack pnpm test --disable-gpu`. This passes the flag to
+Chromium, retaining the SwiftShader WebGL checks and the same tests.
+
+Run the poster script after editing the shader. It takes the URL of the
+Vite development server (default `http://127.0.0.1:5173/`).
 
 ## Serving
 
@@ -126,7 +158,8 @@ It binds loopback. Exposure beyond the host is the operator's choice.
 | `src/playground.ts`, `sqlite.worker.ts` | Local database, handoff, SQL queries and export |
 | `src/batches.ts`, `simulation.ts` | Simulated API, shared batch size, run history and playback |
 | `src/agents.ts`, `relay.ts`, `relay.css` | Particle models and visual feedback for database operations |
-| `src/kinds.ts`, `access.ts`, `start.ts` | Lifetime simulation, key permissions and CLI setup |
+| `src/features.ts`, `kinds.ts`, `access.ts` | Feature selection, request preview, lifetime simulation and key permissions |
+| `src/bench.ts`, `start.ts`, `chapters.css` | Latency comparisons, CLI guide and layout after the playground |
 | `src/fonts/` | Martian Mono. Geist comes from Fontsource. The build serves both locally. |
 | `public/` | `robots.txt`, `llms.txt` and third-party licenses |
 | `tests/` | Browser checks, screenshots and poster generation |
