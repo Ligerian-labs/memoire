@@ -1,0 +1,63 @@
+@if (fields().length > 4) {
+  <div class="turn">
+    <button
+      class="btn small ghost"
+      aria-label="Previous profiles"
+      [disabled]="!start()"
+      (click)="start.set(start() - 4)"
+    >
+      <app-icon name="back" />
+    </button>
+    {{ start() + 1 }}–{{ start() + cards().length }} / {{ fields().length }}
+    <button
+      class="btn small ghost"
+      aria-label="Next profiles"
+      [disabled]="start() + 4 >= fields().length"
+      (click)="start.set(start() + 4)"
+    >
+      <app-icon name="arrow" />
+    </button>
+  </div>
+}
+<div class="cards">
+  @for (card of cards(); track card.column) {
+    <button
+      type="button"
+      class="card"
+      [class.active]="lens().column() === card.column"
+      [attr.aria-label]="'Profile ' + card.name"
+      (click)="lens().column.set(card.column)"
+    >
+      <header>
+        <b>{{ card.name }}</b> <small>{{ card.distinct }} distinct</small>
+      </header>
+      @for (b of card.bars; track $index) {
+        <div
+          class="line"
+          [title]="
+            b.name +
+            ' · ' +
+            b.live +
+            ' matches' +
+            (pinned().size ? ' · ' + b.pinned + ' pinned' : '')
+          "
+        >
+          <span>{{ b.name }}</span>
+          <div class="bar">
+            <i [style.width.%]="(100 * b.now) / card.peak"></i>
+            @if (pinned().size) {
+              <i class="then" [style.width.%]="(100 * b.then) / card.peak"></i>
+            }
+          </div>
+          @if (pinned().size && live().size) {
+            <strong [class.negative]="b.delta < 0"
+              >{{ b.delta > 0 ? '+' : '' }}{{ b.delta }} pp</strong
+            >
+          } @else {
+            <strong>{{ b.live }}</strong>
+          }
+        </div>
+      }
+    </button>
+  }
+</div>

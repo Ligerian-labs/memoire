@@ -66,7 +66,9 @@ async function fill(field: Locator, value: string): Promise<void> {
 }
 
 async function runSql(page: Page, sql: string): Promise<void> {
-  await fill(page.getByLabel('SQL'), sql);
+  const editor = page.getByLabel('SQL', { exact: true });
+  await editor.press('ControlOrMeta+a');
+  await page.keyboard.insertText(sql);
   await page.getByRole('button', { name: /^Run/ }).click();
 }
 
@@ -133,7 +135,7 @@ test('register, create a team and databases, write, read, browse rows, restore a
     });
     await page.getByRole('button', { name: 'Try a melody' }).click();
     const draft = page.getByLabel('SQL', { exact: true });
-    await expect(draft).toHaveValue(/WITH melody/);
+    await expect(draft).toContainText(/WITH melody/);
     expect(requests).toBe(0);
     await page.getByRole('button', { name: /^Run/ }).click();
     await page.getByRole('button', { name: 'Explore rows' }).click();
@@ -150,7 +152,7 @@ test('register, create a team and databases, write, read, browse rows, restore a
     await expect(explorer.getByRole('slider')).toHaveValue('2');
     await expect(explorer.locator('dd').last()).toHaveText('G');
     await page.keyboard.press('Escape');
-    await expect(draft).toHaveValue(/WITH melody/);
+    await expect(draft).toContainText(/WITH melody/);
     expect(requests).toBe(1);
   });
 
@@ -204,13 +206,13 @@ INSERT INTO notes (body, score) SELECT 'note ' || i, i * 0.5 FROM n;`,
     await expect(grid.locator('tbody tr')).toContainText('hello');
     await expect(grid.locator('tbody tr')).toContainText('blob 2 B');
     await expect(grid.locator('tbody tr')).toContainText('9007199254740993');
-    const draft = await page.getByLabel('SQL', { exact: true }).inputValue();
+    const draft = await page.getByLabel('SQL', { exact: true }).innerText();
     await page.getByRole('button', { name: 'Explore row 1', exact: true }).click();
     const inspector = page.getByRole('dialog', { name: 'Explore rows' });
     await expect(inspector).toContainText('9007199254740993');
     await expect(inspector).toContainText('AAE=');
     await page.keyboard.press('Escape');
-    await expect(page.getByLabel('SQL', { exact: true })).toHaveValue(draft);
+    await expect(page.getByLabel('SQL', { exact: true })).toHaveText(draft);
     await fill(page.getByRole('textbox', { name: /Parameters/ }), '');
     await runSql(page, `SELECT body, score FROM notes ORDER BY id LIMIT 5`);
     await expect(page.getByTestId('results').locator('tbody tr')).toHaveCount(5);

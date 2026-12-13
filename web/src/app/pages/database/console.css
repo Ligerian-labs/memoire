@@ -47,25 +47,8 @@
 .spacer {
   flex: 1;
 }
-.editor {
-  display: block;
-  width: 100%;
-  min-height: 144px;
-  padding: 16px;
-  border: 0;
-  border-radius: 0;
-  background: var(--sunken);
-  color: #ddf5ce;
-  font-family: var(--mono);
-  font-size: 12px;
-  line-height: 1.7;
-  tab-size: 2;
-}
-.editor:focus {
-  box-shadow: inset 3px 0 var(--focus);
-  background: var(--sunken);
-}
 .params {
+  grid-template-columns: minmax(0, 1fr) minmax(100px, 18%);
   display: grid;
   gap: 4px;
   padding: 8px 12px;
@@ -186,11 +169,6 @@
     gap: 6px;
     padding: 6px 8px;
   }
-  .editor {
-    font-size: 13px;
-    min-height: 110px;
-    padding: 12px;
-  }
   .examples {
     padding-inline: 8px;
     gap: 6px;
@@ -201,5 +179,82 @@
   .bar .faint,
   .write-note {
     font-size: 11.5px;
+  }
+}
+.sheets,
+.strip,
+.sheet,
+.entry {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.strip {
+  gap: 4px;
+  overflow: auto;
+}
+.sheet {
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  flex: none;
+}
+.sheet button,
+.entry button:first-child {
+  background: none;
+  border: none;
+  padding: 7px 9px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.sheet .title {
+  max-width: 180px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sheet.active {
+  border-color: #baff3955;
+  background: var(--accent-soft);
+}
+.sheet.active button,
+.sheet button:hover,
+.entry button:hover {
+  color: var(--accent);
+}
+.bar,
+.run {
+  gap: 4px 8px;
+  padding: 7px 10px;
+}
+.btn.small.ghost {
+  padding-inline: 7px;
+}
+.entry {
+  border-top: 1px solid var(--rule);
+}
+.entry button:first-child {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.entry code {
+  display: block;
+  color: var(--ink-3);
+  white-space: pre-wrap;
+  max-height: 6em;
+  overflow: auto;
+}
+@media (max-width: 600px) {
+  .params {
+    grid-template-columns: 1fr;
+  }
+  .bar,
+  .run {
+    gap: 4px;
+  }
+  .bar .btn.small {
+    font-size: 11px;
+    padding-inline: 5px;
   }
 }

@@ -29,12 +29,16 @@ export class RowExplorer {
   readonly game = inject(GameSettings);
   readonly columns = input.required<Column[]>();
   readonly rows = input.required<Value[][]>();
+  readonly numbers = input<number[]>();
+  numberAt(index: number) {
+    return this.numbers()?.[index] ?? index + this.offset() + 1;
+  }
   readonly offset = input.required<number>();
   readonly start = input.required<number>();
   readonly closed = output<void>();
   readonly index = linkedSignal(this.start);
   readonly last = computed(() => this.rows().length - 1);
-  readonly number = computed(() => this.index() + this.offset() + 1);
+  readonly number = computed(() => this.numberAt(this.index()));
   readonly playing = signal(false);
   readonly ranges = computed(() => numericRanges(this.rows()));
   readonly numeric = computed(() =>

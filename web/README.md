@@ -1,6 +1,6 @@
 # memoire web
 
-The debugger: an Angular 22 client for people to look at a team's databases.
+The Angular 22 SQL client and agent memory explorer for a team's databases.
 Sign in or register, create and switch teams, list databases (kind, state,
 expiry, size), create one, browse its tables page by page, run SQL in read or
 write mode, read its schema, restore a snapshot, and manage the team's
@@ -21,6 +21,62 @@ configuration already names `http://localhost:4200` as the application origin.
 Register an account: in development the gateway captures mail instead of
 sending it, and `GET /v1/notifications/dev/captures` lists the confirmation
 link.
+
+## Try the SQL studio
+
+1. Open a database and choose **Explore flows** in a blank read tab. The
+   example produces 240 synthetic rows without creating tables. Run it
+   with Ctrl/⌘ Enter. The same shortcut runs a selection when one is active.
+   **Suggest** uses the loaded schema. **Explain** requests the SQLite
+   query plan for one statement in read mode.
+2. Choose **Focus results**. In **Flow**, change the fields or follow a
+   ribbon to set several filters at once. The labels group the five most
+   frequent values and the rest when there are more than six distinct
+   values. Ribbon widths use the original counts so targets stay in place.
+   Select **disputed**, choose **Compare**, then clear filters and select
+   **confirmed**. Profiles show live shares in green, pinned shares in orange,
+   and changes in percentage points. The comparison highlights the largest
+   shift for a repeated value outside the filtered fields among the first
+   32 columns. This measures association.
+3. Click a value to include it or a filter icon to exclude values, search
+   text or drag across a numeric range. Numeric bars group adjacent distinct
+   values by rank. Shift-click headers to combine sorts. Explore retains
+   original row numbers, including after filtering and sorting.
+4. Choose columns for display and export. Search, profiles and Explore still
+   use all columns. CSV quotes fields, leaves NULL blank, uses base64 for blobs
+   and prefixes potential spreadsheet formulas in text with an apostrophe.
+   JSON preserves column metadata, duplicate names and tagged values.
+5. The console works on the returned rows. The table browser filters one
+   loaded page. **Query whole table** opens a parameterized draft with a
+   10,000-row limit. Inspect the SQL before running it. SQLite text casts,
+   binary order and ASCII case folding can differ from local display,
+   especially for blobs and Unicode. Gateway statement, binding, time and
+   response limits still apply. Stopping a read stops waiting in the browser.
+   SQLite can continue until its deadline.
+
+Each tab keeps its draft and last result during the database visit. New tabs
+start in read mode. **Library** lists the last 30 successful runs during the
+visit and can open a SQL file up to 1 MiB. **Save** persists only the SQL and
+title in browser local storage, scoped by user, team and database ID.
+Keep sensitive values in the separate parameters field. Anyone with access
+to the browser profile can read local storage.
+
+## Follow agent memory
+
+Open **Memory** in a database with an initialized store. Recall searches
+all scopes by default. Filter the first 100 matches by agent, or open
+**Activity** to scrub up to 250 recent events. Inspect a revision alongside
+the current record, evidence, confirmations and disputes. Select a connected
+memory, tag, entity, source or code node to recenter the map. The list
+view shows edge direction, origin, score and notes. The map can cross scopes.
+**Start path** pins one endpoint. Select another node and use **Find path**
+to ask the gateway for the shortest connection within eight hops.
+
+From a SQL result, click **Map** to bring the distinct matching memory IDs
+into the explorer in result order. Click an ID to begin there. The list
+comes from the SQL result and the graph and records load live. **Open in
+console** prepares a read draft for the selected node without executing it.
+The explorer never initializes or writes a store.
 
 ## Checks
 

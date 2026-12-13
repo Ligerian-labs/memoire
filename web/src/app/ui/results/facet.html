@@ -1,0 +1,125 @@
+<div class="top">
+  <select #col aria-label="Filter column" (change)="lens().column.set(+col.value)">
+    @for (c of fields(); track $index) {
+      <option [selected]="column() === $index" [value]="$index">{{ c.name }}</option>
+    }
+  </select>
+  <span>{{ buckets().length }} distinct</span>
+  <button type="button" class="btn small ghost" (click)="reset()">Reset field</button>
+  <button
+    type="button"
+    class="btn small ghost"
+    aria-label="Close filter"
+    (click)="lens().column.set(null)"
+  >
+    <app-icon name="close" />
+  </button>
+</div>
+<div class="facet-body">
+  <div class="controls">
+    <input
+      type="text"
+      #term
+      aria-label="Contains"
+      placeholder="Contains…"
+      [value]="filter().contains"
+      (input)="lens().setFilter({ ...filter(), contains: term.value })"
+    />
+    @if (ranges().length) {
+      <span>Drag across numeric values</span>
+      <div
+        class="bars"
+        (pointermove)="move($event)"
+        (pointerup)="finish()"
+        (pointercancel)="anchor.set(null)"
+      >
+        @for (b of ranges(); track $index; let i = $index) {
+          <button
+            type="button"
+            [class.over]="brushing(i)"
+            [title]="b.min + ' – ' + b.max + ' · ' + b.live + ' of ' + b.total"
+            [attr.aria-label]="'Range ' + b.min + ' to ' + b.max"
+            (pointerdown)="start($event, i)"
+            (click)="$event.detail === 0 && brush(i, i)"
+          >
+            <i [style.height.%]="(100 * b.total) / peak()"></i
+            ><i class="live" [style.height.%]="(100 * b.live) / peak()"></i>
+            @if (b.pinned) {
+              <i class="pinned" [style.height.%]="(100 * b.pinned) / peak()"></i>
+            }
+          </button>
+        }
+      </div>
+      <div class="range">
+        <input
+          #min
+          type="text"
+          aria-label="Minimum"
+          [placeholder]="ranges()[0].min"
+          [value]="bounds().min"
+          (input)="updateBound('min', min.value)"
+        />
+        to
+        <input
+          #max
+          type="text"
+          aria-label="Maximum"
+          [placeholder]="ranges().at(-1)!.max"
+          [value]="bounds().max"
+          (input)="updateBound('max', max.value)"
+        />
+      </div>
+      @if (invalid()) {
+        <span role="alert">Enter a valid range to update.</span>
+      }
+    }
+    <span>Include any value with + or exclude with −. Other columns must also match.</span>
+  </div>
+  <div class="values">
+    <input
+      #findValue
+      type="text"
+      aria-label="Find a value"
+      placeholder="Find a value…"
+      [value]="find()"
+      (input)="find.set(findValue.value)"
+    />
+    <div class="list">
+      @for (b of options().slice(0, limit()); track $index) {
+        @let v = label(b.value);
+        <div class="value">
+          <button
+            type="button"
+            [attr.aria-label]="'Include ' + v"
+            [attr.aria-pressed]="has(filter().include, b.value)"
+            (click)="lens().toggle(column(), b.value, 'include')"
+            [title]="v"
+          >
+            <app-icon name="plus" /><span class="text">{{ v }}</span>
+            @if (typeof b.value === 'string') {
+              <small>text</small>
+            }
+            @if (lens().pin()) {
+              <em>{{ b.pinned }}</em>
+            }
+            <strong>{{ b.live }}</strong> / {{ b.total }}
+          </button>
+          <button
+            class="exclude"
+            type="button"
+            [attr.aria-label]="'Exclude ' + v"
+            [attr.aria-pressed]="has(filter().exclude, b.value)"
+            (click)="lens().toggle(column(), b.value, 'exclude')"
+          >
+            −
+          </button>
+        </div>
+      } @empty {
+        <p>No values found.</p>
+      }
+      @if (options().length > limit()) {
+        <button class="btn small" (click)="limit.set(limit() + 100)">More values</button>
+      }
+    </div>
+  </div>
+</div>

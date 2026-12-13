@@ -1,3 +1,4 @@
+import { Icon } from '../../ui/icon';
 import { Component, OnDestroy, effect, inject, input, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
@@ -12,7 +13,7 @@ import { MEMORY_PREFIX } from './groups';
 
 @Component({
   selector: 'app-database',
-  imports: [FormsModule, RouterOutlet, RouterLink, RouterLinkActive, Modal, Drive],
+  imports: [FormsModule, RouterOutlet, RouterLink, RouterLinkActive, Modal, Drive, Icon],
   providers: [DatabaseContext],
   templateUrl: './database.html',
   styleUrl: './database.css',
@@ -23,6 +24,10 @@ export class DatabasePage implements OnDestroy {
   readonly ctx = inject(DatabaseContext);
   readonly name = input.required<string>();
   readonly now = signal(Date.now());
+  readonly search = signal('');
+  hidden(name: string) {
+    return !name.toLowerCase().includes(this.search().trim().toLowerCase());
+  }
   readonly details = signal(false);
   readonly tables = signal(false);
   readonly dialog = signal<'extend' | 'delete' | null>(null);
@@ -41,6 +46,7 @@ export class DatabasePage implements OnDestroy {
   constructor() {
     effect(() => {
       const name = this.name();
+      this.search.set('');
       this.details.set(false);
       this.tables.set(false);
       untracked(() => void this.ctx.open(name));

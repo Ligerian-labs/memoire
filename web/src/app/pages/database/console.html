@@ -1,125 +1,282 @@
-<div class="console" [attr.aria-busy]="running()" [class.writing]="ctx.mode() === 'write'">
-  <div class="bar">
-    <div class="segmented" role="group" aria-label="Mode">
-      <button type="button" [attr.aria-pressed]="ctx.mode() === 'read'" (click)="setMode('read')">
-        Read
+<div class="sheets">
+  <div class="strip" #strip>
+    @for (t of book().tabs(); track t) {
+      <div class="sheet" [class.active]="t === active()">
+        <button
+          type="button"
+          class="title"
+          [attr.aria-pressed]="t === active()"
+          (click)="book().active.set(t)"
+          [title]="t.title"
+        >
+          {{ t.title }} {{ t.running() ? '…' : '' }}
+        </button>
+        <button
+          type="button"
+          [disabled]="t.running()"
+          [attr.aria-label]="'Close ' + t.title"
+          (click)="close(t)"
+        >
+          <app-icon name="close" />
+        </button>
+      </div>
+    }
+  </div>
+  <button class="btn small ghost" aria-label="New query" title="New query" (click)="book().open()">
+    <app-icon name="plus" />
+  </button>
+  <span class="spacer"></span>
+  <button class="btn small ghost" (click)="library('Library')">
+    <app-icon name="history" />Library
+  </button>
+</div>
+@for (tab of [active()]; track tab) {
+  <div class="console" [attr.aria-busy]="tab.running()" [class.writing]="tab.mode() === 'write'">
+    <div class="bar">
+      <div class="segmented" role="group" aria-label="Mode">
+        <button
+          type="button"
+          [attr.aria-pressed]="tab.mode() === 'read'"
+          (click)="tab.mode.set('read')"
+          [disabled]="tab.running()"
+        >
+          Read
+        </button>
+        <button
+          type="button"
+          class="write"
+          [attr.aria-pressed]="tab.mode() === 'write'"
+          (click)="tab.mode.set('write')"
+          [disabled]="tab.running()"
+        >
+          Write
+        </button>
+      </div>
+      @if (tab.mode() === 'write') {
+        <span class="write-note">Statements can change data</span>
+      }
+      <span class="spacer"></span>
+      <button
+        class="btn small ghost"
+        (click)="editor.complete()"
+        title="Suggest tables, columns and keywords · Ctrl Space"
+      >
+        Suggest
       </button>
       <button
-        type="button"
-        class="write"
-        [attr.aria-pressed]="ctx.mode() === 'write'"
-        (click)="setMode('write')"
+        class="btn small ghost"
+        (click)="editor.find()"
+        title="Find and replace"
+        aria-label="Find and replace"
       >
-        Write
+        <app-icon name="search" />
+      </button>
+      <button class="btn small ghost" (click)="format()" [disabled]="!tab.sql()">Format</button>
+      <button
+        class="btn small ghost"
+        (click)="library('Save query')"
+        [disabled]="!tab.sql().trim()"
+      >
+        <app-icon name="save" />Save
+      </button>
+      <button
+        class="btn small ghost"
+        (click)="download()"
+        title="Download query"
+        aria-label="Download query"
+        [disabled]="!tab.sql()"
+      >
+        <app-icon name="download" />
       </button>
     </div>
-    @if (ctx.mode() === 'write') {
-      <span class="write-note">Statements can change data</span>
-    } @else {
-      <span class="faint">Read-only connection</span>
+    <app-editor
+      #editor
+      [initial]="tab.sql()"
+      [session]="tab.editor"
+      [schema]="ctx.schema()"
+      (changed)="tab.sql.set($event)"
+      (run)="run()"
+    />
+    @if (tab.mode() === 'read' && !tab.sql() && !tab.params) {
+      <div class="examples">
+        <span>Start with a query</span>
+        @if (ctx.memory()) {
+          <button class="btn small" (click)="editor.replace(recall)">
+            <app-icon name="graph" />Recent memories
+          </button>
+        }
+        @for (example of examples; track example.label) {
+          <button class="btn small" (click)="editor.replace(example.sql)">
+            {{ example.label }}
+          </button>
+        }
+      </div>
     }
-    <span class="spacer"></span>
-    <label class="check">
-      <input type="checkbox" name="transaction" [(ngModel)]="ctx.transaction" />
-      One transaction
-    </label>
-    <button
-      class="btn small ghost"
-      type="button"
-      (click)="showParams.set(!showParams())"
-      [attr.aria-expanded]="showParams()"
-    >
-      Parameters
-    </button>
-  </div>
-  <label class="sr-only" for="sql">SQL</label>
-  <textarea
-    #editor
-    id="sql"
-    class="editor"
-    name="sql"
-    rows="6"
-    spellcheck="false"
-    autocomplete="off"
-    placeholder="SELECT * FROM sqlite_master;"
-    [(ngModel)]="ctx.sql"
-    (keydown)="onKey($event)"
-  ></textarea>
-  @if (ctx.mode() === 'read' && !ctx.sql && !ctx.params) {
-    <div class="examples">
-      <span>Start with a query</span>
-      @for (example of examples; track example.label) {
-        <button type="button" class="btn small" (click)="ctx.sql = example.sql; editor.focus()">
-          {{ example.label }}
+    @if (tab.showParams) {
+      <div class="params">
+        <label class="field"
+          ><span>Parameters (JSON array or object, single statement)</span>
+          <input
+            type="text"
+            name="params"
+            class="mono"
+            spellcheck="false"
+            placeholder='[1, "hello"]  or  {"id": 1}'
+            [(ngModel)]="tab.params"
+          />
+        </label>
+        <label class="field"
+          ><span>Timeout (ms)</span
+          ><input type="number" min="1" max="30000" [(ngModel)]="tab.timeout"
+        /></label>
+      </div>
+    }
+    <div class="run">
+      @if (tab.read(); as read) {
+        <button class="btn" (click)="read.abort()">Stop waiting</button>
+      } @else {
+        <button
+          class="btn"
+          [class.primary]="tab.mode() === 'read'"
+          [class.write]="tab.mode() === 'write'"
+          type="button"
+          (click)="run()"
+          [disabled]="tab.running() || !tab.sql().trim()"
+        >
+          <app-icon name="play" />{{
+            tab.running() ? 'Running…' : tab.mode() === 'write' ? 'Run write' : 'Run'
+          }}{{ editor.selected() ? ' selection' : '' }} <kbd>Ctrl ↵</kbd>
         </button>
+      }
+      <button
+        type="button"
+        class="btn small ghost"
+        (click)="run(true)"
+        [disabled]="tab.running() || !tab.sql().trim()"
+        title="Explain query plan in read mode"
+      >
+        Explain
+      </button>
+      @if (tab.lastRun(); as run) {
+        <span class="faint"
+          >{{ run.results.length }} statement{{ run.results.length === 1 ? '' : 's' }} ·
+          {{ run.ms }} ms · {{ run.mode }}</span
+        >
+      }
+      <span class="spacer"></span>
+      <label class="check"
+        ><input type="checkbox" name="transaction" [(ngModel)]="tab.transaction" />One
+        transaction</label
+      >
+      <button
+        class="btn small ghost"
+        (click)="tab.showParams = !tab.showParams"
+        [attr.aria-expanded]="tab.showParams"
+      >
+        Parameters{{ tab.params ? ' •' : '' }}
+      </button>
+    </div>
+  </div>
+  @if (tab.error()) {
+    <div class="alert" role="alert" data-testid="console-error">
+      {{ tab.error() }}
+      @if (tab.failedSql(); as sql) {
+        <code class="failed">{{ sql }}</code>
       }
     </div>
   }
-  @if (showParams()) {
-    <label class="params">
-      <span>Parameters (JSON array or object, single statement)</span>
-      <input
-        type="text"
-        name="params"
-        class="mono"
-        spellcheck="false"
-        placeholder='[1, "hello"]  or  {"id": 1}'
-        [(ngModel)]="ctx.params"
-      />
-    </label>
-  }
-  <div class="run">
-    <button
-      class="btn"
-      [class.primary]="ctx.mode() === 'read'"
-      [class.write]="ctx.mode() === 'write'"
-      type="button"
-      (click)="run()"
-      [disabled]="running() || !ctx.sql.trim()"
-    >
-      <app-icon name="play" />
-      {{ running() ? 'Running…' : ctx.mode() === 'write' ? 'Run write' : 'Run' }} <kbd>Ctrl ↵</kbd>
-    </button>
-    @if (ctx.lastRun(); as run) {
-      <span class="faint">
-        {{ run.results.length }} statement{{ run.results.length === 1 ? '' : 's' }} in
-        {{ run.ms }} ms, {{ run.mode }} mode
-      </span>
-    }
-  </div>
-</div>
-
-@if (error()) {
-  <div class="alert" role="alert" data-testid="console-error">
-    {{ error() }}
-    @if (failedSql(); as sql) {
-      <code class="failed">{{ sql }}</code>
-    }
-  </div>
-}
-
-@if (ctx.lastRun(); as run) {
-  <div class="results" data-testid="results">
-    @for (result of run.results; track $index; let i = $index) {
-      <section class="result" [style.animation-delay.ms]="i < 5 ? i * 45 : 180">
-        <header>
-          <span class="n">{{ i + 1 }}</span>
-          <code class="stmt" [title]="run.statements[i]">{{ run.statements[i] }}</code>
-          @if (result.columns.length) {
-            <span class="stat"
-              >{{ result.rows.length }} row{{ result.rows.length === 1 ? '' : 's' }}</span
-            >
-          } @else {
-            <span class="stat">{{ result.rows_affected }} changed</span>
-            @if (result.last_insert_rowid !== null) {
-              <span class="stat">rowid {{ cell(result.last_insert_rowid).text }}</span>
+  @if (tab.lastRun(); as run) {
+    <div class="results" data-testid="results">
+      @for (result of run.results; track result; let i = $index) {
+        <section class="result" [style.animation-delay.ms]="i < 5 ? i * 45 : 180">
+          <header>
+            <span class="n">{{ i + 1 }}</span><code class="stmt" [title]="run.statements[i]">{{
+              run.statements[i]
+            }}</code>
+            @if (result.columns.length) {
+              <span class="stat"
+                >{{ result.rows.length }} row{{ result.rows.length === 1 ? '' : 's' }}</span
+              >
+            } @else {
+              <span class="stat">{{ result.rows_affected }} changed</span>
+              @if (result.last_insert_rowid !== null) {
+                <span class="stat">rowid {{ cell(result.last_insert_rowid).text }}</span>
+              }
             }
+          </header>
+          @if (result.columns.length) {
+            <app-grid
+              [columns]="result.columns"
+              [rows]="result.rows"
+              [memory]="ctx.memory()"
+              (cohort)="ctx.cohort.set($event)"
+              [savedLens]="result.lens"
+              maxHeight="55vh"
+            />
           }
-        </header>
-        @if (result.columns.length) {
-          <app-grid [columns]="result.columns" [rows]="result.rows" maxHeight="420px" />
+        </section>
+      }
+    </div>
+  }
+}
+@if (dialog(); as titleText) {
+  <dialog appModal (closed)="dialog.set(null)" aria-labelledby="book-title">
+    <div class="body">
+      <header>
+        <h2 id="book-title">{{ titleText }}</h2>
+        <button class="btn small ghost" aria-label="Close dialog" (click)="dialog.set(null)">
+          <app-icon name="close" />
+        </button>
+      </header>
+      @if (titleText === 'Close query') {
+        <p>Discard this draft and its results?</p>
+        <footer>
+          <button class="btn" (click)="dialog.set(null)">Cancel</button
+          ><button class="btn danger" (click)="book().close(closing()!); dialog.set(null)">
+            Discard
+          </button>
+        </footer>
+      } @else {
+        <p class="muted">
+          Saved SQL stays in this browser for this account, team and database. Parameters and
+          results are never saved. Keep secrets out of SQL.
+        </p>
+        @if (book().storageError()) {
+          <p role="alert">{{ book().storageError() }}</p>
         }
-      </section>
-    }
-  </div>
+        @if (titleText === 'Save query') {
+          <label class="field"
+            ><span>Query name</span
+            ><input type="text" maxlength="80" [(ngModel)]="title" (keydown.enter)="save()"
+          /></label>
+          <button class="btn primary" [disabled]="!title.trim()" (click)="save()">
+            Save query
+          </button>
+        } @else {
+          <input type="file" accept=".sql,.txt" hidden #file (change)="upload(file)" />
+          <button class="btn" (click)="file.click()">Open SQL file</button>
+          <h3>Saved queries</h3>
+          @for (item of book().saved(); track item) {
+            <div class="entry">
+              <button (click)="restore(item)">
+                {{ item.title }}<code>{{ item.sql }}</code></button
+              ><button class="btn small" (click)="forget(item)">Remove</button>
+            </div>
+          } @empty {
+            <p class="faint">No saved queries.</p>
+          }
+          <h3>Recent runs · this visit</h3>
+          @for (item of book().history(); track item) {
+            <div class="entry">
+              <button (click)="restore(item)">
+                {{ item.title }}<code>{{ item.sql }}</code>
+              </button>
+            </div>
+          } @empty {
+            <p class="faint">No completed queries yet.</p>
+          }
+        }
+      }
+    </div>
+  </dialog>
 }

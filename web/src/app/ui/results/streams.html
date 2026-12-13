@@ -1,0 +1,64 @@
+<div class="axes">
+  @for (axis of axes(); track $index; let i = $index) {
+    <select #field [attr.aria-label]="'Flow column ' + (i + 1)" (change)="change(i, +field.value)">
+      @for (c of fields(); track $index) {
+        <option [value]="$index" [selected]="axis === $index">{{ c.name }}</option>
+      }
+    </select>
+  }
+</div>
+<div class="plot">
+  <svg viewBox="0 0 1000 300" preserveAspectRatio="none" role="group" aria-label="Filter by flow">
+    @for (path of model().paths; track $index; let i = $index) {
+      <g
+        [attr.stroke]="path.groups[0].color"
+        [class.dim]="hot() !== null && hot() !== i"
+        [class.active]="hot() === i"
+      >
+        <path [attr.d]="path.d" [attr.stroke-width]="path.width" opacity=".07" />
+        <path
+          [attr.d]="path.d"
+          [attr.stroke-width]="path.live ? max(0.7, path.share) : 0"
+          opacity=".49"
+        />
+        <path
+          [attr.d]="path.d"
+          [attr.stroke-width]="max(4, path.width)"
+          stroke="transparent"
+          role="button"
+          tabindex="0"
+          [attr.aria-label]="'Follow ' + path.title"
+          (mouseenter)="hot.set(i)"
+          (mouseleave)="hot.set(null)"
+          (blur)="hot.set(null)"
+          (focus)="hot.set(i)"
+          (click)="pick(path.groups)"
+          (keydown.enter)="pick(path.groups)"
+          (keydown.space)="$event.preventDefault(); pick(path.groups)"
+        />
+      </g>
+    }
+  </svg>
+  @for (stage of model().stages; track $index; let i = $index) {
+    @for (g of stage.groups; track $index) {
+      <button
+        [style.left.%]="9 + (82 * i) / (axes().length - 1)"
+        [style.top.px]="g.y + g.height / 2"
+        [class.dim]="preview() && !preview()!.groups.includes(g)"
+        [style.--tone]="g.color"
+        (click)="pick([g])"
+        [title]="g.name + ' · ' + g.live + ' / ' + g.total"
+      >
+        <span>{{ g.name }}</span><b>{{ g.live }}</b>
+      </button>
+    }
+  }
+</div>
+<div class="caption">
+  @if (preview(); as p) {
+    <strong>{{ p.live }} / {{ p.total }}</strong> {{ p.title }}
+  } @else {
+    Select a ribbon to filter the entire path, or a label to isolate one value. Width shows row
+    count.
+  }
+</div>

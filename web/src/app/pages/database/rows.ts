@@ -1,5 +1,8 @@
 import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { Router } from '@angular/router';
+import { tableQuery } from '../../sql/table-query';
+import { Lens } from '../../ui/results/lens';
 import { RowPage } from '../../api/memoire';
 import { describe } from '../../messages';
 import { Grid } from '../../ui/grid';
@@ -36,6 +39,10 @@ import { DatabaseContext } from './context';
         <app-grid
           [columns]="p.columns"
           [rows]="p.rows"
+          [table]="table()"
+          [memory]="ctx.memory()"
+          (cohort)="ctx.cohort.set($event)"
+          (queryTable)="query($event, p)"
           [offset]="offset()"
           maxHeight="calc(100vh - 330px)"
         />
@@ -94,7 +101,13 @@ import { DatabaseContext } from './context';
   `,
 })
 export class Rows {
-  private readonly ctx = inject(DatabaseContext);
+  private readonly router = inject(Router);
+  query(lens: Lens, page: RowPage) {
+    const draft = tableQuery(this.table(), page.columns, lens);
+    this.ctx.book().open(draft.sql, this.table(), draft.params);
+    void this.router.navigate(['/databases', this.ctx.name(), 'console']);
+  }
+  readonly ctx = inject(DatabaseContext);
   readonly table = input.required<string>();
   readonly sizes = [50, 100, 500, 1000];
   limit = 100;
