@@ -67,6 +67,23 @@ it into an empty memoire database. To check the transfer, change a value in
 the playground, import the file into a fresh test database, then use
 `memoire query` to read the changed value.
 
+## Explore data
+
+Choose **Explore data** next to the filename to open the local database.
+If you start here, SQLite creates the sample agents without running a
+simulation. The same viewer is available next to the final download.
+
+Each disc represents a demo table. Select a disc or its label, then a dot
+on the rim to read a row. Up and Down change tables. Left and Right cycle
+through rows. Escape closes the viewer. Reduced motion keeps the stack
+still. **Download SQLite** exports the whole file.
+
+The viewer reads a fresh preview on each open and leaves the SQL editor
+alone. It shows the row count and up to 50 rows per table, starting at
+the highest rowid for memory, runs and notes, or the lowest for agents.
+A table that the preview cannot read is marked unavailable. Use the SQL
+editor for other tables or rows beyond the preview.
+
 ## Features, benchmarks and setup
 
 The four feature examples use illustrative data, separate from the
@@ -156,6 +173,7 @@ It binds loopback. Exposure beyond the host is the operator's choice.
 | `src/dust.ts`, `orbits.ts` | Particle field, network and horizon |
 | `src/sound.ts` | Optional Web Audio soundtrack |
 | `src/playground.ts`, `sqlite.worker.ts` | Local database, handoff, SQL queries and export |
+| `src/inspector.ts`, `inspector.css`, `platters.ts` | Read-only table preview, projected discs and row selection |
 | `src/batches.ts`, `simulation.ts` | Simulated API, shared batch size, run history and playback |
 | `src/agents.ts`, `relay.ts`, `relay.css` | Particle models and visual feedback for database operations |
 | `src/features.ts`, `kinds.ts`, `access.ts` | Feature selection, request preview, lifetime simulation and key permissions |

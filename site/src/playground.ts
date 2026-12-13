@@ -1,7 +1,8 @@
+import { createInspector } from "./inspector";
 import { createRelay } from "./relay";
 import { createSimulation } from "./simulation";
 import { must } from "./scene";
-import type { Request, Reply } from "./sqlite.worker";
+import type { Creation, DemoTable, Request, Reply } from "./sqlite.worker";
 
 function table(columns: string[], rows: string[][]) {
   const view = document.createElement("table");
@@ -56,13 +57,17 @@ export function playground(root: HTMLElement, cue: (operation: string) => void) 
   const personal = must<HTMLElement>(document, "#start-title strong[hidden]");
   const hint = must<HTMLElement>(document, "#save-hint");
   const transfer = must<HTMLElement>(document, ".transfer");
+  const inspect = must<HTMLButtonElement>(root, "#inspect");
+  const inspectEnd = must<HTMLButtonElement>(keep, ".inspect");
+  const inspector = createInspector(must(document, "#inspector"));
+  let latest: DemoTable = "agents";
   let worker: Worker | undefined;
   let timeout = 0;
 
   // Reset stays available to interrupt a slow query.
   const controls = root.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button:not(#reset), input");
   function pending(busy: boolean) {
-    for (const control of [send, take, ...controls]) control.disabled = busy;
+    for (const control of [send, take, inspectEnd, ...controls]) control.disabled = busy;
     if (!busy) clearTimeout(timeout);
   }
 
@@ -99,6 +104,7 @@ export function playground(root: HTMLElement, cue: (operation: string) => void) 
     pending(false);
     worker?.terminate();
     worker = undefined;
+    latest = "agents";
     ready(false);
     transfer.hidden = true;
     rows.replaceChildren();
@@ -131,6 +137,12 @@ export function playground(root: HTMLElement, cue: (operation: string) => void) 
 
   function show(data: Reply, command: Request, fromEnd: boolean) {
     pending(false);
+    if ("tables" in data) {
+      const opener = fromEnd ? inspectEnd : inspect;
+      opener.focus({ preventScroll: true });
+      inspector.open(title.textContent!, data.tables, latest, fromEnd ? take : download);
+      return;
+    }
     report();
     if ("error" in data) {
       if (command.action === "create") reset("SQLite could not start. Reload the page or try the CLI setup below.");
@@ -143,13 +155,18 @@ export function playground(root: HTMLElement, cue: (operation: string) => void) 
       rows.replaceChildren();
       history.hidden = editMemory.hidden = false;
       test.hidden = true;
+      latest = ["discover", "cut"].includes(data.run.scenario) ? "memory" : "runs";
       simulation.replay(data.run);
     } else if ("file" in data) {
       downloadFile(data.file, fromEnd);
     } else if ("event" in data && data.event === "created") {
       ready(true);
-      if (command.action === "create" && command.demo) {
+      if (command.action === "create" && command.afterCreate === "demo") {
         request({ action: "simulate", scenario: "discover" });
+        return;
+      }
+      if (command.action === "create" && command.afterCreate === "inspect") {
+        request({ action: "inspect" });
         return;
       }
       mode("handoff");
@@ -163,6 +180,7 @@ export function playground(root: HTMLElement, cue: (operation: string) => void) 
     } else if ("event" in data) {
       rows.replaceChildren();
       if (sql.value === sql.defaultValue) sql.value = "SELECT body FROM notes ORDER BY rowid DESC;";
+      latest = "notes";
       handoff("recall");
       read.focus({ preventScroll: true });
       relay("write");
@@ -187,9 +205,11 @@ export function playground(root: HTMLElement, cue: (operation: string) => void) 
   function request(command: Request, fromEnd = false) {
     if (!worker || create.disabled) return;
     pending(true);
-    transfer.hidden = true;
     const creating = command.action === "create";
-    report(creating ? "Starting SQLite…" : "Working…");
+    if (command.action !== "inspect") {
+      transfer.hidden = true;
+      report(creating ? "Starting SQLite…" : "Working…");
+    }
     timeout = window.setTimeout(
       () =>
         reset(
@@ -210,9 +230,9 @@ export function playground(root: HTMLElement, cue: (operation: string) => void) 
   name.addEventListener("keydown", (event) => {
     if (event.key === "Enter") create.click();
   });
-  function createDatabase(body?: string, demo = false) {
+  function createDatabase(options: Creation = {}) {
     if (!name.reportValidity()) return;
-    if (!body) showStage();
+    if (!options.body && options.afterCreate !== "inspect") showStage();
     try {
       worker = new Worker(new URL("./sqlite.worker.ts", import.meta.url), { type: "module" });
     } catch {
@@ -220,15 +240,23 @@ export function playground(root: HTMLElement, cue: (operation: string) => void) 
       return;
     }
     worker.onerror = () => reset("SQLite stopped. Create a new local database to try again.");
-    request({ action: "create", body, demo });
+    request({ action: "create", ...options });
   }
   function showStage(behavior: ScrollBehavior = "auto") {
     terminal.scrollIntoView({ block: "start", behavior });
   }
+  if (typeof HTMLDialogElement !== "undefined" && "showModal" in HTMLDialogElement.prototype) {
+    inspect.hidden = inspectEnd.hidden = false;
+    inspect.addEventListener("click", () => {
+      if (worker) request({ action: "inspect" });
+      else createDatabase({ afterCreate: "inspect" });
+    });
+    inspectEnd.addEventListener("click", () => request({ action: "inspect" }, true));
+  }
   create.addEventListener("click", () => createDatabase());
   for (const button of [simulation.play, simulation.alternative]) {
     button.addEventListener("click", () => {
-      if (!worker) return createDatabase(undefined, true);
+      if (!worker) return createDatabase({ afterCreate: "demo" });
       showStage();
       request({ action: "simulate", scenario: simulation.scenario(button) });
     });
@@ -241,7 +269,7 @@ export function playground(root: HTMLElement, cue: (operation: string) => void) 
     location.hash = "life";
     if (!worker) {
       if (!name.validity.valid) name.value = name.defaultValue;
-      createDatabase(body);
+      createDatabase({ body });
       return;
     }
     note.value = body;

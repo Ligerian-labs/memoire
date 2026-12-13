@@ -2,15 +2,21 @@ import initSqlJs, { type Database, type SqlValue } from "sql.js";
 import { simulate, type Run, type Scenario } from "./batches";
 import wasmUrl from "sql.js/dist/sql-wasm-browser.wasm?url";
 
+const demoTables = ["memory", "runs", "notes", "agents"] as const;
+export type DemoTable = (typeof demoTables)[number];
+export type Preview = { name: DemoTable; count: number | null; columns: string[]; rows: string[][] };
+
+export type Creation = { body?: string; afterCreate?: "demo" | "inspect" };
 export type Request =
-  | { action: "create"; body?: string; demo?: boolean }
+  | ({ action: "create" } & Creation)
   | { action: "simulate"; scenario: Scenario }
-  | { action: "download" | "read" }
+  | { action: "download" | "read" | "inspect" }
   | { action: "save"; body: string }
   | { action: "query"; sql: string };
 export type Reply =
   | { error: string }
   | { file: Uint8Array }
+  | { tables: Preview[] }
   | { event: "created" | "saved" }
   | { run: Run }
   | { note: string }
@@ -51,6 +57,23 @@ function run(sql: string): Reply {
   return result;
 }
 
+// Only read the four built-in tables in the file. A visitor can replace or
+// drop any of them in the editor, so isolate failures to the affected layer.
+function preview(name: DemoTable): Preview {
+  const unavailable = { name, count: null, columns: [], rows: [] };
+  try {
+    const table = db.exec("SELECT 1 FROM main.sqlite_schema WHERE type = 'table' AND name = ?", [name]);
+    if (!table.length) return unavailable;
+    const count = db.exec(`SELECT count(*) FROM main.${name}`)[0]?.values[0]?.[0];
+    const order = name === "agents" ? "ASC" : "DESC";
+    const result = run(`SELECT * FROM main.${name} ORDER BY rowid ${order} LIMIT 50`);
+    if (typeof count !== "number" || !("columns" in result)) return unavailable;
+    return { name, count, columns: result.columns, rows: result.rows };
+  } catch {
+    return unavailable;
+  }
+}
+
 async function execute(request: Request): Promise<Reply> {
   if (request.action === "create") {
     const sqlite = await initSqlJs({ locateFile: () => wasmUrl });
@@ -67,6 +90,7 @@ async function execute(request: Request): Promise<Reply> {
     `);
     return { event: "created" };
   }
+  if (request.action === "inspect") return { tables: demoTables.map(preview) };
   if (request.action === "simulate") return { run: simulate(db, request.scenario) };
   if (request.action === "save") {
     db.run("INSERT INTO notes (body) VALUES (?)", [request.body]);

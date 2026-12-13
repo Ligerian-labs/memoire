@@ -208,6 +208,92 @@ try {
   }
 
   const narrowPhone = { ...phone, viewport: { width: 320, height: 568 }, reducedMotion: "reduce" };
+  await check("inspector: explore the sample, edit SQL and inspect again", narrowPhone, "?nogl#life", async (page) => {
+    const open = page.locator("#inspect");
+    const dialog = page.getByRole("dialog");
+    const layer = (name) => dialog.getByRole("button", { name: new RegExp(name, "i") });
+    assert.ok(await open.isVisible(), "can look inside a fresh database");
+    await page.locator("#name").fill("sample-db");
+    await open.tap();
+    await dialog.getByText("sample-db.sqlite").waitFor();
+    assert.equal(await layer("agents").getAttribute("aria-pressed"), "true");
+    assert.match(await dialog.locator("dl").innerText(), /Scout/);
+    await layer("Next row").tap();
+    assert.match(await dialog.locator("dl").innerText(), /Atlas/);
+    // Hit the third platter, independent of the label's DOM position.
+    const stack = dialog.locator(".stack");
+    const { width, height } = await stack.boundingBox();
+    await stack.tap({ position: { x: width / 3, y: height * 0.605 } });
+    assert.match(await dialog.innerText(), /No notes/);
+    await layer("Close").tap();
+    await page.getByRole("button", { name: "SQL editor" }).tap();
+    await page.locator("#sql").fill(`DROP TABLE runs;
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<53)
+      INSERT INTO notes SELECT '<b>Note</b> ' || i FROM n;`);
+    await page.locator("#run").tap();
+    await page.locator("#result").getByText("Statement executed.").waitFor();
+    await page.locator("#sql").fill("SELECT 'draft';");
+    await open.tap();
+    await layer("runs").tap();
+    assert.match(await dialog.innerText(), /unavailable/i);
+    await layer("notes").tap();
+    assert.match(await dialog.innerText(), /53 rows/);
+    assert.match(await dialog.innerText(), /50/);
+    assert.match(await dialog.locator("dl").innerText(), /<b>Note<\/b> 53/);
+    await layer("Next row").tap();
+    assert.match(await dialog.locator("dl").innerText(), /<b>Note<\/b> 52/);
+    assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#sql").inputValue(), "SELECT 'draft';");
+    assert.equal(await overflow(page), 0);
+  });
+
+  await check("inspector: saved rows, keyboard navigation, export and reset", {}, "?nogl#life", async (page) => {
+    const open = page.locator("#inspect");
+    const dialog = page.getByRole("dialog");
+    const fields = dialog.locator("dl");
+    await page.locator("#simulate").click();
+    await page.locator("#skip-run").click();
+    assert.equal(await open.count(), 1, "can inspect the simulation's rows");
+    await open.press("Enter");
+    await fields.getByText("Scout").waitFor();
+    assert.match(await fields.innerText(), /50/);
+    await page.keyboard.press("ArrowDown");
+    assert.match(await fields.innerText(), /Echo/);
+    assert.match(await fields.innerText(), /20/);
+    await page.keyboard.press("Escape");
+    assert.ok(await open.evaluate((el) => el === document.activeElement));
+    await page.getByRole("button", { name: "Cut limit to 25" }).click();
+    await page.locator("#skip-run").click();
+    await open.click();
+    await fields.getByText("Echo").waitFor();
+    assert.match(await fields.innerText(), /25/);
+    await page.keyboard.press("ArrowRight");
+    assert.match(await fields.innerText(), /Scout/);
+    const stack = dialog.locator(".stack");
+    const { width, height } = await stack.boundingBox();
+    await stack.click({ position: { x: width * 0.23, y: height * 0.24 } });
+    assert.match(await fields.innerText(), /Echo/);
+    await stack.click({ position: { x: width * 0.46, y: height * 0.24 } });
+    assert.match(await fields.innerText(), /Scout/);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Agent handoff" }).click();
+    await page.locator("#note").fill("Remember this.");
+    await page.locator("#save").click();
+    await page.locator("#read").waitFor();
+    await page.locator("#start .inspect").click();
+    await fields.getByText("Remember this.").waitFor();
+    const download = page.waitForEvent("download");
+    await dialog.getByRole("button", { name: /Download/ }).click();
+    assert.equal((await download).suggestedFilename(), "relay.sqlite");
+    assert.ok(await page.locator("#start .transfer").isVisible());
+    await page.locator("#reset").click();
+    assert.ok(await page.locator("#start .inspect").isHidden());
+    await open.click();
+    await dialog.getByRole("button", { name: /notes/i }).click();
+    assert.doesNotMatch(await dialog.innerText(), /Remember this/);
+  });
+
   await check("phone: compare Echo with and without shared memory", narrowPhone, "?nogl#life", async (page) => {
     const button = (name) => page.getByRole("button", { name, exact: true });
     assert.equal(await button("Run demo").count(), 1, "can run the simulation in one tap");
