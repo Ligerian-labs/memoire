@@ -1,176 +1,187 @@
-import type { Painter } from "./heat/field";
-import { approach, clamp, must, type Env, type Scene } from "./scene";
+import { createFlight } from "./flight";
+import { makeRenderer } from "./renderer";
+import { clamp, must } from "./scene";
+import { createTour } from "./tour";
+import { drawDust } from "./dust";
 
-interface Letter {
-  el: HTMLElement;
-  /** Temperature the letter settles at when left alone. */
-  rest: number;
-  temp: number;
-  /** Seconds before the opening heat starts to leave this letter. */
-  hold: number;
-  x: number;
-  y: number;
-  shown: number;
-}
+export function createHero(hero: HTMLElement, motion: MediaQueryList, sound: (travel: number) => void) {
+  const layer = createTour(hero);
+  const flight = createFlight(hero, sound);
+  const canvas = must<HTMLCanvasElement>(hero, "#model");
+  const orbit = must<HTMLElement>(hero, ".stage");
+  const dust = must<HTMLCanvasElement>(hero, "#dust");
+  const root = document.documentElement;
+  const params = new URLSearchParams(location.search);
+  const fixed = Number(params.get("scale"));
+  let scale = fixed > 0 ? Math.min(fixed, 3) : Math.min(devicePixelRatio, 2);
+  let draw = params.has("nogl") || motion.matches ? null : makeRenderer(canvas);
+  let angle = 0;
+  let time = 0;
+  let yaw = 0;
+  let tilt = 0;
+  let lean = 0;
+  let targetTilt = 0;
+  let targetLean = 0;
+  let expanded = 0;
+  let reveal = 0;
+  let selected = 1;
+  let active = false;
+  let last = 0;
+  let slow = 0;
+  let request = 0;
+  const entrance = performance.now();
+  let grip: { id: number; x: number; start: number } | null = null;
 
-interface Spark {
-  /** Position inside the free band of the hero, 0 to 1. */
-  u: number;
-  v: number;
-  /** Radius as a share of the hero's shorter side. */
-  radius: number;
-  /** Seconds one bloom-and-fade lasts. */
-  life: number;
-  age: number;
-  round: number;
-}
+  function resize() {
+    flight.resize(scale);
+    const width = Math.min(1600, Math.round(canvas.clientWidth * scale));
+    if (canvas.width !== width) canvas.width = canvas.height = width;
+  }
 
-/** Deterministic scatter, so the hero looks the same on every load. */
-function scatter(n: number): number {
-  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
-  return x - Math.floor(x);
-}
+  function updateAngle(degrees: number) {
+    angle = degrees;
+    const value = degrees >= 0 && degrees <= 360 ? degrees : ((degrees % 360) + 360) % 360;
+    canvas.setAttribute("aria-valuenow", String(Math.round(value)));
+    canvas.setAttribute("aria-valuetext", `${Math.round(value)} degrees`);
+  }
 
-/**
- * The hero: one database kept warm, scratch databases that bloom and fade
- * around it, and a headline that holds heat. "Agents" stays warm; "forget."
- * cools down.
- */
-export function createHero(root: HTMLElement, reduced: boolean): Scene {
-  const title = must<HTMLElement>(root, "[data-kinetic]");
-  const copy = must<HTMLElement>(root, ".hero__copy");
-  const core = must<HTMLElement>(root, "[data-core]");
-  const letters = splitLetters(title, reduced);
-  const sparks: Spark[] = Array.from({ length: 5 }, (_, i) => ({
-    u: scatter(i),
-    v: scatter(i + 40),
-    radius: 0.07 + scatter(i + 80) * 0.07,
-    life: 5 + scatter(i + 120) * 4.5,
-    age: -i * 1.1,
-    round: 0,
-  }));
-  let fontSize = 64;
-
-  // Size the headline so its hottest, widest state still fits the column.
-  const fit = (): void => {
-    title.style.fontSize = "";
-    for (const l of letters) styleLetter(l.el, 1);
-    const base = Number.parseFloat(getComputedStyle(title).fontSize);
-    const room = copy.clientWidth;
-    const widest = title.scrollWidth;
-    if (widest > room) title.style.fontSize = `${((base * room) / widest) * 0.985}px`;
-    fontSize = Number.parseFloat(getComputedStyle(title).fontSize) || fontSize;
-    for (const l of letters) styleLetter(l.el, l.temp);
-  };
-  fit();
-  void document.fonts.ready.then(fit);
-  window.addEventListener("resize", fit);
-
-  return {
-    el: root,
-    animating: !reduced,
-
-    paint(painter: Painter, env: Env): void {
-      const hero = root.getBoundingClientRect();
-      const text = copy.getBoundingClientRect();
-      const anchor = core.getBoundingClientRect();
-      for (const l of letters) {
-        const r = l.el.getBoundingClientRect();
-        l.x = r.left + r.width / 2;
-        l.y = r.top + r.height / 2;
-      }
-      const unit = Math.min(hero.width, hero.height);
-
-      // The database that stays: steady, with a slow breath.
-      const breathe = reduced ? 1 : 1 + 0.03 * Math.sin(env.time * 1.3);
-      const coreRadius = Math.min(unit * 0.31, 240);
-      painter.spot(anchor.left, anchor.top, coreRadius * 2.1, 0.22);
-      painter.spot(anchor.left, anchor.top, coreRadius * 1.25 * breathe, 0.8);
-
-      // Scratch databases: a quick bloom, then a long fade to nothing.
-      const top = hero.top + Math.min(88, hero.height * 0.12);
-      const bandHeight = Math.max(40, text.top - top - unit * 0.06);
-      for (const s of sparks) {
-        if (s.age < 0) continue;
-        const k = s.age / s.life;
-        const level = reduced ? 0.6 : Math.min(1, s.age / 0.45) * Math.exp(-k * 2.6) * (1 - k);
-        painter.spot(
-          hero.left + (0.06 + s.u * 0.8) * hero.width,
-          top + s.v * bandHeight,
-          s.radius * unit + 14,
-          level,
-        );
-      }
-
-      for (const l of letters) painter.spot(l.x, l.y, fontSize * 0.66, l.temp * 0.7);
-    },
-
-    update(env: Env): void {
-      const touching = performance.now() - env.pointer.lastMove < 900;
-      for (const l of letters) {
-        l.hold -= env.dt;
-        let target = l.hold > 0 ? 1 : l.rest;
-        if (touching) {
-          const d = Math.hypot(env.pointer.x - l.x, env.pointer.y - l.y);
-          const near = Math.exp(-(d * d) / (2 * (fontSize * 0.85) ** 2));
-          target = Math.max(target, near);
-        }
-        l.temp = approach(l.temp, target, target > l.temp ? 9 : 0.85, env.dt);
-        if (Math.abs(l.temp - l.shown) > 0.004) {
-          l.shown = l.temp;
-          styleLetter(l.el, l.temp);
-        }
-      }
-      if (reduced) return;
-      for (const s of sparks) {
-        s.age += env.dt;
-        if (s.age > s.life) {
-          s.round += 1;
-          s.age = -0.3 - scatter(s.round * 7 + s.radius) * 1.8;
-          s.u = scatter(s.round * 13.7 + s.radius);
-          s.v = scatter(s.round * 29.3 + s.life);
-        }
-      }
-    },
-  };
-}
-
-function splitLetters(title: HTMLElement, reduced: boolean): Letter[] {
-  const lines = Array.from(title.querySelectorAll<HTMLElement>(".line"));
-  title.setAttribute("aria-label", lines.map((l) => l.textContent ?? "").join(" "));
-  const letters: Letter[] = [];
-  lines.forEach((line, lineIndex) => {
-    const text = line.textContent ?? "";
-    line.setAttribute("aria-hidden", "true");
-    line.textContent = "";
-    for (const char of text) {
-      const el = document.createElement("span");
-      el.className = "ch";
-      el.textContent = char;
-      line.append(el);
-      const index = letters.length;
-      const rest = lineIndex === 0 ? 0.66 : 0.1;
-      const letter: Letter = {
-        el,
-        rest,
-        temp: reduced ? rest : 1,
-        hold: reduced ? 0 : 0.7 + index * 0.09,
-        x: 0,
-        y: 0,
-        shown: -1,
-      };
-      styleLetter(el, letter.temp);
-      letters.push(letter);
+  function frame(now: number) {
+    request = 0;
+    if (!draw || !active || document.hidden || motion.matches) return;
+    const elapsed = last ? now - last : 33;
+    // Leave room for scrolling and other work on high-refresh displays.
+    if (elapsed < (grip ? 14 : 30)) {
+      request = requestAnimationFrame(frame);
+      return;
     }
-  });
-  return letters;
-}
+    last = now;
+    if (!fixed && elapsed > 54 && scale > 0.8 && ++slow > 18) {
+      scale = Math.max(0.8, scale * 0.8);
+      slow = 0;
+      resize();
+    }
+    const dt = Math.min(elapsed, 50) / 1000;
+    time += dt;
+    const follow = 1 - Math.exp(-dt * 8);
+    yaw += ((angle * Math.PI) / 180 - yaw) * follow;
+    tilt += (targetTilt - tilt) * follow;
+    lean += (targetLean - lean) * follow;
+    const dive = flight.frame(time, lean, yaw);
+    const assembly = !dive && !grip && !layer() && !angle ? (1 - clamp((now - entrance) / 1250)) ** 2 : 0;
+    const scroll = clamp(dive * 4);
+    if (dive >= 0.425) {
+      request = requestAnimationFrame(frame);
+      return;
+    }
+    const overhead = scroll * scroll * (3 - 2 * scroll);
+    const step = dive < 0.04 ? layer() : 0;
+    reveal += ((step ? 1 : 0) - reveal) * follow;
+    if (reveal < 0.001) reveal = 0;
+    selected += ((step ? 2 - step : 1) - selected) * follow;
+    expanded += ((step ? 0 : Math.sin(scroll * Math.PI) * 0.14 + (grip ? 0.055 : 0)) - expanded) * follow;
+    orbit.style.setProperty("--orbit-angle", `${(-24 - 17 * lean + 7 * scroll).toFixed(2)}deg`);
+    const pitch = 0.473 - reveal * 0.22 + tilt * (1 - 0.75 * reveal) + 0.016 * Math.sin(0.68 * time);
+    draw(
+      canvas.width,
+      time,
+      yaw - assembly * 1.1 + 1.65 * overhead + 0.055 * Math.sin(time * 0.62) + (1 - selected) * reveal * 1.9,
+      (pitch - assembly * 0.1) * (1 - overhead) + 1.562 * overhead,
+      (0.235 + lean + 0.018 * Math.sin(0.7 * time) - scroll * 0.53) * (1 - reveal) * (1 - overhead),
+      expanded,
+      reveal + assembly * 0.59,
+      selected,
+      dive,
+    );
+    request = requestAnimationFrame(frame);
+  }
 
-/** Heat widens and thickens a letter, and moves it from cold lilac to white-hot. */
-function styleLetter(el: HTMLElement, temp: number): void {
-  const t = clamp(temp);
-  const width = 70 + 58 * t ** 0.9;
-  const weight = 250 + 610 * t ** 0.8;
-  el.style.fontVariationSettings = `"wght" ${weight.toFixed(0)}, "wdth" ${width.toFixed(1)}`;
-  el.style.color = `color-mix(in oklab, #a79cec, #fffaf0 ${(clamp(t * 1.6) * 100).toFixed(0)}%)`;
+  function wake() {
+    if (!request && active && !document.hidden && draw && !motion.matches) {
+      last = 0;
+      request = requestAnimationFrame(frame);
+    }
+  }
+
+  function mode() {
+    const interactive = !!draw && !motion.matches;
+    root.classList.toggle("gl", interactive);
+    root.classList.toggle("no-gl", !interactive);
+    flight.enable(interactive);
+    if (!hero.dataset.scene) drawDust(dust, canvas);
+    if (interactive) {
+      canvas.setAttribute("role", "slider");
+      canvas.setAttribute("aria-valuemax", "360");
+      canvas.tabIndex = 0;
+      updateAngle(angle);
+    } else {
+      for (const attr of ["tabindex", "role", "aria-valuemax", "aria-valuenow", "aria-valuetext"])
+        canvas.removeAttribute(attr);
+    }
+    wake();
+  }
+
+  const restore = () => {
+    if (!params.has("nogl") && !motion.matches && !draw) draw = makeRenderer(canvas);
+    mode();
+  };
+  canvas.addEventListener("webglcontextlost", (event) => {
+    event.preventDefault();
+    draw = null;
+    mode();
+  });
+  canvas.addEventListener("webglcontextrestored", restore);
+  motion.addEventListener("change", restore);
+  canvas.addEventListener("keydown", (event) => {
+    const current = Number(canvas.getAttribute("aria-valuenow"));
+    const next: Record<string, number> = {
+      ArrowRight: current + 15,
+      ArrowLeft: current - 15,
+      ArrowUp: current + 15,
+      ArrowDown: current - 15,
+      Home: 0,
+      End: 360,
+    };
+    const value = next[event.key];
+    if (value === undefined) return;
+    event.preventDefault();
+    updateAngle(clamp(value, 0, 360));
+  });
+  canvas.addEventListener("pointerdown", (event) => {
+    if (grip || event.button !== 0) return;
+    canvas.setPointerCapture(event.pointerId);
+    grip = { id: event.pointerId, x: event.clientX, start: angle };
+  });
+  canvas.addEventListener("lostpointercapture", () => {
+    grip = null;
+    // Keep the keyboard angle in the same revolution after a long drag.
+    const delta = Number(canvas.getAttribute("aria-valuenow")) - angle;
+    yaw += (delta * Math.PI) / 180;
+    angle += delta;
+  });
+  hero.addEventListener("pointermove", (event) => {
+    if (grip && event.pointerId === grip.id) {
+      updateAngle(grip.start + ((event.clientX - grip.x) * 450) / canvas.clientWidth);
+    }
+    const bounds = orbit.getBoundingClientRect();
+    targetTilt = clamp((event.clientY - bounds.top) / bounds.height - 0.5, -0.5, 0.5) * -0.23;
+    targetLean = clamp((event.clientX - bounds.left) / bounds.width - 0.5, -0.6, 0.6) * -0.16;
+  });
+  hero.addEventListener("pointerleave", () => {
+    targetTilt = targetLean = 0;
+  });
+
+  new ResizeObserver(() => {
+    resize();
+    if (!hero.dataset.scene) drawDust(dust, canvas);
+  }).observe(must(hero, ".lens"));
+  new IntersectionObserver(
+    ([entry]) => {
+      active = !!entry?.isIntersecting && entry.intersectionRatio > 0;
+      wake();
+    },
+    { threshold: 0.001 },
+  ).observe(hero);
+  document.addEventListener("visibilitychange", wake);
+  resize();
+  mode();
 }

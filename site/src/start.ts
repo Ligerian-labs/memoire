@@ -1,21 +1,74 @@
-import type { Painter } from "./heat/field";
-import { must, type Scene } from "./scene";
+import { must } from "./scene";
 
 /** How long a button says what happened before it reads "Copy" again. */
 const SAID_FOR = 2000;
 
+function setupGuide(guide: HTMLDetailsElement) {
+  const index = must<HTMLElement>(guide, ".step-index");
+  const controls = must<HTMLElement>(guide, ".step-controls");
+  const steps = Array.from(guide.querySelectorAll<HTMLElement>(".step"));
+  const previous = must<HTMLButtonElement>(controls, "button:first-child");
+  const next = must<HTMLButtonElement>(controls, "button:last-child");
+  const counter = must(controls, "span");
+  let current = 0;
+  const buttons = steps.map((step, i) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    const title = document.createElement("span");
+    title.textContent = must(step, "h3").textContent;
+    button.append(title);
+    button.addEventListener("click", () => select(i));
+    index.append(button);
+    return button;
+  });
+
+  function select(step: number) {
+    current = step;
+    steps.forEach((item, i) => {
+      item.hidden = current !== i;
+      buttons[i]!.setAttribute("aria-current", current === i ? "step" : "false");
+    });
+    counter.textContent = `${step + 1} / ${steps.length}`;
+    previous.disabled = current === 0;
+    next.hidden = current === steps.length - 1;
+  }
+
+  function move(delta: number) {
+    select(current + delta);
+    const heading = must<HTMLElement>(steps[current]!, "h3");
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+    guide.scrollIntoView({ block: "start", behavior: "instant" });
+  }
+  previous.addEventListener("click", () => move(-1));
+  next.addEventListener("click", () => move(1));
+  controls.hidden = index.hidden = false;
+  select(0);
+
+  function followLink() {
+    if (location.hash === "#cli") guide.open = true;
+  }
+  // Activating a second link to an already-current fragment fires no hashchange.
+  for (const link of document.querySelectorAll('a[href="#cli"]')) {
+    link.addEventListener("click", () => {
+      guide.open = true;
+    });
+  }
+  followLink();
+  window.addEventListener("hashchange", followLink);
+  guide.addEventListener("toggle", () => {
+    if (guide.open) guide.scrollIntoView({ block: "start" });
+  });
+}
+
 /**
- * The install steps: each command block gets a working copy button, and a
- * copy leaves a touch of warmth under it. Where the browser gives no
- * clipboard the buttons stay hidden; the commands are plain text either way.
+ * Show a copy button for each command if the browser provides a clipboard.
  * A block holds one command, so a paste never types into the prompt of the
  * command before it.
  */
-export function createStart(root: HTMLElement): Scene {
+export function createStart(root: HTMLElement): void {
+  setupGuide(must(root, "#cli"));
   const status = must<HTMLElement>(root, "[data-copy-status]");
-  /** Buttons whose copy the field has not absorbed yet. */
-  const warm: HTMLElement[] = [];
-
   const blocks = navigator.clipboard ? Array.from(root.querySelectorAll<HTMLElement>("[data-copy]")) : [];
   for (const block of blocks) {
     const button = must<HTMLButtonElement>(block, "button");
@@ -42,7 +95,6 @@ export function createStart(root: HTMLElement): Scene {
       const text = (command.textContent ?? "").replace(/\s+/g, " ").trim();
       navigator.clipboard.writeText(text).then(
         () => {
-          warm.push(button);
           say("Copied", `Copied ${what}.`, true);
         },
         () => {
@@ -53,19 +105,4 @@ export function createStart(root: HTMLElement): Scene {
       );
     });
   }
-
-  return {
-    el: root,
-    get animating(): boolean {
-      return warm.length > 0;
-    },
-    paint(painter: Painter): void {
-      for (const button of warm) {
-        const r = button.getBoundingClientRect();
-        painter.pulse(r.left + r.width / 2, r.top + r.height / 2, 64, 0.5);
-      }
-      warm.length = 0;
-    },
-    update(): void {},
-  };
 }
