@@ -38,8 +38,8 @@ playground(must(document, "#life"));
 createKinds(must(document, "#kinds"), motion);
 createAccess(must(document, "#access"));
 createStart(must(document, "#start"));
-setupSound(must(document, ".sound"));
-createHero(must(document, "#hero"), motion);
+const sound = setupSound(must(document, ".sound"));
+createHero(must(document, "#hero"), motion, sound);
 
 network(must(document, ".network"), motion);
 horizon(must(document, ".horizon"));

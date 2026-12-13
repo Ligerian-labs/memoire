@@ -31,6 +31,9 @@ export function playground(root: HTMLElement) {
   const download = must<HTMLButtonElement>(root, "#download");
   const rows = must(root, ".rows");
   const note = must<HTMLInputElement>(root, "#note");
+  const transmit = must<HTMLFormElement>(document, "#transmit");
+  const message = must<HTMLInputElement>(transmit, "#message");
+  const send = must<HTMLButtonElement>(transmit, "button");
   const save = must<HTMLButtonElement>(root, "#save");
   const read = must<HTMLButtonElement>(root, "#read");
   const received = must<HTMLElement>(root, "#received output");
@@ -51,7 +54,8 @@ export function playground(root: HTMLElement) {
   let timeout = 0;
 
   function pending(busy: boolean) {
-    for (const control of [create, run, download, take, name, save, read, note, ...modes]) control.disabled = busy;
+    for (const control of [create, send, run, download, take, name, save, read, note, ...modes])
+      control.disabled = busy;
     if (!busy) clearTimeout(timeout);
   }
 
@@ -92,6 +96,7 @@ export function playground(root: HTMLElement) {
     rows.replaceChildren();
     sql.value = sql.defaultValue;
     note.value = note.defaultValue;
+    message.value = message.defaultValue;
     received.textContent = "";
     relay("idle");
     mode("handoff");
@@ -128,8 +133,13 @@ export function playground(root: HTMLElement) {
       downloadFile(data.file, fromEnd);
     } else if ("event" in data && data.event === "created") {
       ready(true);
-      save.focus({ preventScroll: true });
-      relay("create");
+      if (command.action === "create" && command.body) {
+        note.value = command.body;
+        request({ action: "save", body: command.body });
+      } else {
+        save.focus({ preventScroll: true });
+        relay("create");
+      }
     } else if ("event" in data) {
       rows.replaceChildren();
       if (sql.value === sql.defaultValue) sql.value = "SELECT body FROM notes ORDER BY rowid DESC;";
@@ -172,7 +182,7 @@ export function playground(root: HTMLElement) {
   name.addEventListener("keydown", (event) => {
     if (event.key === "Enter") create.click();
   });
-  create.addEventListener("click", () => {
+  function createDatabase(body?: string) {
     if (!name.reportValidity()) return;
     try {
       worker = new Worker(new URL("./sqlite.worker.ts", import.meta.url), { type: "module" });
@@ -181,7 +191,24 @@ export function playground(root: HTMLElement) {
       return;
     }
     worker.onerror = () => reset("SQLite stopped. Create a new local database to try again.");
-    request({ action: "create" });
+    request({ action: "create", body });
+  }
+  create.addEventListener("click", () => createDatabase());
+  transmit.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (send.disabled) return;
+    const body = message.value.trim();
+    if (!body) return;
+    location.hash = "life";
+    if (!worker) {
+      if (!name.validity.valid) name.value = name.defaultValue;
+      createDatabase(body);
+      return;
+    }
+    note.value = body;
+    mode("handoff");
+    handoff("compose");
+    request({ action: "save", body });
   });
   for (const button of modes) button.addEventListener("click", () => mode(button.getAttribute("aria-controls")!));
   note.addEventListener("keydown", (event) => {

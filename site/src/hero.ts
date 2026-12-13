@@ -1,10 +1,12 @@
+import { createFlight } from "./flight";
 import { makeRenderer } from "./renderer";
 import { clamp, must } from "./scene";
 import { createTour } from "./tour";
 import { drawDust } from "./dust";
 
-export function createHero(hero: HTMLElement, motion: MediaQueryList) {
+export function createHero(hero: HTMLElement, motion: MediaQueryList, sound: (travel: number) => void) {
   const layer = createTour(hero);
+  const flight = createFlight(hero, sound);
   const canvas = must<HTMLCanvasElement>(hero, "#model");
   const orbit = must<HTMLElement>(hero, ".stage");
   const dust = must<HTMLCanvasElement>(hero, "#dust");
@@ -27,9 +29,11 @@ export function createHero(hero: HTMLElement, motion: MediaQueryList) {
   let last = 0;
   let slow = 0;
   let request = 0;
+  const entrance = performance.now();
   let grip: { id: number; x: number; start: number } | null = null;
 
   function resize() {
+    flight.resize(scale);
     const width = Math.min(1600, Math.round(canvas.clientWidth * scale));
     if (canvas.width !== width) canvas.width = canvas.height = width;
   }
@@ -62,22 +66,31 @@ export function createHero(hero: HTMLElement, motion: MediaQueryList) {
     yaw += ((angle * Math.PI) / 180 - yaw) * follow;
     tilt += (targetTilt - tilt) * follow;
     lean += (targetLean - lean) * follow;
-    const scroll = clamp(window.scrollY / hero.offsetHeight);
-    const step = layer();
+    const dive = flight.frame(time, lean, yaw);
+    const assembly = !dive && !grip && !layer() && !angle ? (1 - clamp((now - entrance) / 1250)) ** 2 : 0;
+    const scroll = clamp(dive * 4);
+    if (dive >= 0.425) {
+      request = requestAnimationFrame(frame);
+      return;
+    }
+    const overhead = scroll * scroll * (3 - 2 * scroll);
+    const step = dive < 0.04 ? layer() : 0;
     reveal += ((step ? 1 : 0) - reveal) * follow;
     if (reveal < 0.001) reveal = 0;
     selected += ((step ? 2 - step : 1) - selected) * follow;
-    expanded += ((step ? 0 : scroll * 0.21 + (grip ? 0.055 : 0)) - expanded) * follow;
+    expanded += ((step ? 0 : Math.sin(scroll * Math.PI) * 0.14 + (grip ? 0.055 : 0)) - expanded) * follow;
     orbit.style.setProperty("--orbit-angle", `${(-24 - 17 * lean + 7 * scroll).toFixed(2)}deg`);
+    const pitch = 0.473 - reveal * 0.22 + tilt * (1 - 0.75 * reveal) + 0.016 * Math.sin(0.68 * time);
     draw(
       canvas.width,
       time,
-      yaw + 0.055 * Math.sin(time * 0.62) + (1 - selected) * reveal * 1.9,
-      0.473 - reveal * 0.22 + tilt * (1 - 0.75 * reveal) + 0.016 * Math.sin(0.68 * time),
-      (0.235 + lean + 0.018 * Math.sin(0.7 * time) - scroll * 0.53) * (1 - reveal),
+      yaw - assembly * 1.1 + 1.65 * overhead + 0.055 * Math.sin(time * 0.62) + (1 - selected) * reveal * 1.9,
+      (pitch - assembly * 0.1) * (1 - overhead) + 1.562 * overhead,
+      (0.235 + lean + 0.018 * Math.sin(0.7 * time) - scroll * 0.53) * (1 - reveal) * (1 - overhead),
       expanded,
-      reveal,
+      reveal + assembly * 0.59,
       selected,
+      dive,
     );
     request = requestAnimationFrame(frame);
   }
@@ -93,6 +106,8 @@ export function createHero(hero: HTMLElement, motion: MediaQueryList) {
     const interactive = !!draw && !motion.matches;
     root.classList.toggle("gl", interactive);
     root.classList.toggle("no-gl", !interactive);
+    flight.enable(interactive);
+    if (!hero.dataset.scene) drawDust(dust, canvas);
     if (interactive) {
       canvas.setAttribute("role", "slider");
       canvas.setAttribute("aria-valuemax", "360");
@@ -147,7 +162,7 @@ export function createHero(hero: HTMLElement, motion: MediaQueryList) {
     if (grip && event.pointerId === grip.id) {
       updateAngle(grip.start + ((event.clientX - grip.x) * 450) / canvas.clientWidth);
     }
-    const bounds = canvas.getBoundingClientRect();
+    const bounds = orbit.getBoundingClientRect();
     targetTilt = clamp((event.clientY - bounds.top) / bounds.height - 0.5, -0.5, 0.5) * -0.23;
     targetLean = clamp((event.clientX - bounds.left) / bounds.width - 0.5, -0.6, 0.6) * -0.16;
   });
@@ -157,12 +172,15 @@ export function createHero(hero: HTMLElement, motion: MediaQueryList) {
 
   new ResizeObserver(() => {
     resize();
-    drawDust(dust, canvas);
-  }).observe(hero);
-  new IntersectionObserver(([entry]) => {
-    active = !!entry?.isIntersecting;
-    wake();
-  }).observe(hero);
+    if (!hero.dataset.scene) drawDust(dust, canvas);
+  }).observe(must(hero, ".lens"));
+  new IntersectionObserver(
+    ([entry]) => {
+      active = !!entry?.isIntersecting && entry.intersectionRatio > 0;
+      wake();
+    },
+    { threshold: 0.001 },
+  ).observe(hero);
   document.addEventListener("visibilitychange", wake);
   resize();
   mode();

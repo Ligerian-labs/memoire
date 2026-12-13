@@ -2,7 +2,10 @@ import initSqlJs, { type Database, type SqlValue } from "sql.js";
 import wasmUrl from "sql.js/dist/sql-wasm-browser.wasm?url";
 
 export type Request =
-  { action: "create" | "download" | "read" } | { action: "save"; body: string } | { action: "query"; sql: string };
+  | { action: "create"; body?: string }
+  | { action: "download" | "read" }
+  | { action: "save"; body: string }
+  | { action: "query"; sql: string };
 export type Reply =
   | { error: string }
   | { file: Uint8Array }

@@ -17,6 +17,7 @@
     <link rel="stylesheet" href="./src/style.css" />
     <link rel="stylesheet" href="./src/tour.css" />
     <link rel="stylesheet" href="./src/relay.css" />
+    <link rel="stylesheet" href="./src/flight.css" />
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
@@ -65,133 +66,172 @@
     </header>
     <main id="main">
       <section class="hero" id="hero" aria-labelledby="hero-title">
-        <canvas id="dust" aria-hidden="true"></canvas>
-        <div class="hero-inner wrap">
-          <div class="pitch">
-            <p class="eyebrow"><span class="live"></span>SQLite for AI agents</p>
-            <h1 id="hero-title">
-              Databases<br />
-              on demand<span>.</span>
-            </h1>
-            <p class="intro">
-              Spin up a SQLite database in one command. Share data and memory across agents, teams, and machines.
-            </p>
-            <div class="actions">
-              <a class="btn primary" href="#start"
-                >Get started <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg
-              ></a>
-              <a class="btn" href="#life"
-                ><svg class="icon" aria-hidden="true"><use href="#play" /></svg> Try demo</a
-              >
-            </div>
-          </div>
-          <div class="tour" hidden>
-            <div class="steps-copy" aria-live="polite" aria-atomic="true">
-              <div data-step="1">
-                <p class="eyebrow">01 / 03 &nbsp; · &nbsp; Provision</p>
-                <h2>
-                  Create a<br />
-                  database<span>.</span>
-                </h2>
-                <p class="intro">
-                  Give two agents a shared workspace. One command creates a persistent SQLite database for your team.
-                </p>
-                <pre><code><b>$</b> memoire db create relay --persistent</code></pre>
+        <div class="lens">
+          <canvas id="space" aria-hidden="true"></canvas>
+          <canvas id="dust" aria-hidden="true"></canvas>
+          <div class="hero-inner wrap">
+            <div class="pitch">
+              <p class="eyebrow"><span class="live"></span>SQLite for AI agents</p>
+              <h1 id="hero-title">
+                Databases<br />
+                on demand<span>.</span>
+              </h1>
+              <p class="intro">
+                Spin up a SQLite database in one command. Share data and memory across agents, teams, and machines.
+              </p>
+              <div class="actions">
+                <a class="btn primary" href="#start"
+                  >Get started <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg
+                ></a>
+                <a class="btn" href="#life"
+                  ><svg class="icon" aria-hidden="true"><use href="#play" /></svg> Try demo</a
+                >
               </div>
-              <div data-step="2" hidden>
-                <p class="eyebrow">02 / 03 &nbsp; · &nbsp; Write</p>
-                <h2>
-                  Write<br />
-                  a note<span>.</span>
-                </h2>
-                <p class="intro">
-                  Scout finds the right batch size and saves it in a table. The note stays there when Scout’s session
-                  ends.
-                </p>
-                <pre><code><b>CREATE TABLE</b> notes (body TEXT);
+            </div>
+            <div class="tour" hidden>
+              <div class="steps-copy" aria-live="polite" aria-atomic="true">
+                <div data-step="1">
+                  <p class="eyebrow">01 / 03 &nbsp; · &nbsp; Provision</p>
+                  <h2>
+                    Create a<br />
+                    database<span>.</span>
+                  </h2>
+                  <p class="intro">
+                    Give two agents a shared workspace. One command creates a persistent SQLite database for your team.
+                  </p>
+                  <pre><code><b>$</b> memoire db create relay --persistent</code></pre>
+                </div>
+                <div data-step="2" hidden>
+                  <p class="eyebrow">02 / 03 &nbsp; · &nbsp; Write</p>
+                  <h2>
+                    Write<br />
+                    a note<span>.</span>
+                  </h2>
+                  <p class="intro">
+                    Scout finds the right batch size and saves it in a table. The note stays there when Scout’s session
+                    ends.
+                  </p>
+                  <pre><code><b>CREATE TABLE</b> notes (body TEXT);
 <b>INSERT INTO</b> notes
 <b>VALUES</b> ('Use batches of 50');</code></pre>
-              </div>
-              <div data-step="3" hidden>
-                <p class="eyebrow">03 / 03 &nbsp; · &nbsp; Recall</p>
-                <h2>
-                  Pick<br />
-                  it up<span>.</span>
-                </h2>
-                <p class="intro">
-                  Echo connects to the same database with a read-only key. A single query brings Scout’s note into the
-                  next session.
-                </p>
-                <pre><code><b>SELECT</b> body <b>FROM</b> notes;
+                </div>
+                <div data-step="3" hidden>
+                  <p class="eyebrow">03 / 03 &nbsp; · &nbsp; Recall</p>
+                  <h2>
+                    Pick<br />
+                    it up<span>.</span>
+                  </h2>
+                  <p class="intro">
+                    Echo connects to the same database with a read-only key. A single query brings Scout’s note into the
+                    next session.
+                  </p>
+                  <pre><code><b>SELECT</b> body <b>FROM</b> notes;
 <span>→ Use batches of 50</span></code></pre>
+                </div>
+              </div>
+              <div class="actions">
+                <button type="button" class="btn previous" aria-label="Previous layer">
+                  <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
+                </button>
+                <button type="button" class="btn primary advance">
+                  Next layer <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
+                </button>
+                <a class="btn primary" href="#life" hidden
+                  >Try it now <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg
+                ></a>
+                <button class="leave" type="button">Exit tour</button>
               </div>
             </div>
-            <div class="actions">
-              <button type="button" class="btn previous" aria-label="Previous layer">
-                <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
-              </button>
-              <button type="button" class="btn primary advance">
-                Next layer <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
-              </button>
-              <a class="btn primary" href="#life" hidden
-                >Try it now <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg
-              ></a>
-              <button class="leave" type="button">Exit tour</button>
+            <div class="stage">
+              <svg class="orbit back" viewBox="-160 -160 320 320" aria-hidden="true">
+                <path id="back-path" d="M154 0A154 52 0 0 0 -154 0" pathLength="100" />
+                <use href="#back-path" class="trail" />
+                <use href="#back-path" class="spark" />
+              </svg>
+              <img class="poster" alt="" src="./src/database.webp" width="1200" height="1200" />
+              <canvas id="model" aria-label="Rotate database"></canvas>
+              <svg class="orbit front" viewBox="-160 -160 320 320" aria-hidden="true">
+                <path id="front-path" d="M-154 0A154 52 0 0 0 154 0" pathLength="100" />
+                <use href="#front-path" class="trail" />
+                <use href="#front-path" class="spark" />
+              </svg>
+              <div class="selectors" role="group" aria-label="Database layers" hidden>
+                <button type="button" aria-label="Layer 1, provision">01</button>
+                <button type="button" aria-label="Layer 2, write">02</button>
+                <button type="button" aria-label="Layer 3, recall">03</button>
+              </div>
+              <div class="model-controls">
+                <div class="hint" aria-hidden="true">
+                  <svg
+                    width="28"
+                    height="18"
+                    viewBox="0 0 32 20"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path
+                      d="M12 15C6 14.5 2 12.5 2 10c0-3.3 6.2-6 14-6s14 2.7 14 6c0 2.5-4 4.5-10 5m-11-3.5 4 3.6L9 18"
+                    />
+                    <circle cx="16" cy="9.5" r="1" fill="currentColor" />
+                  </svg>
+                  Drag to rotate
+                </div>
+                <button type="button" id="explore" hidden>
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m2 7 10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5" />
+                  </svg>
+                  Explore layers
+                </button>
+              </div>
             </div>
-          </div>
-          <div class="stage">
-            <svg class="orbit back" viewBox="-160 -160 320 320" aria-hidden="true">
-              <path id="back-path" d="M154 0A154 52 0 0 0 -154 0" pathLength="100" />
-              <use href="#back-path" class="trail" />
-              <use href="#back-path" class="spark" />
-            </svg>
-            <img class="poster" alt="" src="./src/database.webp" width="1200" height="1200" />
-            <canvas id="model" aria-label="Rotate database"></canvas>
-            <svg class="orbit front" viewBox="-160 -160 320 320" aria-hidden="true">
-              <path id="front-path" d="M-154 0A154 52 0 0 0 154 0" pathLength="100" />
-              <use href="#front-path" class="trail" />
-              <use href="#front-path" class="spark" />
-            </svg>
-            <div class="selectors" role="group" aria-label="Database layers" hidden>
-              <button type="button" aria-label="Layer 1, provision">01</button>
-              <button type="button" aria-label="Layer 2, write">02</button>
-              <button type="button" aria-label="Layer 3, recall">03</button>
-            </div>
-            <div class="model-controls">
-              <div class="hint" aria-hidden="true">
-                <svg
-                  width="28"
-                  height="18"
-                  viewBox="0 0 32 20"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.5"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <path
-                    d="M12 15C6 14.5 2 12.5 2 10c0-3.3 6.2-6 14-6s14 2.7 14 6c0 2.5-4 4.5-10 5m-11-3.5 4 3.6L9 18"
+            <div class="signal" hidden>
+              <div class="signal-title">
+                <span class="live"></span> Live preview <span class="divider"></span> SQLite
+              </div>
+              <form id="transmit">
+                <label class="eyebrow" for="message">Your message</label>
+                <div class="composer">
+                  <input
+                    id="message"
+                    maxlength="16"
+                    value="hello"
+                    required
+                    pattern=".*\S.*"
+                    autocomplete="off"
+                    spellcheck="false"
+                    autocapitalize="off"
                   />
-                  <circle cx="16" cy="9.5" r="1" fill="currentColor" />
+                  <button type="submit" class="btn primary">
+                    Send note <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
+                  </button>
+                </div>
+                <p>Save as Scout in local SQLite. Then read it as Echo.</p>
+              </form>
+              <a class="btn primary direct" href="#life"
+                >Try the demo <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg
+              ></a>
+            </div>
+            <div class="hero-foot">
+              <button type="button" class="fly" hidden>
+                <svg viewBox="0 0 42 42" aria-hidden="true">
+                  <circle cx="21" cy="21" r="20" />
+                  <circle class="progress" cx="21" cy="21" r="20" pathLength="1" />
+                  <path class="begin" d="M17 14 28 21 17 28Z" />
+                  <path class="pause" d="M16 15h3v12h-3zM23 15h3v12h-3z" />
                 </svg>
-                Drag to rotate
-              </div>
-              <button type="button" id="explore" hidden>
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="m2 7 10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5" />
-                </svg>
-                Explore layers
+                <span>Play journey</span>
+              </button>
+              <a href="#life" class="scroll"
+                ><svg class="icon" aria-hidden="true"><use href="#arrow" /></svg> <span>Scroll to explore</span></a
+              >
+              <button type="button" class="sound" hidden aria-pressed="false">
+                <span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+                <span>Sound off</span>
               </button>
             </div>
-          </div>
-          <div class="hero-foot">
-            <a href="#life" class="scroll"
-              ><svg class="icon" aria-hidden="true"><use href="#arrow" /></svg> Scroll to explore</a
-            >
-            <button type="button" class="sound" hidden aria-pressed="false">
-              <span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
-              <span>Sound off</span>
-            </button>
           </div>
         </div>
       </section>

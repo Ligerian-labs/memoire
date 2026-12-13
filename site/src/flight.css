@@ -1,0 +1,291 @@
+/* A single sticky frame. With no renderer the frame stays in normal flow. */
+.lens {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+}
+#space {
+  display: none;
+  pointer-events: none;
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+.hero[data-scene]::after {
+  content: "";
+  display: block;
+  height: 215svh;
+}
+[data-scene] .lens {
+  position: sticky;
+  top: var(--pin, 0px);
+}
+[data-scene] #space {
+  display: block;
+}
+[data-scene] #dust {
+  display: none;
+}
+[data-scene] h1 {
+  background: linear-gradient(165deg, white 32%, #e0e5e9 73%, #b7bebe);
+  background-clip: text;
+  color: transparent;
+  padding-right: 0.07em;
+}
+[data-scene] h1 span {
+  color: var(--lime);
+  text-shadow: 0 0 36px #adff3938;
+}
+[data-scene] .hero-foot {
+  z-index: 3;
+  align-items: center;
+}
+.fly {
+  pointer-events: auto;
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 46px;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: uppercase;
+}
+.fly svg {
+  overflow: visible;
+  width: 40px;
+  height: 40px;
+  fill: var(--lime);
+  transition: transform 0.28s;
+}
+.fly circle {
+  fill: #0d140ec9;
+  stroke: #e9fbdb56;
+  stroke-width: 1;
+}
+.fly .progress {
+  stroke: var(--lime);
+  fill: none;
+  transform-origin: center;
+  transform: rotate(-90deg);
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0.94;
+}
+.fly:hover svg {
+  transform: scale(1.09);
+}
+.fly:hover {
+  color: var(--lime);
+}
+.fly .pause,
+[data-playing] .fly .begin {
+  display: none;
+}
+[data-playing] .fly .pause {
+  display: block;
+}
+[data-scene] .scroll {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+}
+[data-scene] .sound {
+  margin-left: auto;
+}
+.hero .signal {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  text-align: center;
+  pointer-events: none;
+}
+.signal-title {
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  position: absolute;
+  top: 12%;
+  left: 50%;
+  transform: translateX(-50%);
+  text-transform: uppercase;
+  font: 410 11px/1.6 var(--mono);
+  white-space: nowrap;
+  letter-spacing: 0.12em;
+}
+.divider {
+  width: 32px;
+  height: 1px;
+  background: #e2ffc98a;
+}
+#transmit,
+.signal .direct {
+  pointer-events: auto;
+  position: absolute;
+  top: 62%;
+  left: 50%;
+  transform: translateX(-50%);
+}
+#transmit {
+  width: min(100%, 520px);
+}
+#transmit label {
+  justify-content: center;
+  margin-bottom: 13px;
+}
+.composer {
+  display: flex;
+  align-items: stretch;
+  padding: 7px;
+  border-radius: 100px;
+  background: #080d0ebd;
+  backdrop-filter: blur(20px);
+  border: 1px solid #d5ecce66;
+  box-shadow: 0 0 36px #baff3914;
+}
+.composer:focus-within {
+  border-color: var(--lime);
+}
+.composer .btn {
+  flex-shrink: 0;
+  gap: 13px;
+}
+#message {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  min-width: 0;
+  padding: 0 22px;
+  font-family: inherit;
+  font-size: clamp(17px, 2vw, 24px);
+  letter-spacing: -0.03em;
+  color: var(--text);
+  caret-color: var(--lime);
+}
+#transmit p {
+  margin: 14px auto 0;
+  color: #ccd5d5;
+  font-size: 15px;
+  line-height: 1.55;
+  text-wrap: balance;
+}
+.signal .direct {
+  display: none;
+}
+body:not(:has(.setup.enabled)) #transmit {
+  display: none;
+}
+body:not(:has(.setup.enabled)) .signal .direct {
+  display: inline-flex;
+}
+[data-scene] .hero-inner:has([inert]) .stage {
+  pointer-events: none;
+}
+@media (max-width: 760px), (max-width: 930px) and (orientation: portrait) {
+  [data-scene] .scroll {
+    justify-content: center;
+    width: 44px;
+    left: 54%;
+  }
+  [data-scene] .scroll span {
+    position: absolute;
+    clip-path: inset(50%);
+    height: 1px;
+    width: 1px;
+    overflow: hidden;
+  }
+  .fly {
+    gap: 9px;
+  }
+  .fly svg {
+    width: 31px;
+    height: 31px;
+  }
+  .signal-title {
+    font-size: 10px;
+    top: 17%;
+  }
+  #transmit {
+    top: 59%;
+  }
+  #transmit p {
+    font-size: 14px;
+  }
+  .composer {
+    padding: 5px;
+  }
+  .composer .btn {
+    font-size: 14px;
+    padding: 0 16px;
+    gap: 6px;
+  }
+  #message {
+    padding: 0 12px;
+  }
+}
+@media (max-height: 650px) {
+  .signal-title {
+    top: 10%;
+  }
+  #transmit {
+    top: 56%;
+  }
+  #transmit label {
+    margin-bottom: 7px;
+  }
+  #transmit p {
+    margin-top: 8px;
+    font-size: 13px;
+  }
+}
+@media (forced-colors: active) {
+  [data-scene] h1 {
+    color: CanvasText;
+  }
+}
+
+[data-scene] .stage .model-controls,
+[data-scene] .stage .selectors,
+[data-scene] .stage .orbit {
+  opacity: var(--fade, 1);
+}
+[data-scene] .stage:has(.selectors:not([hidden])) :is(.model-controls, .orbit) {
+  opacity: 0;
+}
+[data-scene] .stage[inert] * {
+  pointer-events: none;
+}
+
+[data-scene="tunnel"] .lens::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: 72% 0 0;
+  z-index: 1;
+  background: linear-gradient(transparent, #030709cb);
+}
+/* A still of the same inclined disc, registered to the model's center. */
+.hero:not([data-scene]) .stage::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  width: 180%;
+  height: 111.11%;
+  top: -5.555%;
+  left: -75.1%;
+  background: url("./galaxy.webp") center / 100% 100% no-repeat;
+  mask-image: radial-gradient(ellipse 52% 54% at 67% 50%, #000 48%, transparent 100%);
+}
+.hero:not([data-scene]) .stage:has(.selectors:not([hidden]))::before {
+  display: none;
+}
+.start {
+  background: linear-gradient(180deg, #040708 0%, #080b0b 60%, var(--bg));
+}
+.horizon {
+  opacity: 1;
+  mask-image: linear-gradient(transparent, #000 7%, #000 68%, transparent);
+}

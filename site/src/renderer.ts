@@ -1,14 +1,12 @@
 import fragment from "./database.frag?raw";
 
-const vertex = `#version 300 es
+export const vertex = `#version 300 es
 void main() {
   vec2 p = vec2(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1.);
   gl_Position = vec4(p, 0., 1.);
 }`;
 
-export function makeRenderer(canvas: HTMLCanvasElement) {
-  const gl = canvas.getContext("webgl2", { antialias: false, depth: false });
-  if (!gl) return null;
+export function compile(gl: WebGL2RenderingContext, vertex: string, fragment: string) {
   const program = gl.createProgram();
   if (!program) return null;
   for (const [type, source] of [
@@ -28,8 +26,16 @@ export function makeRenderer(canvas: HTMLCanvasElement) {
     gl.deleteProgram(program);
     return null;
   }
+  return program;
+}
+
+export function makeRenderer(canvas: HTMLCanvasElement) {
+  const gl = canvas.getContext("webgl2", { antialias: false, depth: false });
+  if (!gl) return null;
+  const program = compile(gl, vertex, fragment);
+  if (!program) return null;
   gl.useProgram(program);
-  const uniforms = ["size", "time", "spin", "pitch", "roll", "spread", "reveal", "selected"].map((name) =>
+  const uniforms = ["size", "time", "spin", "pitch", "roll", "spread", "reveal", "selected", "dive"].map((name) =>
     gl.getUniformLocation(program, name),
   );
   return (
@@ -41,8 +47,9 @@ export function makeRenderer(canvas: HTMLCanvasElement) {
     spread: number,
     reveal = 0,
     selected = 0,
+    dive = 0,
   ) => {
-    const values = [size, time, spin, pitch, roll, spread, reveal, selected];
+    const values = [size, time, spin, pitch, roll, spread, reveal, selected, dive];
     gl.viewport(0, 0, canvas.width, canvas.height);
     uniforms.forEach((location, i) => gl.uniform1f(location, values[i]!));
     gl.drawArrays(gl.TRIANGLES, 0, 3);

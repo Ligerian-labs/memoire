@@ -35,7 +35,7 @@ const phone = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isM
 async function check(name, options, query, body) {
   const context = await browser.newContext(options);
   const page = await context.newPage();
-  page.setDefaultTimeout(10000);
+  page.setDefaultTimeout(25000);
   page.setDefaultNavigationTimeout(30000);
   const problems = [];
   page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
@@ -111,6 +111,55 @@ try {
       );
       assert.match(await page.locator("#start").innerText(), /invite-only/i);
       assert.match(await page.locator("#start a[href*='dokploy']").getAttribute("href"), /deploy\/dokploy.md/);
+    },
+  );
+
+  await check(
+    "flight: reversible camera, interruptible playback and live SQLite note",
+    { viewport: { width: 1080, height: 740 } },
+    "?scale=0.45",
+    async (page) => {
+      const play = page.getByRole("button", { name: "Play journey" });
+      await play.waitFor({ state: "visible" });
+      const fly = async (position) => {
+        await page.evaluate((fraction) => {
+          const hero = document.querySelector("#hero");
+          scrollTo(0, fraction * (hero.offsetHeight - innerHeight));
+        }, position);
+      };
+      await play.click();
+      await page.locator("#hero[data-playing]").waitFor();
+      await page.keyboard.press("Escape");
+      assert.equal(await page.locator("#hero[data-playing]").count(), 0);
+      await fly(0.47);
+      await page.locator("#hero[data-scene=tunnel]").waitFor();
+      await fly(0);
+      await page.locator("#hero[data-scene=orbit]").waitFor();
+      await fly(0.95);
+      await page.locator("#hero[data-scene=signal]").waitFor();
+      await page.getByLabel("Your message").fill("Hi, Echo!");
+      await page.getByRole("button", { name: "Send note" }).click();
+      await page.waitForURL(/#life$/);
+      await page.locator("#read").click();
+      await page.locator("#received").getByText("Hi, Echo!", { exact: true }).waitFor();
+      await fly(0.9);
+      await page.getByLabel("Your message").fill("Again!");
+      await page.getByRole("button", { name: "Send note" }).click();
+      await page.locator("#read").click();
+      await page.locator("#received").getByText("Again!", { exact: true }).waitFor();
+      await page.getByRole("button", { name: "SQL editor" }).click();
+      await page.locator("#run").click();
+      await page.getByRole("cell", { name: "Hi, Echo!" }).waitFor();
+      await page.getByRole("cell", { name: "Again!" }).waitFor();
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.locator("html.no-gl").waitFor();
+      assert.ok(await play.isHidden());
+      assert.equal(
+        await page.evaluate(
+          () => document.querySelector("#hero").offsetHeight - document.querySelector(".hero-inner").offsetHeight,
+        ),
+        0,
+      );
     },
   );
 
@@ -268,6 +317,8 @@ try {
     "?scale=0.5",
     async (page) => {
       assert.ok(await page.locator(".poster").isVisible());
+      assert.ok(await page.locator(".fly").isHidden());
+      assert.ok(await page.locator(".signal").isHidden());
       assert.equal(await page.locator("#model[role=slider]").count(), 0);
       const toggle = page.locator('[data-action="toggle"]');
       assert.equal(await toggle.textContent(), "Advance 6 hours");

@@ -88,25 +88,93 @@ export function network(canvas: HTMLCanvasElement, motion: MediaQueryList) {
   motion.addEventListener("change", queue);
 }
 
-// Echo the orbital paths at the end of the page, leaving the central
-// reading column clear. The compositor moves this layer during the reveal.
+// Look over the limb of a planet at the end of the journey. Cache the globe
+// until it changes size. The page's scroll timeline handles the rising motion.
 export function horizon(canvas: HTMLCanvasElement) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   new ResizeObserver(() => {
     prepare(canvas, ctx);
-    const w = canvas.clientWidth;
-    const h = canvas.clientHeight;
-    const count = Math.ceil(w / 4);
-    for (let i = 0; i < count; i++) {
-      const x = (i / count - 0.5) * 2;
-      for (let row = 0; row < 87; row++) {
-        const z = row / 87;
-        const y = 0.14 + x * x * 0.4 + z * 0.55 + 0.085 * Math.sin(6 * x + 5 * z);
-        ctx.globalAlpha = (0.15 + 0.72 * Math.abs(x) ** 2) * (1 - z) ** 2;
-        const size = 1.3 + 0.6 * Math.sin(x * 68 + row * 0.4);
-        ctx.fillRect((i * w) / count, y * h, size, size);
+    const w = canvas.clientWidth,
+      h = canvas.clientHeight;
+    const r = Math.max(0.65 * w, 0.69 * h),
+      x = w * 0.5,
+      edge = Math.min(0.14 * h, 0.067 * w + 22),
+      y = edge + r;
+    let seed = 217;
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const sky = ctx.createRadialGradient(x, edge, 0, x, edge, w * 0.69);
+    sky.addColorStop(0, "#758ff052");
+    sky.addColorStop(0.48, "#3652a82c");
+    sky.addColorStop(1, "#01040400");
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "#e1edff";
+    for (let i = 0; i < w * 1.6; i++) {
+      ctx.globalAlpha = random() ** 3;
+      ctx.fillRect(random() * w, random() * h * 0.61, random() * 1.7, 0.95);
+    }
+    ctx.globalAlpha = 1;
+    const atmosphere = ctx.createRadialGradient(x, y, r - 132, x, y, r + 64);
+    for (const [offset, color] of [
+      [0, "#050807"],
+      [0.45, "#071210"],
+      [0.59, "#122919"],
+      [0.655, "#7ab635"],
+      [0.668, "#eaffac"],
+      [0.674, "#ffffff"],
+      [0.689, "#a4edfb8c"],
+      [0.76, "#6b8ffc36"],
+      [1, "#5966fb00"],
+    ] as const)
+      atmosphere.addColorStop(offset, color);
+    ctx.fillStyle = atmosphere;
+    ctx.fillRect(0, 0, w, h);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.clip();
+    // Rotate the rows so a meridian never runs down the text column.
+    ctx.translate(x, y);
+    ctx.rotate(-0.27);
+    ctx.fillStyle = "#caff71";
+    for (let row = 0; row < 146; row++) {
+      const lat = 0.004 + row * 0.008;
+      const radius = r * Math.cos(lat);
+      const n = Math.ceil(radius / 4);
+      for (let i = -n; i < n; i++) {
+        const a = (i / n) * 1.27;
+        const u = radius * Math.sin(a),
+          v = -radius * Math.cos(a);
+        const clusters =
+          0.52 +
+          0.19 * Math.sin(33 * a + lat * 27) +
+          0.14 * Math.sin(97 * lat + 31 * a) +
+          0.14 * Math.cos(a * 124 - lat * 82);
+        if (random() > clusters) continue;
+        const size = 0.6 + 1.6 * random();
+        ctx.globalAlpha = (0.16 + 0.77 * random()) * Math.exp(-lat * 3.1) * clusters;
+        ctx.fillRect(u, v, size, size);
       }
+    }
+    ctx.restore();
+    // A grazing point of light and a lateral flare where the horizon crests.
+    ctx.globalCompositeOperation = "lighter";
+    for (const [rx, ry] of [
+      [w * 0.35, 4],
+      [w * 0.12, 21],
+      [88, 62],
+    ] as const) {
+      ctx.save();
+      ctx.translate(x, edge);
+      ctx.scale(rx, ry);
+      const flare = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      flare.addColorStop(0, "#eeffb4");
+      flare.addColorStop(0.19, "#9eff7670");
+      flare.addColorStop(1, "#66c9ff00");
+      ctx.fillStyle = flare;
+      ctx.fillRect(-1, -1, 2, 2);
+      ctx.restore();
     }
   }).observe(canvas);
 }

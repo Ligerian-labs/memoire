@@ -68,6 +68,11 @@ for (const [name, query, options] of [
   await page.locator("#explore").tap();
   await page.locator(".advance").tap();
   await page.waitForLoadState("networkidle");
+  // The outgoing step is hidden immediately. Wait for the incoming one.
+  await page.waitForFunction(() => {
+    const active = document.querySelector('.tour [data-step="2"]:not([hidden])');
+    return active && getComputedStyle(active).opacity === "1";
+  });
   await shot("layers");
   await page.locator(".leave").tap();
   for (const id of ["life", "kinds", "access", "start", "status"]) {

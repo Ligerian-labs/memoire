@@ -6,9 +6,20 @@ the three discs to walk through creating a database, writing a note and reading
 it from another session. Select a disc or its numbered button, or step through
 in order. Escape and **Exit tour** return to the opening view.
 
-The renderer also supplies stills of the assembled and expanded views for
-reduced motion or unavailable WebGL. Without JavaScript the assembled
-image, product details and CLI instructions remain visible. Sound is opt-in.
+Scroll through the opening scene or choose **Play journey**. The camera
+passes through the iris into a tunnel. Its 52,000 points gather into an
+editable message. **Send note** saves the message as Scout in the local
+playground, creating the database if needed. A second trip appends a row.
+**Try demo** goes straight to the playground.
+
+Scrolling controls the camera in both directions. Wheel, touch, keyboard
+navigation or **Pause journey** interrupt playback. Escape returns to the
+opening view. With sound enabled, the camera controls a filtered rush of
+air and typing plays a short series of notes.
+
+For reduced motion or unavailable WebGL, the site skips the flight and
+uses stills of the galaxy and both database views. Without JavaScript the
+assembled image, product details and CLI instructions remain visible.
 External links open in a separate tab to preserve the local database.
 
 The playground runs SQLite in a dedicated worker. It loads sql.js and its
@@ -37,7 +48,7 @@ corepack pnpm start        # serve dist/ on 127.0.0.1:28952
 corepack pnpm test         # smoke test of the build in Chromium
 corepack pnpm shots        # screenshots through the scroll, phone and desktop
 node tests/extras.mjs      # touch rotation, reduced motion and no-WebGL views
-node tests/poster.mjs      # regenerate database.webp and layers.webp on the dev server
+node tests/poster.mjs      # regenerate the three WebP stills on the dev server
 ```
 
 `pnpm test` and `pnpm shots` need Playwright's Chromium once:
@@ -76,6 +87,8 @@ It binds loopback. Exposure beyond the host is the operator's choice.
 | `src/style.css` | Responsive layout, motion preferences and scroll effects |
 | `src/main.ts` | Navigation and initialization |
 | `src/hero.ts`, `renderer.ts`, `database.frag` | Rotation, lighting and the shared WebGL renderer |
+| `src/flight.ts`, `flight.css` | Scroll position, playback controls and camera movement |
+| `src/space.ts`, `flight.frag`, `stars.vert`, `stars.frag` | Galaxy, perspective tunnel and particle lettering |
 | `src/tour.ts`, `tour.css` | Layer selection, story and stills |
 | `src/dust.ts`, `orbits.ts` | Particle field, network and horizon |
 | `src/sound.ts` | Optional Web Audio soundtrack |
@@ -88,7 +101,7 @@ It binds loopback. Exposure beyond the host is the operator's choice.
 
 Two query parameters help when testing. `?scale=1` pins the drawing buffer
 scale, which otherwise drops when frames take too long. `?nogl` selects
-the still image.
+the stills and the shorter page.
 
 Facts on the page come from `README.md`, `docs/architecture.md`,
 `docs/api.md` and `docs/cli.md` at the repository root. When those change,

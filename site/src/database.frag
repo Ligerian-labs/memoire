@@ -10,6 +10,7 @@ uniform float spread;
 uniform float reveal; // 0 is assembled, 1 separates all three disks
 uniform float selected; // signed height of the selected disk, 2 for the neutral poster
 
+uniform float dive;
 out vec4 fragment;
 
 // Orthographic camera. All lengths are in platter radii.
@@ -17,7 +18,7 @@ const vec3 acid = vec3(.70, 1., .16);
 const vec3 ice = vec3(.90, .975, 1.);
 const vec3 steel = vec3(.65, .71, .72);
 const float tau = 6.2831853;
-const float height = .325;
+float height;
 float px;
 float tilt;
 
@@ -212,7 +213,11 @@ void main() {
   vec2 p = (gl_FragCoord.xy-size*.5)*px;
   p.y += .024*sin(time*1.17);
   p = rotate(roll)*p;
-  float offset = .57 + spread + .45*reveal;
+  float foreshorten=mix(1.,max(.024,cos(pitch)/.89),smoothstep(.015,.24,dive));
+  height=.325*foreshorten;
+  float offset = (.57 + spread + .45*reveal)*foreshorten;
+  // Aim the camera along the axis of the stack as we reach its lid.
+  p.y += (offset + height*.5) * smoothstep(.08,.27,dive);
   vec4 scene = vec4(0.);
   platter(scene, p+vec2(0.,offset), -1.);
   packets(scene, p+vec2(0.,offset*.5), offset-height,-1.);
@@ -232,8 +237,25 @@ void main() {
   float litHeight = selected > 1.5 ? clamp(round(p.y/offset), -1., 1.) : selected;
   float illuminated = abs(p.y - litHeight*offset);
   glow = mix(glow, .24*soft(illuminated,.39)*soft(side,.19)*smoothstep(.80,1.,abs(p.x)), reveal);
+  glow *= 1.-smoothstep(.13,.25,dive);
   scene.rgb += glow*acid;
   scene.a = min(1., scene.a+glow);
   scene.rgb += (hash(gl_FragCoord.xy)-.5)*.045*scene.a;
+  if (dive > .16) {
+    // Twelve curved blades retract to reveal the world below the surface.
+    vec2 cap = vec2(p.x, (p.y-offset-height*.5)/tilt);
+    float r = length(cap);
+    float open = smoothstep(.16,.39,dive);
+    float a = atan(cap.y,cap.x)+spin+open*1.7-1.6*r;
+    float blade = fract(12.*a/tau);
+    float iris = r - open*(.94+.098*blade);
+    float gate = smoothstep(.16,.22,dive);
+    vec3 plate = mix(tracks(cap,1.),steel*.16,.52+.3*blade);
+    plate += ice*line(min(blade,1.-blade),.009)*.58 + acid*line(r-.87,.006);
+    scene.rgb = mix(scene.rgb,plate,gate*(1.-smoothstep(.85,.89,r)));
+    scene.rgb += gate * (acid*soft(iris,.038)*1.3+ice*line(iris,.01));
+    scene.rgb=min(scene.rgb,vec3(scene.a));
+    scene *= smoothstep(-1.6*px,1.6*px,iris);
+  }
   fragment = scene;
 }
