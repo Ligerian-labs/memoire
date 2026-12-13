@@ -1,8 +1,14 @@
 import initSqlJs, { type Database, type SqlValue } from "sql.js";
 import wasmUrl from "sql.js/dist/sql-wasm-browser.wasm?url";
 
-export type Request = { action: "create" | "download" } | { action: "query"; sql: string };
-export type Reply = { error: string } | { file: Uint8Array } | { columns: string[]; rows: string[][]; message: string };
+export type Request =
+  { action: "create" | "download" | "read" } | { action: "save"; body: string } | { action: "query"; sql: string };
+export type Reply =
+  | { error: string }
+  | { file: Uint8Array }
+  | { event: "created" | "saved" }
+  | { note: string }
+  | { columns: string[]; rows: string[][]; message: string };
 
 let db: Database;
 
@@ -44,10 +50,20 @@ async function execute(request: Request): Promise<Reply> {
     const sqlite = await initSqlJs({ locateFile: () => wasmUrl });
     db = new sqlite.Database();
     db.run(`
+      CREATE TABLE notes (body TEXT);
       CREATE TABLE agents (id INTEGER PRIMARY KEY, name TEXT, tasks INTEGER);
       INSERT INTO agents (name, tasks) VALUES ('Scout', 12), ('Atlas', 28), ('Echo', 6);
     `);
-    return { columns: [], rows: [], message: "Created the agents table with 3 rows. Run the query to see them." };
+    return { event: "created" };
+  }
+  if (request.action === "save") {
+    db.run("INSERT INTO notes (body) VALUES (?)", [request.body]);
+    return { event: "saved" };
+  }
+  if (request.action === "read") {
+    const value = db.exec("SELECT body FROM notes ORDER BY rowid DESC LIMIT 1")[0]?.values[0]?.[0];
+    if (value === undefined) return { error: "No notes left. Switch to SQL to insert a note or reset the demo." };
+    return { note: format(value) };
   }
   if (request.action === "query") return run(request.sql);
   return { file: db.export() };

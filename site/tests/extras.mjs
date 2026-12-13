@@ -65,6 +65,11 @@ for (const [name, query, options] of [
   const { context, page, shot } = await open(name, query, options);
   await page.waitForTimeout(1200);
   await shot("hero");
+  await page.locator("#explore").tap();
+  await page.locator(".advance").tap();
+  await page.waitForLoadState("networkidle");
+  await shot("layers");
+  await page.locator(".leave").tap();
   for (const id of ["life", "kinds", "access", "start", "status"]) {
     await page.evaluate((target) => document.getElementById(target)?.scrollIntoView(), id);
     await page.waitForTimeout(900);

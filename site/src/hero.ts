@@ -1,48 +1,12 @@
-import fragment from "./database.frag?raw";
+import { makeRenderer } from "./renderer";
 import { clamp, must } from "./scene";
+import { createTour } from "./tour";
 import { drawDust } from "./dust";
 
-const vertex = `#version 300 es
-void main() {
-  vec2 p = vec2(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1.);
-  gl_Position = vec4(p, 0., 1.);
-}`;
-
-export function makeRenderer(canvas: HTMLCanvasElement) {
-  const gl = canvas.getContext("webgl2", { antialias: false, depth: false });
-  if (!gl) return null;
-  const program = gl.createProgram();
-  if (!program) return null;
-  for (const [type, source] of [
-    [gl.VERTEX_SHADER, vertex],
-    [gl.FRAGMENT_SHADER, fragment],
-  ] as const) {
-    const shader = gl.createShader(type);
-    if (!shader) return null;
-    gl.shaderSource(shader, source);
-    gl.compileShader(shader);
-    gl.attachShader(program, shader);
-    gl.deleteShader(shader);
-  }
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    console.warn("Database shader unavailable", gl.getProgramInfoLog(program));
-    gl.deleteProgram(program);
-    return null;
-  }
-  gl.useProgram(program);
-  const uniforms = ["size", "time", "spin", "pitch", "roll", "spread"].map((name) =>
-    gl.getUniformLocation(program, name),
-  );
-  return (...values: number[]) => {
-    gl.viewport(0, 0, canvas.width, canvas.height);
-    uniforms.forEach((location, i) => gl.uniform1f(location, values[i]!));
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-  };
-}
-
 export function createHero(hero: HTMLElement, motion: MediaQueryList) {
+  const layer = createTour(hero);
   const canvas = must<HTMLCanvasElement>(hero, "#model");
+  const orbit = must<HTMLElement>(hero, ".stage");
   const dust = must<HTMLCanvasElement>(hero, "#dust");
   const root = document.documentElement;
   const params = new URLSearchParams(location.search);
@@ -57,6 +21,8 @@ export function createHero(hero: HTMLElement, motion: MediaQueryList) {
   let targetTilt = 0;
   let targetLean = 0;
   let expanded = 0;
+  let reveal = 0;
+  let selected = 1;
   let active = false;
   let last = 0;
   let slow = 0;
@@ -97,14 +63,21 @@ export function createHero(hero: HTMLElement, motion: MediaQueryList) {
     tilt += (targetTilt - tilt) * follow;
     lean += (targetLean - lean) * follow;
     const scroll = clamp(window.scrollY / hero.offsetHeight);
-    expanded += (scroll * 0.21 + (grip ? 0.055 : 0) - expanded) * follow;
+    const step = layer();
+    reveal += ((step ? 1 : 0) - reveal) * follow;
+    if (reveal < 0.001) reveal = 0;
+    selected += ((step ? 2 - step : 1) - selected) * follow;
+    expanded += ((step ? 0 : scroll * 0.21 + (grip ? 0.055 : 0)) - expanded) * follow;
+    orbit.style.setProperty("--orbit-angle", `${(-24 - 17 * lean + 7 * scroll).toFixed(2)}deg`);
     draw(
       canvas.width,
       time,
-      yaw + 0.055 * Math.sin(time * 0.62),
-      0.473 + tilt + 0.016 * Math.sin(0.68 * time),
-      0.235 + lean + 0.018 * Math.sin(0.7 * time) - scroll * 0.53,
+      yaw + 0.055 * Math.sin(time * 0.62) + (1 - selected) * reveal * 1.9,
+      0.473 - reveal * 0.22 + tilt * (1 - 0.75 * reveal) + 0.016 * Math.sin(0.68 * time),
+      (0.235 + lean + 0.018 * Math.sin(0.7 * time) - scroll * 0.53) * (1 - reveal),
       expanded,
+      reveal,
+      selected,
     );
     request = requestAnimationFrame(frame);
   }

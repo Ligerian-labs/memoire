@@ -358,24 +358,22 @@ h2 span {
   visibility: hidden;
 }
 .hint {
-  position: absolute;
-  top: 91%;
-  width: 100%;
+  display: none;
   justify-content: center;
   gap: 9px;
   color: #a5ada2;
   font-size: 10px;
-  opacity: 0;
   transition: opacity 0.4s;
   pointer-events: none;
 }
 .gl .hint {
-  opacity: 1;
+  display: flex;
 }
-.gl #model:active + .hint {
-  opacity: 0;
+#model:active ~ .model-controls .hint {
+  opacity: 0.25;
 }
 .hero-foot {
+  pointer-events: none;
   position: absolute;
   bottom: clamp(26px, 5vh, 60px);
   width: 100%;
@@ -385,6 +383,7 @@ h2 span {
 }
 .scroll,
 .sound {
+  pointer-events: auto;
   gap: 13px;
   min-height: 42px;
 }
@@ -550,15 +549,6 @@ pre {
   color: #080808;
   background: var(--lime);
 }
-.next {
-  margin-top: 24px;
-}
-.next a {
-  margin-top: 4px;
-}
-.transfer {
-  padding: 0 6% 6%;
-}
 .transfer a {
   color: var(--lime);
 }
@@ -600,7 +590,6 @@ pre {
   text-overflow: ellipsis;
 }
 .setup,
-.editor,
 .fallback {
   padding: 6%;
 }
@@ -636,8 +625,7 @@ pre {
 .setup small {
   display: block;
 }
-.setup .btn,
-.editor .actions {
+.setup .btn {
   margin-top: 26px;
 }
 .panel .btn,
@@ -1057,9 +1045,6 @@ footer .wordmark img {
     grid-template-columns: 39fr 55fr;
     gap: 6%;
   }
-  .hint {
-    top: 93%;
-  }
 }
 
 @media (max-width: 930px) {
@@ -1191,7 +1176,6 @@ footer .wordmark img {
     margin-block: calc(var(--diameter) * -0.036);
   }
   .hint {
-    top: 91%;
     font-size: 9px;
   }
   .hero-foot {
@@ -1247,9 +1231,6 @@ footer .wordmark img {
     clip-path: inset(50%);
     width: 1px;
     overflow: hidden;
-  }
-  .hint {
-    top: 90%;
   }
   .section-head h2 {
     font-size: 44px;
@@ -1386,9 +1367,6 @@ footer .wordmark img {
   .horizon {
     height: 540px;
     opacity: 0.58;
-  }
-  .next {
-    display: none;
   }
 }
 @media (prefers-reduced-motion: no-preference) {

@@ -15,6 +15,8 @@
     <meta property="og:type" content="website" />
     <link rel="icon" href="./src/mark.svg" />
     <link rel="stylesheet" href="./src/style.css" />
+    <link rel="stylesheet" href="./src/tour.css" />
+    <link rel="stylesheet" href="./src/relay.css" />
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
@@ -35,19 +37,25 @@
         <a href="#life">Playground</a>
         <a href="#kinds">Features</a>
         <a href="#bench">Benchmarks</a>
-        <a href="https://github.com/ligerian-labs/memoire#documentation"
+        <a target="_blank" rel="noopener" href="https://github.com/ligerian-labs/memoire#documentation"
           >Docs <svg class="icon" aria-hidden="true"><use href="#out" /></svg
         ></a>
       </nav>
       <div class="top-actions">
-        <a class="github" href="https://github.com/ligerian-labs/memoire" aria-label="View on GitHub">
+        <a
+          class="github"
+          target="_blank"
+          rel="noopener"
+          href="https://github.com/ligerian-labs/memoire"
+          aria-label="View on GitHub"
+        >
           <svg width="23" height="23" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
             <path
               d="M12 .5a11.8 11.8 0 0 0-3.74 22.99c.59.11.81-.26.81-.57v-2.2c-3.3.72-4-1.4-4-1.4-.54-1.37-1.32-1.74-1.32-1.74-1.08-.74.08-.73.08-.73 1.2.09 1.82 1.23 1.82 1.23 1.06 1.82 2.78 1.3 3.46.99.11-.78.42-1.3.75-1.6-2.64-.3-5.4-1.32-5.4-5.85 0-1.3.46-2.36 1.22-3.19-.12-.3-.53-1.5.12-3.15 0 0 1-.32 3.25 1.22a11.2 11.2 0 0 1 5.92 0C17.22 4.96 18.21 5.28 18.21 5.28c.65 1.65.24 2.85.12 3.15a4.6 4.6 0 0 1 1.22 3.19c0 4.54-2.77 5.55-5.41 5.84.42.37.8 1.08.8 2.19v3.27c0 .31.21.69.82.57A11.8 11.8 0 0 0 12 .5Z"
             />
           </svg>
         </a>
-        <a class="btn app" href="https://app.memoire.network"
+        <a class="btn app" target="_blank" rel="noopener" href="https://app.memoire.network"
           >Open app <svg class="icon" aria-hidden="true"><use href="#out" /></svg
         ></a>
         <button type="button" class="menu" aria-label="Menu" aria-controls="nav" aria-expanded="false" hidden>
@@ -77,24 +85,103 @@
               >
             </div>
           </div>
+          <div class="tour" hidden>
+            <div class="steps-copy" aria-live="polite" aria-atomic="true">
+              <div data-step="1">
+                <p class="eyebrow">01 / 03 &nbsp; · &nbsp; Provision</p>
+                <h2>
+                  Create a<br />
+                  database<span>.</span>
+                </h2>
+                <p class="intro">
+                  Give two agents a shared workspace. One command creates a persistent SQLite database for your team.
+                </p>
+                <pre><code><b>$</b> memoire db create relay --persistent</code></pre>
+              </div>
+              <div data-step="2" hidden>
+                <p class="eyebrow">02 / 03 &nbsp; · &nbsp; Write</p>
+                <h2>
+                  Write<br />
+                  a note<span>.</span>
+                </h2>
+                <p class="intro">
+                  Scout finds the right batch size and saves it in a table. The note stays there when Scout’s session
+                  ends.
+                </p>
+                <pre><code><b>CREATE TABLE</b> notes (body TEXT);
+<b>INSERT INTO</b> notes
+<b>VALUES</b> ('Use batches of 50');</code></pre>
+              </div>
+              <div data-step="3" hidden>
+                <p class="eyebrow">03 / 03 &nbsp; · &nbsp; Recall</p>
+                <h2>
+                  Pick<br />
+                  it up<span>.</span>
+                </h2>
+                <p class="intro">
+                  Echo connects to the same database with a read-only key. A single query brings Scout’s note into the
+                  next session.
+                </p>
+                <pre><code><b>SELECT</b> body <b>FROM</b> notes;
+<span>→ Use batches of 50</span></code></pre>
+              </div>
+            </div>
+            <div class="actions">
+              <button type="button" class="btn previous" aria-label="Previous layer">
+                <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
+              </button>
+              <button type="button" class="btn primary advance">
+                Next layer <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
+              </button>
+              <a class="btn primary" href="#life" hidden
+                >Try it now <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg
+              ></a>
+              <button class="leave" type="button">Exit tour</button>
+            </div>
+          </div>
           <div class="stage">
+            <svg class="orbit back" viewBox="-160 -160 320 320" aria-hidden="true">
+              <path id="back-path" d="M154 0A154 52 0 0 0 -154 0" pathLength="100" />
+              <use href="#back-path" class="trail" />
+              <use href="#back-path" class="spark" />
+            </svg>
             <img class="poster" alt="" src="./src/database.webp" width="1200" height="1200" />
             <canvas id="model" aria-label="Rotate database"></canvas>
-            <div class="hint" aria-hidden="true">
-              <svg
-                width="28"
-                height="18"
-                viewBox="0 0 32 20"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.5"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M12 15C6 14.5 2 12.5 2 10c0-3.3 6.2-6 14-6s14 2.7 14 6c0 2.5-4 4.5-10 5m-11-3.5 4 3.6L9 18" />
-                <circle cx="16" cy="9.5" r="1" fill="currentColor" />
-              </svg>
-              Drag to rotate
+            <svg class="orbit front" viewBox="-160 -160 320 320" aria-hidden="true">
+              <path id="front-path" d="M-154 0A154 52 0 0 0 154 0" pathLength="100" />
+              <use href="#front-path" class="trail" />
+              <use href="#front-path" class="spark" />
+            </svg>
+            <div class="selectors" role="group" aria-label="Database layers" hidden>
+              <button type="button" aria-label="Layer 1, provision">01</button>
+              <button type="button" aria-label="Layer 2, write">02</button>
+              <button type="button" aria-label="Layer 3, recall">03</button>
+            </div>
+            <div class="model-controls">
+              <div class="hint" aria-hidden="true">
+                <svg
+                  width="28"
+                  height="18"
+                  viewBox="0 0 32 20"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path
+                    d="M12 15C6 14.5 2 12.5 2 10c0-3.3 6.2-6 14-6s14 2.7 14 6c0 2.5-4 4.5-10 5m-11-3.5 4 3.6L9 18"
+                  />
+                  <circle cx="16" cy="9.5" r="1" fill="currentColor" />
+                </svg>
+                Drag to rotate
+              </div>
+              <button type="button" id="explore" hidden>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m2 7 10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5" />
+                </svg>
+                Explore layers
+              </button>
             </div>
           </div>
           <div class="hero-foot">
@@ -113,26 +200,66 @@
         <div class="section-head">
           <p class="eyebrow">01 &nbsp; / &nbsp; Playground</p>
           <h2 id="life-title">
-            Your first<br />
-            database<span>.</span>
+            Two agents.<br />
+            One database<span>.</span>
           </h2>
-          <p>Create a SQLite database with sample agent data. Run a query, change a row, or download the whole file.</p>
-          <p class="note">This demo runs in your browser. Download your work before you leave.</p>
-          <div class="next" hidden>
-            <p>Ready to share it with your team?</p>
-            <a href="#start">Get started with memoire →</a>
-          </div>
+          <p>Save a note as Scout, then read it as Echo. Try editing the note in SQL between those two steps.</p>
+          <p class="note">
+            These sample agents share a real SQLite file in your browser. Download it before you leave.
+          </p>
         </div>
         <div class="terminal panel">
           <div class="window">
             <svg class="icon" aria-hidden="true"><use href="#db" /></svg><span id="filename">New database</span
             ><span class="local">Local SQLite</span>
           </div>
+          <div class="relay" aria-hidden="true">
+            <div class="endpoint scout">
+              <svg viewBox="-25 -25 50 50">
+                <path id="petal" d="M0 0 C-21 -23 21 -23 0 0Z" />
+                <use href="#petal" transform="rotate(45)" />
+                <use href="#petal" transform="rotate(90)" />
+                <use href="#petal" transform="rotate(135)" />
+                <use href="#petal" transform="rotate(180)" />
+                <use href="#petal" transform="rotate(225)" />
+                <use href="#petal" transform="rotate(270)" />
+                <use href="#petal" transform="rotate(315)" />
+              </svg>
+              <span>Scout</span>
+            </div>
+            <svg class="wire" viewBox="0 0 400 80" preserveAspectRatio="none">
+              <g id="cable">
+                <path d="M0 40C80 40 95 5 200 5" />
+                <path d="M0 40C80 40 95 20 200 20" />
+                <path d="M0 40H200" />
+                <path d="M0 40C80 40 95 60 200 60" />
+                <path d="M0 40C80 40 95 75 200 75" />
+              </g>
+              <use href="#cable" transform="translate(400) scale(-1 1)" />
+              <path class="transmission write" pathLength="100" d="M0 40C80 40 95 20 200 20" />
+              <path class="transmission read" pathLength="100" d="M200 60C305 60 320 40 400 40" />
+            </svg>
+            <div class="core">
+              <img src="./src/database.webp" alt="" width="1200" height="1200" />
+              <canvas width="380" height="380"></canvas>
+            </div>
+            <div class="endpoint echo">
+              <svg viewBox="-25 -25 50 50">
+                <ellipse id="echo-ring" rx="18" ry="7" />
+                <use href="#echo-ring" transform="rotate(30)" />
+                <use href="#echo-ring" transform="rotate(60)" />
+                <use href="#echo-ring" transform="rotate(90)" />
+                <use href="#echo-ring" transform="rotate(120)" />
+                <use href="#echo-ring" transform="rotate(150)" />
+              </svg>
+              <span>Echo</span>
+            </div>
+          </div>
           <div class="setup">
             <label for="name">Database name</label>
             <input
               id="name"
-              value="scratch"
+              value="relay"
               required
               maxlength="63"
               pattern="[a-z][a-z0-9\-]{1,62}"
@@ -146,26 +273,54 @@
             </button>
           </div>
           <div class="editor" hidden>
-            <label for="sql">SQL query</label>
-            <textarea id="sql" rows="3" spellcheck="false" maxlength="4000" autocapitalize="off">
+            <div class="switcher" role="group" aria-label="Demo mode">
+              <button type="button" aria-controls="handoff" aria-pressed="true">Agent handoff</button>
+              <button type="button" aria-controls="console" aria-pressed="false">SQL editor</button>
+            </div>
+            <div id="handoff">
+              <div id="compose">
+                <label for="note">Note from Scout</label>
+                <input id="note" type="text" maxlength="160" value="Use batches of 50" required pattern=".*\S.*" />
+                <button type="button" class="btn primary" id="save">
+                  Save as Scout <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
+                </button>
+              </div>
+              <div id="recall" hidden>
+                <h3>Scout saved a note.</h3>
+                <p>Now switch agents. Echo will query the same table.</p>
+                <button type="button" class="btn primary" id="read">
+                  Read as Echo <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
+                </button>
+              </div>
+              <div id="received" hidden>
+                <h3 id="note-label">Echo retrieved your note</h3>
+                <output aria-labelledby="note-label"></output>
+                <div class="actions">
+                  <a class="btn primary" href="#start"
+                    >Keep this database <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg
+                  ></a>
+                  <button type="button" class="text-btn" id="another">New note</button>
+                </div>
+              </div>
+            </div>
+            <div id="console" hidden>
+              <label for="sql">SQL query</label>
+              <textarea id="sql" rows="3" spellcheck="false" maxlength="4000" autocapitalize="off">
 SELECT * FROM agents ORDER BY tasks DESC;</textarea>
-            <div class="actions">
               <button type="button" class="btn primary" id="run">
                 <svg class="icon" aria-hidden="true"><use href="#play" /></svg>Run query
               </button>
+              <div class="rows"></div>
+            </div>
+            <div class="file-actions">
+              <button type="button" id="download" class="text-btn">Download SQLite file ↓</button>
               <button type="button" class="text-btn" id="reset">Reset demo</button>
             </div>
-            <div class="rows"></div>
-            <button type="button" id="download" class="text-btn">Download SQLite file ↓</button>
           </div>
           <p role="status" id="result"></p>
-          <div class="transfer" hidden>
-            <p>Once you’ve <a href="#start">set up the CLI</a>, copy your file into a new persistent database.</p>
-            <pre><code></code></pre>
-          </div>
           <p class="fallback">
-            Try <code>memoire db create scratch --burstable --ttl 24h</code> with the
-            <a href="#start">CLI setup guide</a>.
+            To try the handoff here, enable JavaScript and WebAssembly. Or run
+            <code>memoire db create relay --persistent</code> with the <a href="#start">CLI setup guide</a>.
           </p>
         </div>
       </section>
@@ -241,7 +396,9 @@ SELECT * FROM agents ORDER BY tasks DESC;</textarea>
             <pre><code>memoire memory init
 memoire memory remember --title "Import in batches of 50" --evidence "tests/import"
 memoire memory recall "import"</code></pre>
-            <a href="https://github.com/ligerian-labs/memoire/blob/main/docs/memory.md">Agent memory guide ↗</a>
+            <a target="_blank" rel="noopener" href="https://github.com/ligerian-labs/memoire/blob/main/docs/memory.md"
+              >Agent memory guide ↗</a
+            >
           </details>
           <details id="access">
             <summary>Team access and scoped keys</summary>
@@ -301,7 +458,9 @@ memoire memory recall "import"</code></pre>
     "params": [12]
   }]
 }</code></pre>
-            <a href="https://github.com/ligerian-labs/memoire/blob/main/docs/api.md">HTTP API reference ↗</a>
+            <a target="_blank" rel="noopener" href="https://github.com/ligerian-labs/memoire/blob/main/docs/api.md"
+              >HTTP API reference ↗</a
+            >
           </details>
         </div>
       </section>
@@ -315,7 +474,7 @@ memoire memory recall "import"</code></pre>
             One client about 3 ms from the hosted service, one burstable database with 1.4 million synthetic rows.
             Measured on 21 November 2026. Your network and workload will affect results.
           </p>
-          <a href="https://github.com/ligerian-labs/memoire/blob/main/docs/benchmarks.md"
+          <a target="_blank" rel="noopener" href="https://github.com/ligerian-labs/memoire/blob/main/docs/benchmarks.md"
             >Method, full results and the raw files ↗</a
           >
         </div>
@@ -437,22 +596,39 @@ memoire memory recall "import"</code></pre>
         <div class="wrap">
           <p class="eyebrow"><span class="live"></span> Get started</p>
           <h2 id="start-title">
-            Give your agents<br />
-            a database<span>.</span>
+            <strong
+              >Give your agents<br />
+              a database</strong
+            ><strong hidden
+              >Take your data<br />
+              with you</strong
+            ><span>.</span>
           </h2>
+          <p id="save-hint" hidden>Download your file before you close this tab. The CLI can import it into memoire.</p>
           <p>
             The hosted app is invite-only while we build v1.<br />
             You can also run the open-source gateway yourself.
           </p>
           <div class="actions">
-            <a class="btn primary" href="https://app.memoire.network"
+            <a class="btn primary" target="_blank" rel="noopener" href="https://app.memoire.network"
               >Open app <svg class="icon" aria-hidden="true"><use href="#out" /></svg
             ></a>
-            <a class="btn" href="https://github.com/ligerian-labs/memoire/blob/main/docs/deploy/dokploy.md"
+            <a
+              class="btn"
+              target="_blank"
+              rel="noopener"
+              href="https://github.com/ligerian-labs/memoire/blob/main/docs/deploy/dokploy.md"
               >Self-host <svg class="icon" aria-hidden="true"><use href="#out" /></svg
             ></a>
           </div>
-          <details class="guide">
+          <div class="keep" hidden>
+            <button type="button" class="btn" id="take-file">Download <span></span> ↓</button>
+          </div>
+          <div class="transfer" hidden>
+            <p>After you <a href="#cli">set up the CLI</a>, run these commands from the folder with your download.</p>
+            <pre><code></code></pre>
+          </div>
+          <details id="cli" class="guide">
             <summary>Set up the CLI</summary>
             <ol class="steps" role="list">
               <li class="step">
@@ -479,8 +655,8 @@ memoire memory recall "import"</code></pre>
               <li class="step">
                 <h3>Sign in and create a team</h3>
                 <p>
-                  Open <a href="https://app.memoire.network">app.memoire.network</a>, sign in and create a team.
-                  Databases, machines and keys belong to it.
+                  Open <a target="_blank" rel="noopener" href="https://app.memoire.network">app.memoire.network</a>,
+                  sign in and create a team. Databases, machines and keys belong to it.
                 </p>
               </li>
 
@@ -584,14 +760,16 @@ memoire memory recall "import"</code></pre>
               </li>
             </ol>
             <p class="sr-only" role="status" data-copy-status></p>
-            <a href="https://github.com/ligerian-labs/memoire/blob/main/docs/cli.md">CLI reference ↗</a>
+            <a target="_blank" rel="noopener" href="https://github.com/ligerian-labs/memoire/blob/main/docs/cli.md"
+              >CLI reference ↗</a
+            >
           </details>
         </div>
       </section>
     </main>
     <footer class="wrap" id="status">
       <a class="wordmark" href="#hero"><img src="./src/mark.svg" alt="" width="42" height="32" />memoire</a>
-      <a href="https://github.com/ligerian-labs/memoire">GitHub ↗</a>
+      <a target="_blank" rel="noopener" href="https://github.com/ligerian-labs/memoire">GitHub ↗</a>
       <a href="#hero">Back to top ↑</a>
     </footer>
     <script type="module" src="./src/main.ts"></script>

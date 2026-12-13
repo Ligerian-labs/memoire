@@ -1,0 +1,307 @@
+.demo h2 {
+  font-size: min(4.65vw, 78px);
+}
+.relay {
+  position: relative;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  height: clamp(135px, 13vw, 200px);
+  border-bottom: 1px solid var(--line);
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at center, #a5f42c15, transparent 70%),
+    radial-gradient(#d5ff9b23 0.65px, transparent 0.85px) center / 12px 12px,
+    #080a08;
+}
+.terminal:has(.enabled) .relay {
+  display: flex;
+}
+.relay .core {
+  position: relative;
+  height: 110%;
+  aspect-ratio: 1;
+}
+.core :is(canvas, img) {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+}
+.core img {
+  object-fit: contain;
+}
+.core canvas {
+  visibility: hidden;
+}
+.core.rendered canvas {
+  visibility: visible;
+}
+.core.rendered img {
+  visibility: hidden;
+}
+.endpoint {
+  position: absolute;
+  top: 50%;
+  width: 12%;
+  max-width: 62px;
+  min-width: 48px;
+  transform: translate(-50%, -50%);
+  text-align: center;
+  color: #ccd1c9;
+  transition: color 0.4s;
+}
+.scout {
+  left: 15%;
+}
+.echo {
+  left: 85%;
+}
+.endpoint svg {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  background: #10150e;
+  border: 1px solid #ffffff30;
+  border-radius: 50%;
+  stroke: currentColor;
+  stroke-width: 1.15;
+  fill: none;
+  transition:
+    box-shadow 0.6s,
+    border-color 0.6s;
+}
+.endpoint span {
+  position: absolute;
+  top: calc(100% + 6px);
+  width: 100%;
+  left: 0;
+  font: 400 11px/1.6 var(--mono);
+  text-align: center;
+}
+.relay[data-side="write"] .scout,
+.relay[data-side="read"] .echo {
+  color: var(--lime);
+}
+.relay[data-side="write"] .scout svg,
+.relay[data-side="read"] .echo svg {
+  box-shadow:
+    0 0 26px #baff392c,
+    inset 0 0 12px #baff391a;
+  border-color: #baff3988;
+}
+.relay .wire {
+  position: absolute;
+  left: 21%;
+  width: 58%;
+  height: 38%;
+  stroke: #caff804f;
+  stroke-width: 1;
+  fill: none;
+  overflow: visible;
+}
+.transmission {
+  stroke: var(--lime);
+  stroke-linecap: round;
+  stroke-width: 2.8;
+  stroke-dasharray: 9 110;
+  opacity: 0;
+}
+.relay[data-side="write"] .write,
+.relay[data-side="read"] .read {
+  animation: transmit 0.95s ease-in-out;
+  filter: drop-shadow(0 0 4px var(--lime));
+}
+@keyframes transmit {
+  from {
+    opacity: 0;
+    stroke-dashoffset: 10;
+  }
+  20%,
+  80% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    stroke-dashoffset: -99;
+  }
+}
+.editor {
+  padding: 0 6% 2%;
+}
+.switcher,
+.file-actions {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+.switcher {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 24px;
+}
+.switcher button {
+  font-size: 15px;
+  color: var(--soft);
+  padding: 19px 0 16px;
+  border-bottom: 2px solid transparent;
+}
+.switcher button[aria-pressed="true"] {
+  border-color: var(--lime);
+  color: white;
+}
+.switcher button:hover {
+  color: var(--lime);
+}
+.file-actions {
+  margin-top: 20px;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  justify-content: space-between;
+}
+#handoff h3 {
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: -0.025em;
+}
+#handoff p {
+  margin-top: 9px;
+  font-size: 16px;
+}
+#note,
+#received output {
+  display: block;
+  width: 100%;
+  padding: 16px;
+  margin-top: 12px;
+  border-radius: 10px;
+  border: 1px solid #ffffff36;
+  background: var(--bg);
+  color: var(--lime);
+  font-size: 16px;
+  font-family: inherit;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+#received output {
+  white-space: pre-wrap;
+}
+#handoff :is(#save, #read, .actions) {
+  margin-top: 22px;
+}
+#another {
+  color: var(--soft);
+  padding: 0 6px;
+}
+#start-title strong {
+  font-weight: inherit;
+}
+#save-hint {
+  color: var(--text);
+  margin: 0 auto 10px;
+  text-wrap: balance;
+}
+#console .btn {
+  margin-top: 8px;
+}
+#reset,
+.file-actions button {
+  min-height: 44px;
+}
+.start:has(.keep:not([hidden])) .actions {
+  margin-bottom: 16px;
+}
+.keep {
+  margin: 0 auto 34px;
+}
+#take-file {
+  gap: 0.38em;
+  max-width: 100%;
+}
+#take-file span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.transfer {
+  margin: 10px auto 28px;
+  padding: 0;
+  max-width: 760px;
+}
+.transfer pre {
+  text-align: left;
+  padding: 18px;
+  user-select: all;
+}
+.terminal .transfer {
+  margin: 0;
+  padding: 0 6% 6%;
+}
+.terminal .transfer p {
+  font-size: 15px;
+}
+@media (max-width: 930px) {
+  .demo h2 {
+    font-size: clamp(38px, 8.6vw, 58px);
+  }
+  .demo h2 br {
+    display: initial;
+  }
+}
+@media (max-width: 480px) {
+  .transfer pre {
+    padding: 14px;
+  }
+  .transfer code {
+    font-size: 11px;
+  }
+  .switcher button,
+  .file-actions button {
+    font-size: 13px;
+  }
+  .file-actions {
+    gap: 9px;
+  }
+  #reset {
+    white-space: nowrap;
+  }
+  .relay .core {
+    max-width: 43%;
+    height: auto;
+    width: 140px;
+  }
+  #received .actions {
+    justify-content: flex-start;
+    gap: 7px;
+  }
+  #received .btn {
+    font-size: 14px;
+    padding-inline: 16px;
+  }
+  #another {
+    font-size: 14px;
+  }
+  .relay .wire {
+    left: 23%;
+    width: 54%;
+  }
+  .relay {
+    height: 128px;
+  }
+}
+
+@media (max-width: 370px) {
+  .window {
+    gap: 7px;
+    font-size: 12px;
+  }
+  .local {
+    font-size: 10px;
+  }
+  #received .btn {
+    padding-inline: 12px;
+    gap: 7px;
+  }
+  #another {
+    padding-inline: 0;
+    font-size: 13px;
+  }
+}

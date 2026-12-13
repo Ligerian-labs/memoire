@@ -7,6 +7,9 @@ uniform float spin;
 uniform float pitch;
 uniform float roll;
 uniform float spread;
+uniform float reveal; // 0 is assembled, 1 separates all three disks
+uniform float selected; // signed height of the selected disk, 2 for the neutral poster
+
 out vec4 fragment;
 
 // Orthographic camera. All lengths are in platter radii.
@@ -106,6 +109,25 @@ vec3 wall(float x, float y, float index) {
   return col;
 }
 
+// Inside each disk, concentric data tracks, a channel of moving sectors
+// and a backlit optical hub come into view as the lid lifts.
+vec3 tracks(vec2 p, float index) {
+  float r = length(p);
+  float a = atan(p.y,p.x) + spin;
+  float shine = .12 + .72*pow(abs(cos(a-.67)),10.);
+  float fine = .5+.5*cos(r*460.);
+  vec3 metal = ice*(.09+.13*fine+.51*shine);
+  float phase = a + time*(.25-.27*index);
+  float sectors = step(.36,hash(vec2(floor(phase*23.),floor(r*28.))));
+  vec3 disc = metal*(.38+.12*cos(104.*r));
+  disc += acid*sectors*line(r-.63,.115)*(.16+.32*cos(176.*r));
+  disc += acid*(line(r-.47,.009)+line(r-.81,.004)+.38*line(r-.85,.003));
+  disc += ice*(.8*line(r-.94,.006)+.45*line(r-.78,.005))*shine;
+  disc += acid*(.48*soft(r-.39,.14)+line(r-.39,.012));
+  disc += ice*line(r-.395,.003);
+  return mix(disc, metal, smoothstep(.96,.97,r));
+}
+
 // Draw the visible cap and front half of a cylinder. The camera looks
 // down from the positive z axis. The other caps are lit from their cores.
 void platter(inout vec4 scene, vec2 p, float index) {
@@ -127,8 +149,17 @@ void platter(inout vec4 scene, vec2 p, float index) {
     top = acid*(.29+bright*rim+1.32*smoothstep(.02,.14,depth));
     top += ice*(.35*line(depth-.009,.004)+.19*line(depth-.041,.004)+.46*smoothstep(.05,.20,depth));
   }
+  if (reveal>0. && index<.5) top = mix(top,tracks(cap,index),reveal);
   vec3 col = mix(side,top,smoothstep(height-px,height+px,y));
   col += ice*.18*line(d+.004,.002);
+  if (reveal>0.) {
+    float focus = selected > 1.5 ? .68 : soft(index-selected,.55);
+    col *= mix(1.,.51+.65*focus,reveal);
+    float rim = min(y,height-y);
+    col += reveal*acid*(.08+.92*focus)*(
+      .91*line(d+.018,.006) + .3*soft(d+.025,.046)
+      + step(0.,rim)*(.95*line(rim-.024,.008)+.2*soft(rim,.08)));
+  }
   scene = mix(scene,vec4(col,1.),1.-smoothstep(-px,px,d));
 }
 
@@ -148,20 +179,46 @@ void core(inout vec4 scene, vec2 p, float gap, float index) {
   col += vec3(.55,.6,.87)*soft(beam,.014);
   col += vec3(.34,.38,.50)*line(beam-.04,.002);
   col += ice*.25*reflections(a);
-  scene = mix(scene,vec4(col,1.),1.-smoothstep(-px,px,d));
+  scene = mix(scene,vec4(col,1.),(1.-smoothstep(-px,px,d))*(1.-reveal));
+}
+
+// Project strands of travelling packets between the open disks. The
+// strands end on a ring inside each hub, following its tilt and rotation.
+void packets(inout vec4 scene, vec2 p, float gap, float index) {
+  if (reveal<=0. || abs(p.y)>gap*.5+tilt) return;
+  float x = p.x;
+  float z = sqrt(max(0.,.39*.39-x*x));
+  float y = p.y+tilt*z;
+  float col = floor(x*60.);
+  float seed = hash(vec2(col,index));
+  float axis = (col+.5)/60.;
+  float t = fract(p.y*1.6-time*(.4+seed*.5)+seed*65.);
+  float stream = line(x-axis,.002)*(.12+seed*.3+1.3*pow(t,11.));
+  float body = exp(-8.*x*x);
+  float pin = soft(x-axis,.0045)*soft(t-.98,.027);
+  float mask = 1.-smoothstep(gap*.5,gap*.5+.016,abs(y));
+  float core = (.21+.49*stream)*body + mask*step(abs(x),.39)*(stream+.5*pin);
+  float dust = step(.968,hash(vec2(col,floor(y*40.-time*6.))));
+  float mote = line(x-axis,.003)*line(fract(y*40.-time*6.)-.5,.13);
+  core += dust*mote*step(abs(x),.91)*1.3;
+  float alpha = reveal*(1.-smoothstep(gap*.5+.07,gap*.5+tilt,abs(p.y)));
+  scene.rgb += alpha*(acid*core+ice*pin*mask*step(abs(x),.39));
+  scene.a = min(1.,scene.a+alpha*core);
 }
 
 void main() {
-  px = 3.2/size;
+  px = (3.2+.52*reveal)/size;
   tilt = sin(pitch);
   vec2 p = (gl_FragCoord.xy-size*.5)*px;
   p.y += .024*sin(time*1.17);
   p = rotate(roll)*p;
-  float offset = .57 + spread;
+  float offset = .57 + spread + .45*reveal;
   vec4 scene = vec4(0.);
   platter(scene, p+vec2(0.,offset), -1.);
+  packets(scene, p+vec2(0.,offset*.5), offset-height,-1.);
   core(scene, p+vec2(0.,offset*.5), offset-height,-1.);
   platter(scene, p, 0.);
+  packets(scene, p-vec2(0.,offset*.5), offset-height,1.);
   core(scene, p-vec2(0.,offset*.5), offset-height,1.);
   platter(scene, p-vec2(0.,offset), 1.);
 
@@ -172,6 +229,9 @@ void main() {
   float seam = abs(y)-offset*.5;
   float glow = .18*soft(seam,.18)*soft(side,.16) + .42*soft(seam,.055)*soft(side,.08);
   glow += .15*soft(side,.17)*soft(abs(p.y)-offset*.5,.23)*smoothstep(.82,1.,abs(p.x));
+  float litHeight = selected > 1.5 ? clamp(round(p.y/offset), -1., 1.) : selected;
+  float illuminated = abs(p.y - litHeight*offset);
+  glow = mix(glow, .24*soft(illuminated,.39)*soft(side,.19)*smoothstep(.80,1.,abs(p.x)), reveal);
   scene.rgb += glow*acid;
   scene.a = min(1., scene.a+glow);
   scene.rgb += (hash(gl_FragCoord.xy)-.5)*.045*scene.a;

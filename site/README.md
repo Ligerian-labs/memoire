@@ -1,15 +1,29 @@
 # memoire landing page
 
 The public landing page runs as a static Vite build. Visitors can rotate a
-WebGL2 model with a pointer, touch or arrow keys. The same renderer supplies
-a still image for reduced motion, unavailable WebGL and disabled JavaScript.
-Sound is opt-in. The app and the self-hosting guide are direct links.
+WebGL2 model with a pointer, touch or arrow keys. **Explore layers** separates
+the three discs to walk through creating a database, writing a note and reading
+it from another session. Select a disc or its numbered button, or step through
+in order. Escape and **Exit tour** return to the opening view.
+
+The renderer also supplies stills of the assembled and expanded views for
+reduced motion or unavailable WebGL. Without JavaScript the assembled
+image, product details and CLI instructions remain visible. Sound is opt-in.
+External links open in a separate tab to preserve the local database.
 
 The playground runs SQLite in a dedicated worker. It loads sql.js and its
-WebAssembly only when the visitor creates a database. The sample data,
-edits and queries stay in memory in that tab. Reset, reload or a worker
-timeout discards the database. Downloading saves a SQLite file that the
-visitor can import into an empty memoire database.
+WebAssembly only when the visitor creates a database. Scout and Echo are
+sample roles the visitor plays. Both use the same local `notes` table as
+the SQL editor. Saving a note binds its text as a parameter. Reading as
+Echo queries the latest row, including any intervening SQL edits. The
+`agents` table includes example records to explore before writing a note.
+
+The sample data, edits and queries stay in memory in that tab. Reset,
+reload or a worker timeout discards the database. The playground and final
+section both export the current SQLite file and show the commands to import
+it into an empty memoire database. To check the transfer, change a value in
+the playground, import the file into a fresh test database, then use
+`memoire query` to read the changed value.
 
 ## Commands
 
@@ -23,7 +37,7 @@ corepack pnpm start        # serve dist/ on 127.0.0.1:28952
 corepack pnpm test         # smoke test of the build in Chromium
 corepack pnpm shots        # screenshots through the scroll, phone and desktop
 node tests/extras.mjs      # touch rotation, reduced motion and no-WebGL views
-node tests/poster.mjs      # regenerate src/database.webp using the dev server
+node tests/poster.mjs      # regenerate database.webp and layers.webp on the dev server
 ```
 
 `pnpm test` and `pnpm shots` need Playwright's Chromium once:
@@ -61,9 +75,12 @@ It binds loopback. Exposure beyond the host is the operator's choice.
 | `index.html` | All content, as plain semantic HTML |
 | `src/style.css` | Responsive layout, motion preferences and scroll effects |
 | `src/main.ts` | Navigation and initialization |
-| `src/hero.ts`, `database.frag`, `dust.ts`, `orbits.ts` | Model, lighting, particles and scroll interaction |
+| `src/hero.ts`, `renderer.ts`, `database.frag` | Rotation, lighting and the shared WebGL renderer |
+| `src/tour.ts`, `tour.css` | Layer selection, story and stills |
+| `src/dust.ts`, `orbits.ts` | Particle field, network and horizon |
 | `src/sound.ts` | Optional Web Audio soundtrack |
-| `src/playground.ts`, `sqlite.worker.ts` | Local database creation, queries and file export |
+| `src/playground.ts`, `sqlite.worker.ts` | Local database, handoff, SQL queries and export |
+| `src/relay.ts`, `relay.css` | Visual feedback for completed database operations |
 | `src/kinds.ts`, `access.ts`, `start.ts` | Lifetime simulation, key permissions and CLI setup |
 | `src/fonts/` | Martian Mono. Geist comes from Fontsource. The build serves both locally. |
 | `public/` | `robots.txt`, `llms.txt` and third-party licenses |

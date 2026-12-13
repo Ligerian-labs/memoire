@@ -1,3 +1,4 @@
+import { createRelay } from "./relay";
 import { must } from "./scene";
 import type { Request, Reply } from "./sqlite.worker";
 
@@ -29,81 +30,141 @@ export function playground(root: HTMLElement) {
   const sql = must<HTMLTextAreaElement>(root, "#sql");
   const download = must<HTMLButtonElement>(root, "#download");
   const rows = must(root, ".rows");
-  const next = must<HTMLElement>(root, ".next");
-  const transfer = must<HTMLElement>(root, ".transfer");
+  const note = must<HTMLInputElement>(root, "#note");
+  const save = must<HTMLButtonElement>(root, "#save");
+  const read = must<HTMLButtonElement>(root, "#read");
+  const received = must<HTMLElement>(root, "#received output");
+  const again = must<HTMLButtonElement>(root, "#another");
+  const finish = must<HTMLAnchorElement>(root, "#received a");
+  const relay = createRelay(must(root, ".relay"));
   const status = must(root, "#result");
+  const modes = root.querySelectorAll<HTMLButtonElement>(".switcher button");
+  const terminal = must(root, ".terminal");
+  const keep = must<HTMLElement>(document, "#start .keep");
+  const take = must<HTMLButtonElement>(keep, "#take-file");
+  const welcome = must<HTMLElement>(document, "#start-title strong:first-child");
+  const personal = must<HTMLElement>(document, "#start-title strong[hidden]");
+  const hint = must<HTMLElement>(document, "#save-hint");
+  const transfer = must<HTMLElement>(document, ".transfer");
+  const cli = must<HTMLDetailsElement>(document, "#cli");
   let worker: Worker | undefined;
   let timeout = 0;
 
   function pending(busy: boolean) {
-    create.disabled = run.disabled = download.disabled = name.disabled = busy;
+    for (const control of [create, run, download, take, name, save, read, note, ...modes]) control.disabled = busy;
     if (!busy) clearTimeout(timeout);
   }
 
-  function report(message: string, error = false) {
+  function report(message = "", error = false) {
     status.textContent = message;
     status.classList.toggle("error", error);
+  }
+
+  function mode(panel: string) {
+    for (const button of modes) {
+      const id = button.getAttribute("aria-controls")!;
+      const active = panel === id;
+      button.setAttribute("aria-pressed", String(active));
+      must<HTMLElement>(root, "#" + id).hidden = !active;
+    }
+    report();
+  }
+
+  function handoff(view: "compose" | "recall" | "received") {
+    for (const id of ["compose", "recall", "received"]) {
+      must<HTMLElement>(root, "#" + id).hidden = id !== view;
+    }
+  }
+
+  function ready(created: boolean) {
+    setup.hidden = welcome.hidden = created;
+    editor.hidden = keep.hidden = personal.hidden = hint.hidden = !created;
+    title.textContent = created ? name.value + ".sqlite" : "New database";
+    must(take, "span").textContent = created ? title.textContent : "";
   }
 
   function reset(error?: string) {
     pending(false);
     worker?.terminate();
     worker = undefined;
-    setup.hidden = false;
-    editor.hidden = next.hidden = transfer.hidden = true;
-    title.textContent = "New database";
+    ready(false);
+    transfer.hidden = true;
     rows.replaceChildren();
     sql.value = sql.defaultValue;
-    report(error ?? "", !!error);
+    note.value = note.defaultValue;
+    received.textContent = "";
+    relay("idle");
+    mode("handoff");
+    handoff("compose");
+    report(error, !!error);
     name.focus({ preventScroll: true });
   }
 
-  function request(command: Request) {
-    if (!worker || create.disabled) return;
-    pending(true);
-    const creating = command.action === "create";
-    transfer.hidden = true;
-    report(creating ? "Starting SQLite…" : "Working…");
-    timeout = window.setTimeout(
-      () => {
-        reset(
-          creating ? "SQLite took too long to load. Try again." : "Time limit reached. The local demo has been reset.",
-        );
-      },
-      creating ? 15000 : 5000,
-    );
-    worker.onmessage = ({ data }: MessageEvent<Reply>) => {
-      pending(false);
-      if ("error" in data) {
-        if (creating) reset("SQLite could not start. Reload the page or try the CLI setup below.");
-        else {
-          rows.replaceChildren();
-          report(data.error, true);
-        }
-        return;
+  function downloadFile(file: Uint8Array, fromEnd: boolean) {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([new Uint8Array(file)], { type: "application/vnd.sqlite3" }));
+    link.download = name.value + ".sqlite";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    must(transfer, "code").textContent =
+      `memoire db create ${name.value} --persistent\nmemoire import ${name.value} ${link.download}`;
+    // Keep the import instructions next to the button that exported the file.
+    if (fromEnd) keep.after(transfer);
+    else terminal.append(transfer);
+    transfer.hidden = false;
+    transfer.scrollIntoView({ block: "nearest" });
+  }
+
+  function show(data: Reply, command: Request, fromEnd: boolean) {
+    pending(false);
+    report();
+    if ("error" in data) {
+      if (command.action === "create") reset("SQLite could not start. Reload the page or try the CLI setup below.");
+      else {
+        rows.replaceChildren();
+        report(data.error, true);
       }
-      if ("file" in data) {
-        const link = document.createElement("a");
-        link.href = URL.createObjectURL(new Blob([new Uint8Array(data.file)], { type: "application/vnd.sqlite3" }));
-        link.download = name.value + ".sqlite";
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-        report("");
-        must(transfer, "code").textContent =
-          `memoire db create ${name.value} --persistent\nmemoire import ${name.value} ${link.download}`;
-        transfer.hidden = false;
-        return;
-      }
-      if (creating) {
-        setup.hidden = true;
-        editor.hidden = next.hidden = false;
-        title.textContent = name.value + ".sqlite";
-        run.focus({ preventScroll: true });
-      }
+    } else if ("file" in data) {
+      downloadFile(data.file, fromEnd);
+    } else if ("event" in data && data.event === "created") {
+      ready(true);
+      save.focus({ preventScroll: true });
+      relay("create");
+    } else if ("event" in data) {
+      rows.replaceChildren();
+      if (sql.value === sql.defaultValue) sql.value = "SELECT body FROM notes ORDER BY rowid DESC;";
+      handoff("recall");
+      read.focus({ preventScroll: true });
+      relay("write");
+    } else if ("note" in data) {
+      received.textContent = data.note;
+      handoff("received");
+      finish.focus({ preventScroll: true });
+      relay("read");
+    } else {
       rows.replaceChildren();
       if (data.columns.length) rows.append(table(data.columns, data.rows));
+      // A SQL edit may have changed what Echo would see.
+      if (!must<HTMLElement>(root, "#received").hidden) handoff("recall");
       report(data.message);
-    };
+      relay("query");
+    }
+  }
+
+  function request(command: Request, fromEnd = false) {
+    if (!worker || create.disabled) return;
+    pending(true);
+    transfer.hidden = true;
+    const creating = command.action === "create";
+    report(creating ? "Starting SQLite…" : "Working…");
+    timeout = window.setTimeout(
+      () =>
+        reset(
+          creating ? "SQLite took too long to load. Try again." : "Time limit reached. The local demo has been reset.",
+        ),
+      creating ? 15000 : 5000,
+    );
+    worker.onmessage = ({ data }: MessageEvent<Reply>) => show(data, command, fromEnd);
     worker.postMessage(command);
   }
 
@@ -122,10 +183,27 @@ export function playground(root: HTMLElement) {
     worker.onerror = () => reset("SQLite stopped. Create a new local database to try again.");
     request({ action: "create" });
   });
+  for (const button of modes) button.addEventListener("click", () => mode(button.getAttribute("aria-controls")!));
+  note.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") save.click();
+  });
+  save.addEventListener("click", () => {
+    if (note.reportValidity()) request({ action: "save", body: note.value });
+  });
+  read.addEventListener("click", () => request({ action: "read" }));
+  again.addEventListener("click", () => {
+    handoff("compose");
+    note.focus();
+    note.select();
+  });
   run.addEventListener("click", () => request({ action: "query", sql: sql.value }));
   sql.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) run.click();
   });
   download.addEventListener("click", () => request({ action: "download" }));
+  take.addEventListener("click", () => request({ action: "download" }, true));
+  must(transfer, "a").addEventListener("click", () => {
+    cli.open = true;
+  });
   must(root, "#reset").addEventListener("click", () => reset());
 }

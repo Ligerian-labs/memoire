@@ -31,7 +31,6 @@ const browser = await chromium.launch({
   args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
 });
 const phone = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
-const results = [];
 
 async function check(name, options, query, body) {
   const context = await browser.newContext(options);
@@ -47,9 +46,9 @@ async function check(name, options, query, body) {
     await page.evaluate(() => (document.documentElement.style.scrollBehavior = "auto"));
     await body(page);
     assert.deepEqual(problems, [], "console errors");
-    results.push(`ok    ${name}`);
+    console.log(`ok    ${name}`);
   } catch (error) {
-    results.push(`FAIL  ${name}: ${error.message}`);
+    console.error(`FAIL  ${name}: ${error.message}`);
     process.exitCode = 1;
   } finally {
     await context.close();
@@ -115,6 +114,86 @@ try {
     },
   );
 
+  for (const [label, options, query] of [
+    ["3D", { viewport: { width: 1440, height: 900 } }, "?scale=0.6"],
+    ["static", { ...phone, reducedMotion: "reduce" }, "?nogl"],
+  ]) {
+    await check(`${label}: interactive layer tour and keyboard exit`, options, query, async (page) => {
+      const explore = page.getByRole("button", { name: "Explore layers" });
+      assert.equal(await explore.count(), 1, "the stack has an Explore layers control");
+      await explore.click();
+      assert.ok(await page.getByRole("heading", { name: "Create a database." }).isVisible());
+      await page.getByRole("button", { name: "Next layer" }).click();
+      assert.ok(await page.getByRole("heading", { name: "Write a note." }).isVisible());
+      await page.getByRole("button", { name: "Layer 3", exact: false }).click();
+      assert.ok(await page.getByRole("heading", { name: "Pick it up." }).isVisible());
+      assert.equal(await page.locator(".tour a").getAttribute("href"), "#life");
+      assert.equal(await overflow(page), 0);
+      await page.keyboard.press("Escape");
+      assert.ok(await explore.isVisible());
+      assert.ok(await page.locator("h1").isVisible());
+
+      await explore.click();
+      const stage = page.locator(".stage");
+      if (label === "static") {
+        assert.match(await stage.evaluate((el) => getComputedStyle(el).backgroundImage), /layers-.*webp/);
+      }
+      const { width, height } = await stage.boundingBox();
+      await stage.click({ position: { x: width / 2, y: height / 2 } });
+      assert.ok(await page.getByRole("heading", { name: "Write a note." }).isVisible());
+      await page.getByRole("button", { name: "Previous layer" }).click();
+      assert.ok(await page.getByRole("heading", { name: "Create a database." }).isVisible());
+      await page.getByRole("button", { name: "Exit tour" }).click();
+      await explore.click();
+      await page.getByRole("button", { name: "Layer 3", exact: false }).click();
+      await page.getByRole("link", { name: "Try it now" }).click();
+      await page.waitForURL(/#life$/);
+      assert.ok(await explore.isVisible());
+    });
+  }
+
+  const narrowPhone = { ...phone, viewport: { width: 320, height: 568 }, reducedMotion: "reduce" };
+  await check("phone: real SQLite handoff, personalized finish and reset", narrowPhone, "?nogl#life", async (page) => {
+    await scrollInto(page, ".terminal");
+    await page.locator("#name").fill("relay-test");
+    await page.locator("#create").tap();
+    await page.locator(".editor").waitFor();
+    const note = page.getByLabel("Note from Scout");
+    assert.equal(await note.count(), 1, "can write a note as Scout");
+    const text = "Don't skip <checks>!";
+    await note.fill(text);
+    await page.getByRole("button", { name: "Save as Scout" }).tap();
+    await page.getByRole("button", { name: "Read as Echo" }).waitFor();
+    await page.getByRole("button", { name: "SQL editor" }).tap();
+    await page.locator("#sql").fill("UPDATE notes SET body = body || ' Done'; SELECT body FROM notes;");
+    await page.locator("#run").tap();
+    await page.getByRole("cell", { name: text + " Done" }).waitFor();
+    await page.getByRole("button", { name: "Agent handoff" }).tap();
+    await page.getByRole("button", { name: "Read as Echo" }).tap();
+    await page
+      .locator("#received")
+      .getByText(text + " Done", { exact: true })
+      .waitFor();
+    await page.getByRole("link", { name: "Keep this database" }).tap();
+    await page.waitForURL(/#start$/);
+    assert.match(await page.locator("#start-title").innerText(), /Take your data\s+with you/);
+    const promise = page.waitForEvent("download");
+    await page.locator("#start #take-file").tap();
+    assert.equal((await promise).suggestedFilename(), "relay-test.sqlite");
+    assert.match(
+      await page.locator("#start .transfer code").textContent(),
+      /memoire import relay-test relay-test.sqlite/,
+    );
+    const end = page.locator("#start .transfer pre");
+    assert.ok(await end.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight + 1));
+    await page.locator("#start .transfer a").tap();
+    assert.ok(await page.locator("#cli[open]").isVisible());
+    await page.locator("#reset").tap();
+    assert.ok(await page.locator("#take-file").isHidden());
+    assert.match(await page.locator("#start-title").innerText(), /Give your agents\s+a database/);
+    assert.equal(await overflow(page), 0);
+  });
+
   await check("phone: navigation, sound and touch controls", phone, "?scale=0.5", async (page) => {
     const menu = page.getByRole("button", { name: "Menu" });
     await menu.tap();
@@ -138,6 +217,7 @@ try {
     assert.ok(await page.locator("#name:invalid").count());
     await page.getByLabel("Database name").fill("demo-db");
     await create.tap();
+    await page.getByRole("button", { name: "SQL editor" }).tap();
     const sql = page.getByLabel("SQL query");
     await sql.fill("SELECT 6 * 7 AS answer");
     const run = page.getByRole("button", { name: "Run query" });
@@ -305,5 +385,3 @@ try {
   await browser.close();
   server.kill("SIGTERM");
 }
-
-console.log(results.join("\n"));

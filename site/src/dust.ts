@@ -38,7 +38,6 @@ export function drawDust(canvas: HTMLCanvasElement, model: HTMLCanvasElement) {
   }
   // Orbital traces pass behind the glass.
   for (const [radius, tilt, rotation, node] of [
-    [1.53, 0.41, -0.43, 3.33],
     [1.65, 0.42, -0.43, 0.56],
     [1.39, 0.53, 0.29, 6.03],
   ] as const) {
@@ -66,7 +65,7 @@ export function drawDust(canvas: HTMLCanvasElement, model: HTMLCanvasElement) {
       const y = height * (0.7 + z * (0.09 + wave * 0.63) - 0.21 * t);
       const brightness = Math.max(0, Math.min(1, (height - y) / 100)) * (0.08 + 0.92 * Math.exp(-Math.abs(t) * 4.7));
       const size = Math.min(2.4, 0.45 * z + rand() * 0.76);
-      ctx.globalAlpha = brightness * rand() * 0.73;
+      ctx.globalAlpha = brightness * rand() * 0.9;
       ctx.fillRect(x, y, size, size);
     }
   }
