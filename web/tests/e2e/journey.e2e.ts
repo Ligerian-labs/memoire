@@ -9,7 +9,12 @@ mkdirSync(shots, { recursive: true });
 let shot = 0;
 async function screenshot(page: Page, name: string): Promise<void> {
   shot += 1;
-  await page.screenshot({ path: join(shots, `${String(shot).padStart(2, '0')}-${name}.png`) });
+  // Finish entry transitions before capturing. Infinite scenery loops start at frame zero.
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.screenshot({
+    animations: 'disabled',
+    path: join(shots, `${String(shot).padStart(2, '0')}-${name}.png`),
+  });
 }
 
 const suffix = Date.now().toString(36);
@@ -79,13 +84,13 @@ test('register, create a team and databases, write, read, browse rows, restore a
 
   await test.step('register and confirm the email', async () => {
     await page.goto('/');
-    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
     await screenshot(page, 'sign-in');
     await page.getByRole('link', { name: 'Create one' }).click();
     // Both pages have an Email field: fill only once the register page is up.
     await expect(page.getByRole('heading', { name: 'Create an account' })).toBeVisible();
     await fill(page.getByLabel('Email'), email);
-    await fill(page.getByLabel('Password'), password);
+    await fill(page.getByLabel('Password', { exact: true }), password);
     await screenshot(page, 'register');
     await page.getByRole('button', { name: 'Create account' }).click();
     await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible();
@@ -309,6 +314,22 @@ CREATE VIRTUAL TABLE memoire_memory_fts USING fts5(title, body);`,
       .getByRole('navigation', { name: 'Main' })
       .getByRole('link', { name: 'Databases' })
       .click();
+    const island = page.getByRole('link', { name: 'scratch', exact: true });
+    await expect(island).toBeVisible();
+    await expect(island).toHaveAccessibleDescription(/burstable.*active/);
+    await island.focus();
+    await page.keyboard.press('ArrowLeft');
+    await expect(page.getByRole('link', { name: 'keeper', exact: true })).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(island).toBeFocused();
+    await screenshot(page, 'islands');
+    await island.press('Enter');
+    await expect(page).toHaveURL(/\/databases\/scratch\/console$/);
+    await page
+      .getByRole('navigation', { name: 'Main' })
+      .getByRole('link', { name: 'Databases' })
+      .click();
+    await page.getByRole('button', { name: 'Table view' }).click();
     const row = page.locator('tbody tr', { hasText: 'scratch' });
     await expect(row).toContainText('burstable');
     await expect(row).toContainText('active');
@@ -319,6 +340,10 @@ CREATE VIRTUAL TABLE memoire_memory_fts USING fts5(title, body);`,
   let key = '';
   await test.step('create a machine and mint its API key', async () => {
     await page.getByRole('link', { name: 'Machines and API keys' }).click();
+    await page.setViewportSize({ width: 320, height: 568 });
+    await expect(page.getByRole('button', { name: 'New API key' })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByRole('button', { name: 'New machine' }).click();
     const machine = page.getByRole('dialog', { name: 'New machine' });
     await fill(machine.getByLabel('Name'), 'ci-runner');
@@ -372,9 +397,9 @@ CREATE VIRTUAL TABLE memoire_memory_fts USING fts5(title, body);`,
 
   await test.step('sign out and back in', async () => {
     await page.getByRole('button', { name: 'Sign out' }).click();
-    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
     await fill(page.getByLabel('Email'), email);
-    await fill(page.getByLabel('Password'), password);
+    await fill(page.getByLabel('Password', { exact: true }), password);
     await page.getByRole('button', { name: 'Sign in' }).click();
     await expect(page.locator('tbody tr', { hasText: 'scratch' })).toBeVisible();
   });

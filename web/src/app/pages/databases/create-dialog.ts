@@ -4,6 +4,7 @@ import { Api } from '../../api/api';
 import { Database, Kind } from '../../api/memoire';
 import { DATABASE_NAME } from '../../format';
 import { describe } from '../../messages';
+import { Island } from '../../ui/island';
 import { Modal } from '../../ui/modal';
 import { SessionStore } from '../../session';
 
@@ -17,7 +18,7 @@ export const TTL_CHOICES = [
 
 @Component({
   selector: 'app-create-database',
-  imports: [FormsModule, Modal],
+  imports: [FormsModule, Modal, Island],
   template: `
     <dialog appModal (closed)="cancelled.emit()" aria-labelledby="create-title">
       <form (ngSubmit)="submit()">
@@ -50,7 +51,7 @@ export const TTL_CHOICES = [
               [checked]="kind() === 'burstable'"
               (change)="kind.set('burstable')"
             />
-            <strong>Burstable</strong>
+            <app-island [name]="name" kind="burstable" /><strong>Burstable</strong>
             <span
               >Scratch space. Expires when idle, at most 7 days after creation. No backups.</span
             >
@@ -63,7 +64,7 @@ export const TTL_CHOICES = [
               [checked]="kind() === 'persistent'"
               (change)="kind.set('persistent')"
             />
-            <strong>Persistent</strong>
+            <app-island [name]="name" kind="persistent" /><strong>Persistent</strong>
             <span>Lives until deleted. Snapshots every 6 hours, kept 7 days.</span>
           </label>
         </fieldset>
@@ -92,7 +93,8 @@ export const TTL_CHOICES = [
   styles: `
     .kinds {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      min-width: 0;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 8px;
       margin: 0;
       padding: 0;
@@ -106,13 +108,26 @@ export const TTL_CHOICES = [
     }
     .kind {
       display: grid;
-      grid-template-columns: auto 1fr;
+      grid-template-columns: auto minmax(0, 1fr);
       gap: 2px 8px;
       align-items: start;
       padding: 10px;
       border: 1px solid var(--rule-strong);
       border-radius: var(--radius);
       cursor: pointer;
+    }
+    .kind app-island {
+      grid-column: 1/-1;
+      grid-row: 1;
+      justify-self: center;
+      --island-size: 88px;
+      transition: transform 0.2s;
+    }
+    .kind.on app-island {
+      transform: translateY(-4px);
+    }
+    .kind strong {
+      overflow-wrap: anywhere;
     }
     .kind.on {
       border-color: var(--accent);
@@ -123,7 +138,7 @@ export const TTL_CHOICES = [
       accent-color: var(--accent);
     }
     .kind span {
-      grid-column: 2;
+      grid-column: 1 / -1;
       font-size: 12px;
       color: var(--ink-2);
     }

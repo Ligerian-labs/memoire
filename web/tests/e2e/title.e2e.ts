@@ -1,0 +1,52 @@
+import { expect, test } from '@playwright/test';
+
+test('the optional star hunt can be finished and replayed without disturbing sign-in', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const password = page.getByLabel('Password', { exact: true });
+  await expect(password).toBeVisible();
+  await password.fill('synthetic-example');
+  await page.getByRole('button', { name: 'Show password' }).click();
+  await expect(password).toHaveAttribute('type', 'text');
+  await page.getByRole('button', { name: 'Hide password' }).click();
+  await expect(password).toHaveAttribute('type', 'password');
+  const sound = page.getByRole('button', { name: 'Sound' });
+  await expect(sound).toHaveAttribute('aria-pressed', 'false');
+  await sound.click();
+  await expect(sound).toHaveAttribute('aria-pressed', 'true');
+  await sound.click();
+  await page.getByRole('button', { name: 'Pause animations' }).click();
+  await expect(page.getByRole('button', { name: 'Resume animations' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.getAnimations().length)).toBe(0);
+  await page.getByRole('button', { name: 'Resume animations' }).click();
+  await expect.poll(() => page.evaluate(() => document.getAnimations().length)).toBeGreaterThan(0);
+  await page.getByRole('button', { name: 'Collect star 1' }).press('Enter');
+  await expect(page.getByRole('status')).toContainText('1 / 3');
+  await page.getByRole('button', { name: 'Collect star 2' }).click();
+  await page.getByRole('button', { name: 'Collect star 3' }).click();
+  await expect(page.getByRole('status')).toContainText('Starfall');
+  await page.getByRole('button', { name: 'Play again' }).click();
+  await expect(page.getByRole('button', { name: /Collect star/ })).toHaveCount(3);
+  await expect(password).toHaveValue('synthetic-example');
+});
+
+test('the whole scene and forms fit a small phone with reduced motion', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Resume animations' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.getAnimations().length)).toBe(0);
+  for (const number of [1, 2, 3]) {
+    const star = page.getByRole('button', { name: 'Collect star ' + number });
+    await expect(star).toBeInViewport({ ratio: 1 });
+    await star.click();
+  }
+  await expect(page.getByRole('status')).toContainText('Starfall');
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeEnabled();
+  await page.getByRole('link', { name: 'Create one' }).click();
+  await expect(page.getByRole('heading', { name: 'Create an account' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await expect(page.getByRole('button', { name: 'Create account' })).toBeEnabled();
+});

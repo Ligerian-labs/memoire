@@ -4,12 +4,14 @@ import { Router } from '@angular/router';
 import { slugify } from '../../format';
 import { describe } from '../../messages';
 import { SessionStore } from '../../session';
+import { Island } from '../../ui/island';
 
 @Component({
   selector: 'app-new-team',
-  imports: [FormsModule],
+  imports: [FormsModule, Island],
   template: `
     <section class="page">
+      <app-island [name]="slug" kind="persistent" />
       <div class="page-head"><h1>New team</h1></div>
       @if (!session.teams().length) {
         <p class="muted">
@@ -54,11 +56,36 @@ import { SessionStore } from '../../session';
     </section>
   `,
   styles: `
+    .page {
+      max-width: 620px;
+      margin-inline: auto;
+      --island-size: clamp(110px, 21vh, 210px);
+      padding-bottom: 60px;
+    }
+    app-island,
+    .page-head {
+      justify-self: center;
+    }
+    app-island {
+      animation: drift 4s ease-in-out infinite;
+    }
+    .muted {
+      text-align: center;
+      color: var(--ink);
+    }
     .content-form {
       display: grid;
       gap: 14px;
-      max-width: 440px;
-      padding: 16px;
+      padding: 24px;
+      border: 2px solid var(--rule-strong);
+    }
+    button {
+      width: 100%;
+      height: 42px;
+      justify-content: center;
+    }
+    .field {
+      gap: 6px;
     }
   `,
 })

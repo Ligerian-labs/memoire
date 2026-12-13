@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 69 18" shape-rendering="crispEdges">
+  <title>memoire</title>
+  <defs>
+    <linearGradient id="ice" x2="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".6" stop-color="#fff8ff"/>
+      <stop offset=".6" stop-color="#eae4ff"/>
+      <stop offset=".85" stop-color="#eae4ff"/>
+      <stop offset=".85" stop-color="#d0beff"/>
+    </linearGradient>
+    <path id="m" d="M0 0H3V1H4V0H6V1H8V0H10V1H11V9H8V2H7V3H6V9H4V2H3V9H0Z"/>
+    <path id="e" fill-rule="evenodd" d="M0 1H1V0H7V1H8V5H3V7H8V8H7V9H1V8H0ZM3 2V3H5V2Z"/>
+    <g id="letters">
+      <use xlink:href="#m" x="1"/>
+      <use xlink:href="#e" x="14"/>
+      <use xlink:href="#m" x="24"/>
+      <path fill-rule="evenodd" d="M37 1H38V0H44V1H45V8H44V9H38V8H37ZM40 2V7H42V2Z"/>
+      <path d="M47 0H50V9H47ZM52 0H55V1H56V0H58V3H56V4H55V9H52Z"/>
+      <use xlink:href="#e" x="60"/>
+    </g>
+  </defs>
+  <g transform="translate(0 6)">
+    <use xlink:href="#letters" y="2" stroke="#0a052a" stroke-width="2"/>
+    <use xlink:href="#letters" stroke="#0a052a" stroke-width="2"/>
+    <use xlink:href="#letters" y="2" fill="#7345bd"/>
+    <use xlink:href="#letters" y="1" fill="#a287ff"/>
+    <use xlink:href="#letters" fill="url(#ice)"/>
+  </g>
+  <path d="M48 0H49V1H50V2H51V3H50V4H49V5H48V4H47V3H46V2H47V1H48Z" fill="#ffcc57"/>
+  <path d="M48 1H49V3H47V2H48Z" fill="#fff9bd"/>
+</svg>

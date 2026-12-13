@@ -1,39 +1,81 @@
-:host {
-  display: grid;
-  place-items: center;
-  min-height: 100vh;
-  padding: 24px;
-}
-.card {
-  display: grid;
-  gap: 16px;
-  width: min(380px, 100%);
-  padding: 24px;
-  border: 1px solid var(--rule);
-  border-radius: 6px;
-  background: var(--surface);
-}
-.brand {
+h1 {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-family: var(--mono);
-  font-weight: 600;
-  font-size: 15px;
+  gap: 15px;
+  justify-content: center;
+  font: normal clamp(30px, 2.8vw, 40px)/1 var(--pixel);
+  color: #fff9ff;
+  text-shadow: 0 3px #644797;
+  text-align: center;
 }
-.brand img {
-  width: 22px;
-  height: 22px;
+h1::before,
+h1::after {
+  content: '';
+  flex: 1;
+  height: 14px;
+  background:
+    url('/favicon.svg') right center / 14px no-repeat,
+    linear-gradient(90deg, transparent, #b995eb) left center / calc(100% - 13px) 2px no-repeat;
+}
+h1::after {
+  transform: rotate(180deg);
 }
 form {
   display: grid;
-  gap: 12px;
+  gap: 22px;
+  margin-top: 24px;
 }
 .btn.primary {
   justify-content: center;
-  height: 34px;
+  font: normal 30px/1 var(--pixel);
+  letter-spacing: 0.02em;
+  gap: 12px;
+  height: 54px;
+  margin-top: 4px;
+}
+.btn app-icon {
+  font-size: 18px;
+}
+.btn:hover app-icon {
+  animation: point 0.7s ease-in-out infinite alternate;
+}
+@keyframes point {
+  to {
+    transform: translateX(4px);
+  }
+}
+p {
+  margin-top: 22px;
+  overflow-wrap: anywhere;
 }
 .switch {
-  font-size: 13px;
-  color: var(--ink-2);
+  text-align: center;
+  font: 14px/1.5 var(--mono);
+  color: #c6bee3;
+  margin-top: 28px;
+}
+.switch a {
+  color: var(--gold);
+  text-decoration: none;
+  font-weight: bold;
+}
+.switch a:hover {
+  text-decoration: underline;
+}
+form .alert {
+  margin-top: 0;
+}
+@media (max-width: 600px), (max-height: 740px) {
+  form {
+    gap: 14px;
+    margin-top: 16px;
+  }
+  .switch {
+    margin-top: 22px;
+    font-size: 13px;
+  }
+  .btn.primary {
+    height: 46px;
+    font-size: 26px;
+  }
 }

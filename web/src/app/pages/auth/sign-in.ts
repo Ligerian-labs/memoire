@@ -4,15 +4,17 @@ import { Router, RouterLink } from '@angular/router';
 import { safeNext } from '../../guards';
 import { describe } from '../../messages';
 import { SessionStore } from '../../session';
+import { Icon } from '../../ui/icon';
+import { Credentials } from './credentials';
+import { TitleScreen } from './title-screen';
 
 @Component({
   selector: 'app-sign-in',
-  imports: [FormsModule, RouterLink],
+  imports: [TitleScreen, FormsModule, RouterLink, Credentials, Icon],
   styleUrl: './auth.css',
   template: `
-    <main class="card">
-      <div class="brand"><img src="favicon.svg" alt="" />memoire</div>
-      <h1>Sign in</h1>
+    <app-title-screen>
+      <h1>Welcome back</h1>
       @if (session.restoreError(); as failure) {
         <p class="alert" role="alert">
           Could not reach your session: {{ explain(failure) }}
@@ -22,29 +24,16 @@ import { SessionStore } from '../../session';
         </p>
       }
       <form (ngSubmit)="submit()">
-        <label class="field">
-          <span>Email</span>
-          <input type="email" name="email" autocomplete="username" required [(ngModel)]="email" />
-        </label>
-        <label class="field">
-          <span>Password</span>
-          <input
-            type="password"
-            name="password"
-            autocomplete="current-password"
-            required
-            [(ngModel)]="password"
-          />
-        </label>
+        <app-credentials [(email)]="email" [(password)]="password" />
         @if (error()) {
           <p class="alert" role="alert">{{ error() }}</p>
         }
         <button class="btn primary" type="submit" [disabled]="busy()">
-          {{ busy() ? 'Signing in…' : 'Sign in' }}
+          <app-icon name="play" /> {{ busy() ? 'Signing in…' : 'Sign in' }}
         </button>
       </form>
       <p class="switch">No account yet? <a routerLink="/register">Create one</a></p>
-    </main>
+    </app-title-screen>
   `,
 })
 export class SignIn {

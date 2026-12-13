@@ -1,0 +1,210 @@
+.page {
+  gap: 16px;
+}
+.page-head h1 {
+  font-size: clamp(34px, 4vw, 48px);
+}
+.page-head .primary {
+  font-size: 24px;
+  height: 42px;
+}
+.primary app-icon {
+  font-size: 17px;
+}
+.toolbar {
+  gap: 16px;
+}
+.segmented {
+  margin-right: auto;
+}
+.segmented button {
+  height: 34px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font: 20px var(--pixel);
+}
+.segmented app-icon {
+  font-size: 14px;
+}
+.segmented button[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.segmented button:hover {
+  color: var(--gold);
+}
+.check {
+  color: var(--ink-2);
+}
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: 20px;
+  color: var(--ink);
+  text-shadow: 0 2px var(--bg);
+  font: 30px var(--pixel);
+}
+.empty app-island {
+  --island-size: clamp(154px, 30vh, 310px);
+}
+.islands {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 42px 24px;
+  margin-block: clamp(30px, 7vh, 80px);
+  animation: arrive 0.32s ease-out;
+}
+.islands a {
+  display: grid;
+  justify-items: center;
+  position: relative;
+  gap: 14px;
+  color: var(--ink);
+  text-decoration: none;
+  width: clamp(248px, 20vw, 310px);
+  grid-template-columns: minmax(0, 1fr);
+  --island-size: clamp(170px, 14vw, 220px);
+}
+.islands:not(:has(> :nth-child(3))) a {
+  --island-size: clamp(200px, min(26vw, 33vh), 320px);
+  width: clamp(246px, 32vw, 420px);
+}
+app-island {
+  animation: drift 4s ease-in-out infinite;
+  transition:
+    filter 0.2s,
+    scale 0.2s;
+  filter: drop-shadow(0 10px 24px #7051ee55);
+}
+.expired app-island {
+  filter: grayscale(1);
+}
+.islands a:is(:hover, :focus-visible) app-island {
+  filter: drop-shadow(0 0 18px #fbc25399);
+  scale: 1.07;
+}
+.islands a::before {
+  content: '';
+  position: absolute;
+  opacity: 0;
+  top: -38px;
+  width: 28px;
+  height: 16px;
+  background: var(--gold);
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% 25%,
+    83% 25%,
+    83% 50%,
+    66% 50%,
+    66% 75%,
+    58% 75%,
+    58% 100%,
+    42% 100%,
+    42% 75%,
+    34% 75%,
+    34% 50%,
+    17% 50%,
+    17% 25%,
+    0 25%
+  );
+}
+.islands a:is(:hover, :focus-visible)::before {
+  opacity: 1;
+  animation: drift 0.7s ease-in-out infinite;
+}
+.label {
+  text-align: center;
+  width: min(262px, 100%);
+  border: 2px solid #7864b8;
+  border-radius: var(--radius);
+  background: linear-gradient(#2c2157f7, #151039f7);
+  padding: 10px 14px;
+  box-shadow:
+    0 0 0 3px #0e072c,
+    0 5px #0e072c,
+    inset 0 0 0 2px #3b2b68;
+  transition: border-color 0.15s;
+}
+a:is(:hover, :focus-visible) .label {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+.label strong {
+  display: block;
+  font: 600 16px/1.3 var(--mono);
+  overflow-wrap: anywhere;
+  margin-bottom: 6px;
+}
+.label p {
+  font: 12px var(--mono);
+  color: var(--ink-2);
+  margin-top: 7px;
+}
+.badge + .badge {
+  margin-left: 5px;
+}
+@media (max-width: 600px) {
+  .page-head .primary {
+    font-size: 19px;
+    height: 36px;
+  }
+  .page-head .faint {
+    display: none;
+  }
+  .page-head {
+    column-gap: 4px;
+  }
+  .toolbar {
+    gap: 10px;
+  }
+  .toolbar .btn,
+  .segmented button {
+    padding: 0 7px;
+  }
+  .segmented app-icon {
+    display: none;
+  }
+  .islands {
+    gap: 48px 14px;
+    margin-block: 32px;
+  }
+  .islands a:not(:only-child) {
+    --island-size: min(36vw, 155px);
+    width: calc(50% - 7px);
+    gap: 6px;
+  }
+  .label {
+    padding: 10px 4px;
+  }
+  .label strong {
+    font-size: 14px;
+  }
+  .label p {
+    min-height: 2.5em;
+    font-size: 11px;
+  }
+  .badge {
+    padding: 0 4px;
+    font-size: 11px;
+  }
+}
+@media (max-width: 370px) {
+  .toolbar {
+    gap: 6px;
+  }
+  .toolbar .btn,
+  .segmented button {
+    padding: 0 5px;
+    font-size: 13px;
+    font-family: var(--sans);
+  }
+  .check {
+    font-size: 12px;
+    gap: 4px;
+  }
+}

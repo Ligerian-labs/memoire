@@ -1,0 +1,230 @@
+:host,
+.scene,
+.lights {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+:host {
+  z-index: -1;
+}
+.scene {
+  background: url('/moonrise.webp') center / 100% 100% no-repeat;
+  height: 100%;
+  max-height: 76vw;
+  margin: auto 0;
+}
+@media (min-aspect-ratio: 2/1) {
+  .scene {
+    height: min(50vw, 122%);
+    top: -4%;
+    bottom: auto;
+  }
+}
+@media (max-aspect-ratio: 4/3) {
+  .scene {
+    mask-image: linear-gradient(transparent, #000 10%, #000 85%, transparent);
+  }
+}
+@media (max-width: 760px), (max-aspect-ratio: 1/1) {
+  :host {
+    height: var(--sky-height);
+  }
+  .scene {
+    margin: 0;
+    top: 0;
+    height: 100%;
+    max-height: none;
+    left: auto;
+    width: max(100%, calc(var(--sky-height) * 1.78));
+    mask-image: linear-gradient(#000 84%, transparent);
+  }
+}
+.star {
+  position: absolute;
+  transform: translate(-50%, -50%);
+}
+button {
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  background: none;
+  padding: 0;
+  border: none;
+  width: 48px;
+  height: 48px;
+}
+button img {
+  width: clamp(23px, 2vw, 34px);
+  filter: drop-shadow(0 0 6px #ffae00) drop-shadow(0 0 14px #ffe171);
+  animation: bob 1.9s steps(10) infinite;
+  transition: scale 0.18s;
+}
+button:is(:hover, :focus-visible) img {
+  scale: 1.45;
+}
+@keyframes bob {
+  50% {
+    transform: translateY(-8px);
+  }
+}
+.burst {
+  display: block;
+  color: #fff9b2;
+  text-shadow:
+    2px 2px #420d52,
+    -2px -2px #420d52;
+  font: 32px var(--pixel);
+  opacity: 0;
+  animation: claim 0.82s ease-out;
+}
+@keyframes claim {
+  0% {
+    transform: scale(0.6);
+    opacity: 1;
+  }
+  40% {
+    transform: scale(1.3) translateY(-14px);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-55px);
+    opacity: 0;
+  }
+}
+i,
+b,
+.meteor,
+.waterfall {
+  position: absolute;
+  display: block;
+}
+i {
+  width: 4px;
+  height: 4px;
+  background: white;
+  box-shadow:
+    0 0 8px 3px #ffdc72,
+    0 -6px #fff3dc,
+    0 6px #fff3dc,
+    6px 0 #fff3dc,
+    -6px 0 #fff3dc;
+  animation: glint 3s ease-in-out infinite;
+}
+@keyframes glint {
+  0%,
+  65%,
+  100% {
+    opacity: 0;
+    scale: 0.4;
+  }
+  81% {
+    opacity: 1;
+    scale: 1.3;
+  }
+}
+b {
+  width: 4px;
+  height: 4px;
+  background: #fff69a;
+  box-shadow: 0 0 5px 1px #ff9917;
+  animation: firefly 6.7s ease-in-out infinite;
+}
+@keyframes firefly {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  45% {
+    opacity: 1;
+    transform: translate(-1vw, -4vh);
+  }
+  100% {
+    transform: translate(1vw, -13vh);
+  }
+}
+.meteor {
+  top: 0;
+  left: 51%;
+  width: 13%;
+  height: 2px;
+  background: linear-gradient(90deg, white, transparent);
+  box-shadow: -8px 0 5px #f4e3ff;
+  opacity: 0;
+  rotate: -30deg;
+  animation: fall 8s linear infinite;
+}
+.meteor::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: -1px;
+  width: 5px;
+  height: 5px;
+  background: white;
+  box-shadow: 0 0 8px 2px #f3d9ff;
+}
+.shower {
+  animation: fall 2.8s linear 2;
+  height: 3px;
+  background: linear-gradient(90deg, #fffbbc, #ffaa6799, transparent);
+}
+@keyframes fall {
+  0% {
+    opacity: 0;
+    translate: 0 -4vh;
+  }
+  3% {
+    opacity: 1;
+  }
+  18%,
+  100% {
+    opacity: 0;
+    translate: -40vw 23vw;
+  }
+}
+.won i {
+  animation-duration: 1.55s;
+}
+.waterfall {
+  left: 68.9%;
+  top: 53%;
+  width: 2.2%;
+  height: 17.5%;
+  overflow: hidden;
+}
+.far {
+  left: 86.6%;
+  top: 47%;
+  width: 0.7%;
+  height: 10%;
+}
+.near {
+  left: 60%;
+  top: 51%;
+  width: 0.7%;
+}
+.waterfall::before {
+  content: '';
+  display: block;
+  height: 16%;
+  width: 11%;
+  background: #fffd;
+  box-shadow:
+    0.34vw -3vh #fff9,
+    0.8vw -7vh #fffa,
+    1.5vw -4vh #fffc,
+    1.3vw 2vh #bdfaff;
+  animation: water 0.94s linear infinite;
+}
+.near::before {
+  animation-delay: -0.4s;
+}
+@keyframes water {
+  from {
+    transform: translateY(-220%);
+  }
+  to {
+    transform: translateY(1200%);
+  }
+}

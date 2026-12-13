@@ -3,14 +3,16 @@ import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { Api } from '../../api/api';
 import { describe } from '../../messages';
+import { Icon } from '../../ui/icon';
+import { Credentials } from './credentials';
+import { TitleScreen } from './title-screen';
 
 @Component({
   selector: 'app-register',
-  imports: [FormsModule, RouterLink],
+  imports: [TitleScreen, FormsModule, RouterLink, Credentials, Icon],
   styleUrl: './auth.css',
   template: `
-    <main class="card">
-      <div class="brand"><img src="favicon.svg" alt="" />memoire</div>
+    <app-title-screen>
       @if (sentTo(); as address) {
         <h1>Check your email</h1>
         <p>
@@ -21,32 +23,17 @@ import { describe } from '../../messages';
       } @else {
         <h1>Create an account</h1>
         <form (ngSubmit)="submit()">
-          <label class="field">
-            <span>Email</span>
-            <input type="email" name="email" autocomplete="email" required [(ngModel)]="email" />
-          </label>
-          <label class="field">
-            <span>Password</span>
-            <input
-              type="password"
-              name="password"
-              autocomplete="new-password"
-              minlength="12"
-              required
-              [(ngModel)]="password"
-            />
-            <small>At least 12 characters.</small>
-          </label>
+          <app-credentials [(email)]="email" [(password)]="password" [registering]="true" />
           @if (error()) {
             <p class="alert" role="alert">{{ error() }}</p>
           }
           <button class="btn primary" type="submit" [disabled]="busy()">
-            {{ busy() ? 'Creating…' : 'Create account' }}
+            <app-icon name="play" /> {{ busy() ? 'Creating…' : 'Create account' }}
           </button>
         </form>
         <p class="switch">Already registered? <a routerLink="/sign-in">Sign in</a></p>
       }
-    </main>
+    </app-title-screen>
   `,
 })
 export class Register {

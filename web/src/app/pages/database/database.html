@@ -2,6 +2,9 @@
   <div class="page-head">
     <a class="back" routerLink="/databases">Databases</a>
     <span class="faint">/</span>
+    @if (ctx.database(); as db) {
+      <app-island [name]="db.name" [kind]="db.kind" />
+    }
     <h1 class="mono">{{ ctx.name() }}</h1>
     @if (ctx.database(); as db) {
       <span class="badge" [class]="db.kind">{{ db.kind }}</span>

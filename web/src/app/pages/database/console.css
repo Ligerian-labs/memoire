@@ -10,6 +10,7 @@
 }
 .console {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   border: 1px solid var(--rule-strong);
   border-radius: var(--radius);
   background: var(--surface);
@@ -33,7 +34,7 @@
 }
 .writing .bar {
   background: var(--write-soft);
-  border-bottom-color: #efc58f;
+  border-bottom-color: var(--write);
 }
 .write-note {
   font-size: 12.5px;
@@ -49,19 +50,20 @@
 .editor {
   display: block;
   width: 100%;
-  min-height: 150px;
+  min-height: 180px;
   padding: 10px 12px;
   border: 0;
   border-radius: 0;
-  background: var(--surface);
+  background: var(--sunken);
+  color: #b9f4fe;
   font-family: var(--mono);
   font-size: 13px;
   line-height: 1.55;
   tab-size: 2;
 }
 .editor:focus {
-  box-shadow: none;
-  background: #fcfdfe;
+  box-shadow: inset 3px 0 var(--focus);
+  background: var(--sunken);
 }
 .params {
   display: grid;
@@ -72,9 +74,6 @@
 .params span {
   font-size: 12px;
   color: var(--ink-2);
-}
-.run {
-  border-top: 1px solid var(--rule);
 }
 .run .faint {
   font-size: 12.5px;
@@ -89,18 +88,28 @@
 }
 .result header {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
   gap: 10px;
   min-width: 0;
 }
 .n {
   flex: none;
-  min-width: 20px;
+  min-width: 24px;
+  text-align: center;
+  padding: 2px;
+  background: var(--accent-soft);
+  border-radius: 3px;
   font-family: var(--mono);
   font-size: 12px;
-  color: var(--ink-3);
+  color: var(--accent);
 }
 .stmt {
+  flex: 1 1 10ch;
   overflow: hidden;
   color: var(--ink-2);
   text-overflow: ellipsis;
@@ -108,9 +117,10 @@
 }
 .stat {
   flex: none;
-  padding: 0 6px;
+  padding: 2px 6px;
+  color: var(--ok);
   border-radius: 3px;
-  background: var(--sunken);
+  background: var(--ok-soft);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -119,6 +129,36 @@
   max-height: 8em;
   margin-top: 4px;
   overflow: auto;
-  color: #5c140c;
+  color: var(--danger);
   white-space: pre-wrap;
+}
+
+.run {
+  border-top: 1px solid var(--rule);
+  position: relative;
+  padding-block: 9px 13px;
+}
+.run .btn {
+  font: 21px var(--pixel);
+}
+.run app-icon {
+  font-size: 13px;
+}
+[aria-busy='true'] .run::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 25%;
+  height: 3px;
+  background: var(--gold);
+  animation: scan 0.8s steps(30) infinite alternate;
+}
+@keyframes scan {
+  to {
+    transform: translateX(300%);
+  }
+}
+.result {
+  animation: arrive 0.22s ease-out backwards;
 }

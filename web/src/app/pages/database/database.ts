@@ -4,6 +4,7 @@ import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/rou
 import { Api } from '../../api/api';
 import { bytes, duration, relative, timestamp } from '../../format';
 import { describe } from '../../messages';
+import { Island } from '../../ui/island';
 import { Modal } from '../../ui/modal';
 import { TTL_CHOICES } from '../databases/create-dialog';
 import { DatabaseContext } from './context';
@@ -11,7 +12,7 @@ import { MEMORY_PREFIX } from './groups';
 
 @Component({
   selector: 'app-database',
-  imports: [FormsModule, RouterOutlet, RouterLink, RouterLinkActive, Modal],
+  imports: [FormsModule, RouterOutlet, RouterLink, RouterLinkActive, Modal, Island],
   providers: [DatabaseContext],
   templateUrl: './database.html',
   styleUrl: './database.css',

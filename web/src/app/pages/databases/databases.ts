@@ -1,22 +1,38 @@
-import { Component, OnDestroy, effect, inject, signal, untracked } from '@angular/core';
+import {
+  Component,
+  ElementRef,
+  OnDestroy,
+  effect,
+  inject,
+  signal,
+  untracked,
+  viewChildren,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { Api } from '../../api/api';
 import { Database } from '../../api/memoire';
 import { bytes, duration, relative, timestamp } from '../../format';
 import { describe } from '../../messages';
 import { SessionStore } from '../../session';
+import { GameSettings } from '../../ui/game-controls';
+import { Icon } from '../../ui/icon';
+import { Island } from '../../ui/island';
 import { CreateDatabaseDialog } from './create-dialog';
 
 @Component({
   selector: 'app-databases',
-  imports: [FormsModule, CreateDatabaseDialog],
+  imports: [FormsModule, RouterLink, CreateDatabaseDialog, Island, Icon],
+  styleUrl: './databases.css',
   templateUrl: './databases.html',
 })
 export class Databases implements OnDestroy {
   private readonly api = inject(Api);
   private readonly router = inject(Router);
   readonly session = inject(SessionStore);
+  private readonly game = inject(GameSettings);
+  private readonly islands = viewChildren<ElementRef<HTMLAnchorElement>>('island');
+  readonly tableView = this.game.tableView;
   readonly items = signal<Database[]>([]);
   readonly next = signal<string | null>(null);
   readonly loading = signal(true);
@@ -67,6 +83,12 @@ export class Databases implements OnDestroy {
     } finally {
       if (generation === this.generation) this.loading.set(false);
     }
+  }
+
+  focusIsland(index: number): void {
+    const links = this.islands();
+    links[(index + links.length) % links.length].nativeElement.focus();
+    this.game.chime(440);
   }
 
   open(database: Database): void {

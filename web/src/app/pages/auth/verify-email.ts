@@ -2,15 +2,15 @@ import { Component, OnInit, inject, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { describe } from '../../messages';
 import { SessionStore } from '../../session';
+import { TitleScreen } from './title-screen';
 
 /** The landing of identity's verification link: `/auth/verify-email#token=…`. */
 @Component({
   selector: 'app-verify-email',
-  imports: [RouterLink],
+  imports: [TitleScreen, RouterLink],
   styleUrl: './auth.css',
   template: `
-    <main class="card">
-      <div class="brand"><img src="favicon.svg" alt="" />memoire</div>
+    <app-title-screen>
       <h1>Confirm your email</h1>
       @if (error()) {
         <p class="alert" role="alert">{{ error() }}</p>
@@ -18,7 +18,7 @@ import { SessionStore } from '../../session';
       } @else {
         <p class="muted">Confirming…</p>
       }
-    </main>
+    </app-title-screen>
   `,
 })
 export class VerifyEmail implements OnInit {

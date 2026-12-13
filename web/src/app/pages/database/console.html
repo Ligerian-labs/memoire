@@ -1,4 +1,4 @@
-<div class="console" [class.writing]="ctx.mode() === 'write'">
+<div class="console" [attr.aria-busy]="running()" [class.writing]="ctx.mode() === 'write'">
   <div class="bar">
     <div class="segmented" role="group" aria-label="Mode">
       <button type="button" [attr.aria-pressed]="ctx.mode() === 'read'" (click)="setMode('read')">
@@ -66,6 +66,7 @@
       (click)="run()"
       [disabled]="running() || !ctx.sql.trim()"
     >
+      <app-icon name="play" />
       {{ running() ? 'Running…' : ctx.mode() === 'write' ? 'Run write' : 'Run' }} <kbd>Ctrl ↵</kbd>
     </button>
     @if (ctx.lastRun(); as run) {
@@ -89,7 +90,7 @@
 @if (ctx.lastRun(); as run) {
   <div class="results" data-testid="results">
     @for (result of run.results; track $index; let i = $index) {
-      <section class="result">
+      <section class="result" [style.animation-delay.ms]="i < 5 ? i * 45 : 180">
         <header>
           <span class="n">{{ i + 1 }}</span>
           <code class="stmt" [title]="run.statements[i]">{{ run.statements[i] }}</code>

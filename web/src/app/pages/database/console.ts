@@ -6,11 +6,12 @@ import { cell, parseParams, ParamsError } from '../../api/values';
 import { describe } from '../../messages';
 import { splitStatements } from '../../sql/split';
 import { Grid } from '../../ui/grid';
+import { Icon } from '../../ui/icon';
 import { DatabaseContext } from './context';
 
 @Component({
   selector: 'app-console',
-  imports: [FormsModule, Grid],
+  imports: [FormsModule, Grid, Icon],
   templateUrl: './console.html',
   styleUrl: './console.css',
 })
