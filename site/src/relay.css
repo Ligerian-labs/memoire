@@ -33,6 +33,24 @@
 .local {
   gap: 12px;
 }
+#api-limit {
+  margin-left: auto;
+  color: var(--soft);
+  font-size: 11px;
+  white-space: nowrap;
+}
+#api-limit b {
+  font-weight: 500;
+  color: var(--lime);
+}
+#api-limit.lowered b {
+  color: #ffac80;
+}
+#api-limit:not([hidden]) + .local {
+  margin-left: 10px;
+  padding-left: 20px;
+  border-left: 1px solid var(--line);
+}
 .setup {
   min-width: 0;
 }
@@ -88,6 +106,54 @@
   display: block;
   width: 100%;
   height: var(--art);
+}
+.packet {
+  --travel: clamp(8px, 4vw, 52px);
+  position: absolute;
+  left: 33.333%;
+  top: calc(var(--art) / 2);
+  translate: -50% -50%;
+  pointer-events: none;
+  color: var(--lime);
+  font: 500 clamp(10px, 1.2vw, 15px)/1 var(--mono);
+  padding: 0.55em 0.7em;
+  background: #0c140e;
+  border: 1px solid currentColor;
+  border-radius: 2em;
+  box-shadow: 0 0 22px #aaff452e;
+}
+.to-echo {
+  left: 66.667%;
+}
+.packet.reverse:not(.own) {
+  color: #82e2ff;
+  box-shadow: 0 0 22px #38bdff40;
+}
+.relay:is([data-side="read"], [data-side="write"], [data-side="scout-read"], [data-side="echo-write"]) .packet {
+  animation: transfer-batch 1s ease-in-out both;
+}
+.relay:is([data-side="echo-write"], [data-side="scout-read"]) .packet {
+  animation-direction: reverse;
+}
+.packet:not(.reverse)::after {
+  content: " →";
+}
+.packet.reverse::before {
+  content: "← ";
+}
+@keyframes transfer-batch {
+  0% {
+    opacity: 0;
+    transform: translateX(calc(-1 * var(--travel)));
+  }
+  25%,
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(var(--travel));
+  }
 }
 .relay .core {
   position: absolute;
@@ -162,6 +228,14 @@
 .task .text-btn:hover {
   color: var(--lime);
 }
+#alternative {
+  color: #82e2ff;
+}
+#alternative:hover {
+  color: white;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
 .switcher[hidden] + #simulation {
   padding: 20px 0 10px;
 }
@@ -186,6 +260,10 @@
   background: #82e2ff;
   transform-origin: left;
   transition: transform 90ms linear;
+}
+.terminal:has([data-side="scout-send"]) .progress span {
+  background: var(--lime);
+  transform-origin: right;
 }
 .comparison {
   margin-top: 16px;
@@ -244,6 +322,14 @@
   border-top: 1px solid var(--line);
   padding-top: 6px;
   justify-content: space-between;
+}
+#keep-run {
+  display: inline-flex;
+  align-items: center;
+  color: var(--soft);
+}
+#keep-run:hover {
+  color: var(--lime);
 }
 #handoff h3 {
   font-size: 20px;
@@ -376,6 +462,14 @@
   }
 }
 @media (max-width: 760px) {
+  .file-actions {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  #keep-run {
+    order: 1;
+    font-size: 13px;
+  }
   .demo h2 br {
     display: initial;
   }
@@ -404,6 +498,16 @@
   }
 }
 @media (max-width: 480px) {
+  #api-limit:not([hidden]) + .local {
+    display: none;
+  }
+  .packet {
+    padding: 0.4em;
+  }
+  .relay .packet::before,
+  .relay .packet::after {
+    display: none;
+  }
   .chapter.demo {
     width: 92%;
     padding-top: 36px;
@@ -491,6 +595,9 @@
 }
 
 @media (max-width: 370px) {
+  .local {
+    gap: 6px;
+  }
   .switcher button {
     font-size: 12px;
   }

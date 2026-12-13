@@ -106,8 +106,10 @@ export function createAgents(canvas: HTMLCanvasElement, motion: MediaQueryList) 
     turn += (pointer - turn) * 0.15;
     ctx.clearRect(0, 0, w, h);
     for (const scout of [true, false]) {
-      const sending = side === (scout ? "write" : "read");
-      const busy = sending || side === (scout ? "probe" : "retry") || (!scout && side === "send");
+      const writing = side === (scout ? "write" : "echo-write");
+      const reading = side === (scout ? "scout-read" : "read");
+      const busy =
+        writing || reading || side === (scout ? "probe" : "retry") || side === (scout ? "scout-send" : "send");
       ctx.save();
       ctx.translate(w * (scout ? 1 / 6 : 5 / 6), h / 2);
       ctx.fillStyle = ctx.strokeStyle = scout ? lime : blue;
@@ -115,7 +117,7 @@ export function createAgents(canvas: HTMLCanvasElement, motion: MediaQueryList) 
       if (!scout) ctx.scale(-1, 1);
       const startX = radius * 0.73;
       ctx.translate(startX, 0);
-      link(ctx, w / 3 - startX, radius, time, sending ? (scout ? pulse : 1 - pulse) : 0);
+      link(ctx, w / 3 - startX, radius, time, writing ? pulse : reading ? 1 - pulse : 0);
       ctx.restore();
       const intensity = busy ? 1 : 0.55;
       const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, radius * 1.5);
@@ -150,7 +152,7 @@ export function createAgents(canvas: HTMLCanvasElement, motion: MediaQueryList) 
   canvas.addEventListener("pointerleave", () => (pointer = 0));
   motion.addEventListener("change", wake);
   return (operation: string) => {
-    if (operation === "send" && side === operation) return;
+    if ((operation === "send" || operation === "scout-send") && side === operation) return;
     side = operation;
     start = performance.now();
     wake();

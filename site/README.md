@@ -35,12 +35,24 @@ writes that value to the `memory` table. Echo queries the row to send
 the lookup. Echo then starts at 400 and retries three times. The comparison
 counts Echo’s requests only. No external API or model is called.
 
-**Edit batch size** loads an example SQL update. Run it, then choose
-**Run with memory**. Echo reads the edited value of 25 and makes 40
-requests. Try a value above 50 to trigger retries. **Run history** loads
-a query for the `runs` table, which records each transfer before the
-animation starts. Skip the replay or switch tabs at any point. Reduced
-motion shows the result immediately.
+Choose **Cut limit to 25** to reverse the handoff. Echo tries Scout’s
+50, retries at 25 and writes its own row alongside Scout’s. Choose **Use
+Echo’s fix** or **Use Scout’s row** in either order. Scout queries the
+selected row each time. With the default values, Scout sends 1,000 records
+in 40 requests with Echo’s advice or 41 with its own. **Restart at 50**
+runs discovery again and keeps the notes and run history.
+
+**Edit batch size** loads an example SQL update for the advice the other
+agent will read. At the original limit it changes Scout’s batch to 25.
+After the cut it changes Echo’s to 10. Run the query and try the result.
+Smaller batches can avoid retries and still cost more requests.
+
+**Run history** queries the `runs` table. Each row records the sender
+(`agent`), simulated `api_limit`, whether the sender used the other
+agent’s row (`shared`), both batch sizes and transfer counts. SQLite
+saves the run and any discovery together before playback begins. Skip
+the replay or switch tabs at any point. Reduced motion shows the result
+immediately.
 
 **Write your own note** starts the handoff directly. After database
 creation, **Agent handoff**, **Simulation** and **SQL editor** use the

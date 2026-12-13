@@ -73,8 +73,7 @@ export function playground(root: HTMLElement, cue: (operation: string) => void) 
   }
 
   function mode(panel: string) {
-    simulation.finish();
-    relay("idle");
+    simulation.setVisible(panel === "simulation");
     for (const button of modes) {
       const id = button.getAttribute("aria-controls")!;
       const active = panel === id;
@@ -180,6 +179,7 @@ export function playground(root: HTMLElement, cue: (operation: string) => void) 
       if (!must<HTMLElement>(root, "#received").hidden) handoff("recall");
       simulation.edited();
       test.hidden = history.hidden;
+      test.textContent = simulation.lowered() ? "Use Echo’s fix →" : "Run with memory →";
       report(data.message);
       relay("query");
     }
@@ -223,15 +223,17 @@ export function playground(root: HTMLElement, cue: (operation: string) => void) 
     worker.onerror = () => reset("SQLite stopped. Create a new local database to try again.");
     request({ action: "create", body, demo });
   }
-  function showStage() {
-    terminal.scrollIntoView({ block: "start" });
+  function showStage(behavior: ScrollBehavior = "auto") {
+    terminal.scrollIntoView({ block: "start", behavior });
   }
   create.addEventListener("click", () => createDatabase());
-  simulation.play.addEventListener("click", () => {
-    if (!worker) return createDatabase(undefined, true);
-    showStage();
-    request({ action: "simulate", scenario: simulation.scenario() });
-  });
+  for (const button of [simulation.play, simulation.alternative]) {
+    button.addEventListener("click", () => {
+      if (!worker) return createDatabase(undefined, true);
+      showStage();
+      request({ action: "simulate", scenario: simulation.scenario(button) });
+    });
+  }
   transmit.addEventListener("submit", (event) => {
     event.preventDefault();
     if (send.disabled) return;
@@ -268,8 +270,10 @@ export function playground(root: HTMLElement, cue: (operation: string) => void) 
   });
   test.addEventListener("click", () => {
     mode("simulation");
-    showStage();
-    request({ action: "simulate", scenario: "shared" });
+    // On mobile WebKit an immediate Skip can interrupt the scroll from the
+    // taller SQL panel and leave the comparison below the viewport.
+    showStage("instant");
+    request({ action: "simulate", scenario: simulation.lowered() ? "corrected" : "shared" });
   });
   function example(query: string) {
     test.hidden = true;
@@ -283,7 +287,8 @@ export function playground(root: HTMLElement, cue: (operation: string) => void) 
     editMemory.click();
   });
   editMemory.addEventListener("click", () => {
-    example("UPDATE memory SET batch_size = 25 WHERE agent = 'Scout';\nSELECT * FROM memory;");
+    const change = simulation.lowered() ? "10 WHERE agent = 'Echo'" : "25 WHERE agent = 'Scout'";
+    example(`UPDATE memory SET batch_size = ${change};\nSELECT * FROM memory;`);
   });
   history.addEventListener("click", () => example("SELECT * FROM runs ORDER BY rowid DESC;"));
   run.addEventListener("click", () => request({ action: "query", sql: sql.value }));

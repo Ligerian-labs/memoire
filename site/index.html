@@ -240,7 +240,7 @@
         <div class="section-head">
           <p class="eyebrow">01 &nbsp; / &nbsp; Playground</p>
           <h2 id="life-title">Two agents. <br />One database<span>.</span></h2>
-          <p>Run two sample agents in your browser. They share a real SQLite file you can keep.</p>
+          <p>Change the API limit and watch two simulated agents teach each other. Keep their SQLite file.</p>
         </div>
         <div class="terminal panel">
           <div class="window">
@@ -264,10 +264,13 @@
               <small id="format">Use 2–63 lowercase letters, digits or hyphens. Start with a letter.</small>
             </div>
             <span id="filename" hidden></span>
+            <span id="api-limit" hidden>API limit <b>50</b></span>
             <span class="local"><span class="live"></span> Local SQLite</span>
           </div>
           <div class="relay" aria-hidden="true">
             <canvas class="field"></canvas>
+            <span class="packet to-scout" hidden></span>
+            <span class="packet to-echo" hidden></span>
             <div class="core">
               <img src="./src/database.webp" alt="" width="1200" height="1200" />
               <canvas width="440" height="440"></canvas>
@@ -301,7 +304,7 @@
                     Write your own note <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
                   </button>
                   <button type="button" class="btn" id="skip-run" hidden>Skip to result</button>
-                  <a class="text-btn" id="keep-run" href="#start" hidden>Keep this database →</a>
+                  <button type="button" class="text-btn" id="alternative" hidden></button>
                 </div>
               </div>
               <div class="progress" hidden><span></span></div>
@@ -357,6 +360,7 @@ SELECT * FROM agents ORDER BY tasks DESC;</textarea>
             </div>
             <div class="file-actions" hidden>
               <button type="button" id="download" class="text-btn">Download SQLite file ↓</button>
+              <a class="text-btn" id="keep-run" href="#start" hidden>Keep this database →</a>
               <button type="button" class="text-btn" id="reset">Reset demo</button>
             </div>
           </div>

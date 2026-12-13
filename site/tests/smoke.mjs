@@ -226,8 +226,8 @@ try {
       .locator(".rows tbody tr")
       .evaluateAll((rows) => rows.map((row) => Array.from(row.cells, (cell) => cell.textContent)));
     assert.deepEqual(history, [
-      ["0", "400", "50", "3", "23", "1000"],
-      ["1", "50", "50", "0", "20", "1000"],
+      ["0", "400", "50", "3", "23", "1000", "Echo", "50"],
+      ["1", "50", "50", "0", "20", "1000", "Echo", "50"],
     ]);
     await button("Edit memory").tap();
     await page.locator("#sql").fill("UPDATE memory SET batch_size = 25; SELECT batch_size FROM memory;");
@@ -248,6 +248,124 @@ try {
     assert.ok(await shared.isHidden());
     assert.ok(await button("Run demo").isVisible());
   });
+
+  await check("simulation: Scout can learn from Echo or repeat the retry", narrowPhone, "?nogl#life", async (page) => {
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    const tap = (name) => button(name).tap();
+    const shared = page.locator("#shared-result");
+    const solo = page.locator("#solo-result");
+    await tap("Run demo");
+    await tap("Run without memory");
+    await solo.getByText("23 requests").waitFor();
+    assert.ok(await button("Cut limit to 25").isVisible(), "can lower the API limit without SQL");
+    await tap("Cut limit to 25");
+    await page.locator("#task-title").getByText(/Scout/).waitFor();
+    assert.match(await page.locator("#task-detail").innerText(), /50 → 25/);
+    assert.deepEqual(await page.locator(".packet:visible").allTextContents(), ["50", "25"]);
+    assert.ok(await solo.isHidden());
+    await tap("Use Scout’s row");
+    await solo.getByText("41 requests").waitFor();
+    assert.match(await solo.innerText(), /1 retry/);
+    assert.ok(await shared.isHidden());
+    await tap("Use Echo’s fix");
+    await shared.getByText("40 requests").waitFor();
+    assert.match(await shared.innerText(), /0 retries/);
+    assert.ok(await solo.isVisible());
+    assert.equal(await page.locator("#task-title").textContent(), "Echo saved Scout 1 request.");
+    assert.deepEqual(await page.locator(".packet.reverse:visible").allTextContents(), ["25", "25"]);
+    assert.ok(await solo.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight));
+    assert.equal(await overflow(page), 0);
+
+    await tap("SQL editor");
+    await tap("Run history");
+    await tap("Run query");
+    await page.locator(".rows tbody tr").nth(4).waitFor();
+    const runs = await page
+      .locator(".rows tbody tr")
+      .evaluateAll((rows) => rows.map((row) => Array.from(row.cells, (cell) => cell.textContent)));
+    assert.deepEqual(runs.slice(0, 3), [
+      ["1", "25", "25", "0", "40", "1000", "Scout", "25"],
+      ["0", "50", "25", "1", "41", "1000", "Scout", "25"],
+      ["1", "50", "25", "1", "41", "1000", "Echo", "25"],
+    ]);
+    await tap("Edit memory");
+    assert.match(await page.locator("#sql").inputValue(), /'Echo'/);
+    await tap("Run query");
+    await page.getByRole("cell", { name: "10" }).waitFor();
+    await page.getByRole("cell", { name: "50" }).waitFor();
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.evaluate(() => (document.documentElement.style.scrollBehavior = ""));
+    await page.locator("#test-memory").tap();
+    await tap("Skip to result");
+    await shared.getByText("100 requests").waitFor();
+    assert.equal(await page.locator("#task-title").textContent(), "Scout’s row saved 59 requests.");
+    assert.ok(await solo.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight));
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await tap("Restart at 50");
+    await shared.getByText("20 requests").waitFor();
+    assert.ok(await solo.isHidden());
+    await tap("Reset demo");
+    assert.ok(await button("Cut limit to 25").isHidden());
+    assert.equal(await page.locator(".packet:visible").count(), 0);
+  });
+
+  await check("simulation: reverse the handoff once, even when interrupted", {}, "?nogl#life", async (page) => {
+    const click = (name) => page.getByRole("button", { name, exact: true }).click();
+    await click("Run demo");
+    await click("Skip to result");
+    assert.ok(
+      await page.getByRole("button", { name: "Cut limit to 25" }).isVisible(),
+      "can change the limit immediately",
+    );
+    await click("Cut limit to 25");
+    await page.locator(".relay[data-side=echo-write]").waitFor();
+    await click("SQL editor");
+    await page.locator("#sql").fill("SELECT agent, batch_size FROM memory ORDER BY agent;");
+    await click("Run query");
+    await page.getByRole("cell", { name: "Echo" }).waitFor();
+    assert.deepEqual(await page.locator(".rows td").allTextContents(), ["Echo", "25", "Scout", "50"]);
+    await click("Simulation");
+    await click("Use Echo’s fix");
+    await page.locator(".relay[data-side=scout-read]").waitFor();
+    await click("Skip to result");
+    await click("Use Scout’s row");
+    await page.locator("#solo-result").getByText("41 requests").waitFor();
+    await click("SQL editor");
+    await click("Run history");
+    await click("Run query");
+    await page.locator(".rows td").first().waitFor();
+    assert.equal(await page.locator(".rows tbody tr").count(), 4);
+    await click("Simulation");
+    await click("Restart at 50");
+    await click("Skip to result");
+    await click("Cut limit to 25");
+    await click("Reset demo");
+    assert.ok(await page.locator("#skip-run").isHidden());
+  });
+
+  await check(
+    "simulation: failed run logging rolls back Echo’s correction",
+    narrowPhone,
+    "?nogl#life",
+    async (page) => {
+      await page.locator("#simulate").tap();
+      await page.locator("#shared-result").waitFor();
+      await page.locator("[aria-controls=console]").tap();
+      await page.locator("#sql").fill("DROP TABLE runs;");
+      await page.locator("#run").tap();
+      await page.locator("#result").getByText("Statement executed.").waitFor();
+      await page.locator("[aria-controls=simulation]").tap();
+      const cut = page.getByRole("button", { name: "Cut limit to 25" });
+      assert.ok(await cut.isVisible(), "can test the change after using SQL");
+      await cut.tap();
+      await page.locator("#result.error").getByText(/runs/).waitFor();
+      await page.locator("[aria-controls=console]").tap();
+      await page.locator("#sql").fill("SELECT * FROM memory;");
+      await page.locator("#run").tap();
+      await page.getByRole("cell", { name: "Scout" }).waitFor();
+      assert.deepEqual(await page.locator(".rows td").allTextContents(), ["Scout", "50"]);
+    },
+  );
 
   await check(
     "simulation: skip, interrupt, preserve notes and recover from bad data",

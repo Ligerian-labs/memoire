@@ -58,7 +58,8 @@ async function execute(request: Request): Promise<Reply> {
     db.run(`
       CREATE TABLE memory (agent TEXT PRIMARY KEY, batch_size INTEGER);
       CREATE TABLE runs (
-        shared INTEGER, first_batch INTEGER, batch_size INTEGER, retries INTEGER, requests INTEGER, records INTEGER
+        shared INTEGER, first_batch INTEGER, batch_size INTEGER, retries INTEGER, requests INTEGER, records INTEGER,
+        agent TEXT, api_limit INTEGER
       );
       CREATE TABLE notes (body TEXT);
       CREATE TABLE agents (id INTEGER PRIMARY KEY, name TEXT, tasks INTEGER);
