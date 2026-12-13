@@ -1,4 +1,6 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, inject, signal, viewChild } from '@angular/core';
+import { Router, RouterOutlet } from '@angular/router';
+import { Entry } from '../../ui/warp';
 import { GameControls, GameSettings } from '../../ui/game-controls';
 import { Icon } from '../../ui/icon';
 import { Stack } from '../../ui/stack/stack';
@@ -6,7 +8,8 @@ import { Dust } from '../../ui/dust';
 
 @Component({
   selector: 'app-title-screen',
-  imports: [GameControls, Icon, Stack, Dust],
+  host: { '[class.launching]': 'launching()' },
+  imports: [RouterOutlet, GameControls, Icon, Stack, Dust],
   template: `
     <canvas appDust></canvas>
     <header>
@@ -17,9 +20,9 @@ import { Dust } from '../../ui/dust';
     <main>
       <section>
         <div class="eyebrow">SQLite for AI agents</div>
-        <ng-content />
+        <router-outlet />
       </section>
-      <app-stack #stack [open]="found().length === 3">
+      <app-stack #stack [open]="launching() || found().length === 3">
         @for (star of [1, 2, 3]; track star) {
           <div class="star" [class.right]="star === 2" [class.low]="star === 3">
             @if (!found().includes(star)) {
@@ -65,9 +68,26 @@ import { Dust } from '../../ui/dust';
   styleUrl: './title-screen.css',
 })
 export class TitleScreen {
+  private readonly router = inject(Router);
+  private readonly destroy = inject(DestroyRef);
   private readonly game = inject(GameSettings);
+  private readonly entry = inject(Entry);
+  private readonly stack = viewChild.required('stack', { read: ElementRef<HTMLElement> });
+  readonly launching = signal(false);
   readonly found = signal<number[]>([]);
   readonly rays = Array.from({ length: 24 }, (_, i) => i);
+
+  async enter(url: string) {
+    await this.launch('enter');
+    if (!this.destroy.destroyed) await this.router.navigateByUrl(url);
+  }
+
+  async launch(kind: 'enter' | 'mail') {
+    if (this.destroy.destroyed) return;
+    this.launching.set(!this.game.paused());
+    await this.entry.launch(kind, this.stack().nativeElement.getBoundingClientRect());
+    this.launching.set(false);
+  }
 
   collect(star: number): void {
     this.found.update((current) => [...current, star]);

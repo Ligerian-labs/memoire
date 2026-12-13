@@ -47,6 +47,7 @@ test('the whole scene and forms fit a small phone with reduced motion', async ({
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeEnabled();
   await page.getByRole('link', { name: 'Create one' }).click();
   await expect(page.getByRole('heading', { name: 'Create an account' })).toBeVisible();
+  await expect(page.getByRole('status')).toContainText('Starfall');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   await expect(page.getByRole('button', { name: 'Create account' })).toBeEnabled();
 });
@@ -67,4 +68,33 @@ test('the stack opens even without WebGL and replay reassembles it', async ({ pa
   await expect(page.getByRole('img', { name: 'Open database layers' })).toBeVisible();
   await page.getByRole('button', { name: 'Play again' }).click();
   await expect(stack).toBeVisible();
+});
+
+test('a failed attempt stays on the form and paused registration skips the launch', async ({
+  page,
+}) => {
+  await page.goto('/register');
+  await page.getByLabel('Email').fill('nova@example.test');
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
+  let attempts = 0;
+  await page.route('**/v1/identity/registrations', async (route) => {
+    attempts++;
+    if (attempts === 1) {
+      await route.fulfill({ status: 409, json: { error: { code: 'email_taken' } } });
+    } else {
+      await route.fulfill({ json: { status: 'pending' } });
+    }
+  });
+  const create = page.getByRole('button', { name: 'Create account' });
+  await create.click();
+  await expect(page.getByRole('alert')).toContainText('already exists');
+  await expect(page.locator('app-warp')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Pause animations' }).click();
+  await page.locator('form').evaluate((form: HTMLFormElement) => {
+    form.requestSubmit();
+    form.requestSubmit();
+  });
+  await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible();
+  expect(attempts).toBe(2);
+  await expect(page.locator('app-warp')).toHaveCount(0);
 });
