@@ -1,132 +1,220 @@
+.chapter.demo {
+  display: block;
+  max-width: 1180px;
+  padding-block: clamp(52px, 8vh, 105px) clamp(72px, 10vw, 150px);
+}
+.demo .section-head {
+  position: static;
+  text-align: center;
+  max-width: none;
+  margin-bottom: clamp(22px, 4vh, 46px);
+}
+.demo .eyebrow {
+  justify-content: center;
+}
 .demo h2 {
-  font-size: min(4.65vw, 78px);
+  font-size: min(5.3vw, 78px);
+  margin: 18px 0;
+}
+.demo h2 br {
+  display: none;
+}
+.window {
+  position: relative;
+  min-height: 55px;
+  background: #0c0f0d;
+  z-index: 1;
+}
+.setup.enabled,
+.local {
+  display: flex;
+  align-items: center;
+}
+.local {
+  gap: 12px;
+}
+.setup {
+  min-width: 0;
+}
+.setup .icon {
+  margin-left: 9px;
+  width: 14px;
+  height: 14px;
+  stroke: var(--mute);
+}
+#name {
+  min-width: 0;
+  color: var(--lime);
+  background: none;
+  font: inherit;
+  border: none;
+  padding: 6px 0;
+  border-bottom: 1px dashed #c2ff4990;
+}
+#format {
+  position: absolute;
+  left: 3%;
+  top: 100%;
+  max-width: 94%;
+  border-radius: 10px;
+  background: #181e17;
+  padding: 12px;
+  font:
+    14px/1.5 Geist,
+    sans-serif;
+  color: var(--soft);
+}
+#name:not(:focus) ~ #format {
+  display: none;
 }
 .relay {
-  position: relative;
+  --art: clamp(120px, min(22vw, 32vh), 310px);
   display: none;
-  align-items: center;
-  justify-content: center;
-  height: clamp(135px, 13vw, 200px);
+  position: relative;
+  isolation: isolate;
   border-bottom: 1px solid var(--line);
   overflow: hidden;
   background:
-    radial-gradient(ellipse at center, #a5f42c15, transparent 70%),
-    radial-gradient(#d5ff9b23 0.65px, transparent 0.85px) center / 12px 12px,
-    #080a08;
+    radial-gradient(ellipse 29% 92% at 17% 39%, #8ede281a, transparent),
+    radial-gradient(ellipse 29% 92% at 83% 39%, #379ed421, transparent),
+    radial-gradient(ellipse at center, #95d6590e, transparent 70%),
+    radial-gradient(#cefbc123 0.7px, transparent 0.9px) center / 14px 14px,
+    #070a09;
 }
 .terminal:has(.enabled) .relay {
-  display: flex;
+  display: block;
+}
+.field {
+  display: block;
+  width: 100%;
+  height: var(--art);
 }
 .relay .core {
-  position: relative;
-  height: 110%;
+  position: absolute;
+  left: 50%;
+  top: calc(var(--art) / 2);
+  width: min(33%, var(--art));
   aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
 }
 .core :is(canvas, img) {
   position: absolute;
   width: 100%;
   height: 100%;
 }
-.core img {
-  object-fit: contain;
-}
-.core canvas {
+.core canvas,
+.core.rendered img {
   visibility: hidden;
 }
 .core.rendered canvas {
   visibility: visible;
 }
-.core.rendered img {
-  visibility: hidden;
-}
-.endpoint {
-  position: absolute;
-  top: 50%;
-  width: 12%;
-  max-width: 62px;
-  min-width: 48px;
-  transform: translate(-50%, -50%);
+.agents {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
   text-align: center;
-  color: #ccd1c9;
-  transition: color 0.4s;
+  padding-bottom: clamp(18px, 2vw, 30px);
+  font-size: clamp(16px, 1.65vw, 23px);
+  font-weight: 520;
+  letter-spacing: -0.035em;
 }
 .scout {
-  left: 15%;
-}
-.echo {
-  left: 85%;
-}
-.endpoint svg {
-  display: block;
-  width: 100%;
-  aspect-ratio: 1;
-  background: #10150e;
-  border: 1px solid #ffffff30;
-  border-radius: 50%;
-  stroke: currentColor;
-  stroke-width: 1.15;
-  fill: none;
-  transition:
-    box-shadow 0.6s,
-    border-color 0.6s;
-}
-.endpoint span {
-  position: absolute;
-  top: calc(100% + 6px);
-  width: 100%;
-  left: 0;
-  font: 400 11px/1.6 var(--mono);
-  text-align: center;
-}
-.relay[data-side="write"] .scout,
-.relay[data-side="read"] .echo {
   color: var(--lime);
 }
-.relay[data-side="write"] .scout svg,
-.relay[data-side="read"] .echo svg {
-  box-shadow:
-    0 0 26px #baff392c,
-    inset 0 0 12px #baff391a;
-  border-color: #baff3988;
+.echo {
+  color: #82e2ff;
 }
-.relay .wire {
-  position: absolute;
-  left: 21%;
-  width: 58%;
-  height: 38%;
-  stroke: #caff804f;
-  stroke-width: 1;
-  fill: none;
-  overflow: visible;
+.agents span {
+  display: block;
+  margin-top: 6px;
+  color: var(--soft);
+  font: 380 12px/1.5 var(--mono);
+  letter-spacing: 0;
 }
-.transmission {
-  stroke: var(--lime);
-  stroke-linecap: round;
-  stroke-width: 2.8;
-  stroke-dasharray: 9 110;
-  opacity: 0;
-}
-.relay[data-side="write"] .write,
-.relay[data-side="read"] .read {
-  animation: transmit 0.95s ease-in-out;
-  filter: drop-shadow(0 0 4px var(--lime));
-}
-@keyframes transmit {
-  from {
-    opacity: 0;
-    stroke-dashoffset: 10;
-  }
-  20%,
-  80% {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
-    stroke-dashoffset: -99;
-  }
+.relay[data-side="probe"] .scout span,
+.relay[data-side="retry"] .echo span,
+.comparison .retried span:last-child {
+  color: #ffac80;
 }
 .editor {
-  padding: 0 6% 2%;
+  padding: 0 4% 12px;
+}
+.task,
+.sql-tools,
+.task .actions .text-btn {
+  display: flex;
+  align-items: center;
+}
+.task {
+  justify-content: space-between;
+  gap: 22px;
+  min-height: 90px;
+}
+.task .text-btn {
+  gap: 6px;
+  color: var(--soft);
+}
+.task .actions {
+  flex-shrink: 0;
+  gap: 20px;
+}
+.task .text-btn:hover {
+  color: var(--lime);
+}
+.switcher[hidden] + #simulation {
+  padding: 20px 0 10px;
+}
+.task h3 {
+  font-size: clamp(21px, 2vw, 28px);
+  letter-spacing: -0.04em;
+  font-weight: 520;
+}
+#task-detail {
+  font-size: 16px;
+  margin-top: 5px;
+  overflow-wrap: anywhere;
+}
+#simulation .progress {
+  height: 3px;
+  background: var(--line);
+  margin-top: 12px;
+}
+#simulation .progress span {
+  display: block;
+  height: 100%;
+  background: #82e2ff;
+  transform-origin: left;
+  transition: transform 90ms linear;
+}
+.comparison {
+  margin-top: 16px;
+  font: 400 14px/1.6 var(--mono);
+}
+.comparison > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr 0.5fr;
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.comparison strong {
+  font:
+    500 16px Geist,
+    sans-serif;
+}
+.comparison span:last-child {
+  text-align: right;
+}
+.comparison > div:not(.retried) span:last-child {
+  color: var(--lime);
+}
+.sql-tools {
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.sql-tools label {
+  margin-right: auto;
 }
 .switcher,
 .file-actions {
@@ -200,6 +288,8 @@
   text-wrap: balance;
 }
 #console .btn {
+  display: inline-flex;
+  vertical-align: middle;
   margin-top: 8px;
 }
 #reset,
@@ -238,15 +328,129 @@
 .terminal .transfer p {
   font-size: 15px;
 }
-@media (max-width: 930px) {
-  .demo h2 {
-    font-size: clamp(38px, 8.6vw, 58px);
+
+.terminal {
+  scroll-margin-top: 2svh;
+}
+.setup label {
+  cursor: pointer;
+}
+#change-size {
+  min-height: 0;
+  padding-inline: 3px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#test-memory {
+  margin-left: 18px;
+  vertical-align: middle;
+}
+.comparison i {
+  display: none;
+}
+@media (min-width: 700px) {
+  .comparison > div {
+    grid-template-columns: 150px 1fr 140px 96px;
+    gap: 18px;
   }
+  .comparison span {
+    text-align: right;
+  }
+  .comparison i {
+    display: block;
+    height: 12px;
+    background: linear-gradient(
+      90deg,
+      #ffac80 calc(100% * var(--retries) / var(--max)),
+      #82e2ff 0 calc(100% * var(--requests) / var(--max)),
+      #ffffff12 0
+    );
+    mask: linear-gradient(to right, black calc(100% - 2px), transparent 0) 0 0 / max(10px, 100% / var(--max)) 100%;
+  }
+}
+@media (max-width: 980px) {
+  .task {
+    display: grid;
+    gap: 14px;
+    min-height: 0;
+  }
+}
+@media (max-width: 760px) {
   .demo h2 br {
     display: initial;
   }
+  .demo .section-head h2 {
+    font-size: clamp(38px, 10.6vw, 56px);
+  }
+  .demo .section-head p:not(.eyebrow) {
+    max-width: 38ch;
+    margin-inline: auto;
+    font-size: 15px;
+  }
+  .relay {
+    --art: clamp(110px, 28vw, 200px);
+  }
+  .agents span {
+    font-size: clamp(9px, 2.5vw, 12px);
+  }
+  .task .actions {
+    gap: 8px 16px;
+  }
+  .comparison {
+    font-size: 12px;
+  }
+  .comparison strong {
+    font-size: 14px;
+  }
 }
 @media (max-width: 480px) {
+  .chapter.demo {
+    width: 92%;
+    padding-top: 36px;
+  }
+  #name {
+    font-size: 16px;
+  }
+  .demo .section-head h2 {
+    margin: 14px 0;
+  }
+  .switcher {
+    gap: 0;
+    justify-content: space-between;
+    margin-bottom: 18px;
+  }
+  .switcher button {
+    padding: 15px 0;
+  }
+  .sql-tools {
+    gap: 0 12px;
+  }
+  .sql-tools .text-btn,
+  .task .text-btn {
+    font-size: 13px;
+  }
+  .sql-tools label {
+    font-size: 16px;
+  }
+  .comparison {
+    font-size: 10px;
+  }
+  .comparison strong {
+    font-size: 13px;
+  }
+  .comparison > div {
+    grid-template-columns: 1.2fr 1fr auto;
+  }
+  .task .actions {
+    justify-content: flex-start;
+    gap: 2px 12px;
+  }
+  .task .btn {
+    padding-inline: 14px;
+  }
+  #task-detail {
+    font-size: 15px;
+  }
   .transfer pre {
     padding: 14px;
   }
@@ -263,11 +467,6 @@
   #reset {
     white-space: nowrap;
   }
-  .relay .core {
-    max-width: 43%;
-    height: auto;
-    width: 140px;
-  }
   #received .actions {
     justify-content: flex-start;
     gap: 7px;
@@ -279,16 +478,22 @@
   #another {
     font-size: 14px;
   }
-  .relay .wire {
-    left: 23%;
-    width: 54%;
+  #test-memory {
+    margin: 6px 0 0;
+    display: block;
   }
-  .relay {
-    height: 128px;
+  #try-task {
+    font-size: 14px;
+  }
+  #create svg {
+    display: none;
   }
 }
 
 @media (max-width: 370px) {
+  .switcher button {
+    font-size: 12px;
+  }
   .window {
     gap: 7px;
     font-size: 12px;
@@ -303,5 +508,41 @@
   #another {
     padding-inline: 0;
     font-size: 13px;
+  }
+}
+@media (max-height: 650px) and (max-width: 480px) {
+  .relay {
+    --art: 96px;
+  }
+  .agents {
+    padding-bottom: 12px;
+  }
+  .comparison > div {
+    padding-block: 7px;
+  }
+  .chapter.demo {
+    padding-top: 24px;
+  }
+  .demo .section-head p:not(.eyebrow) {
+    font-size: 14px;
+    line-height: 1.4;
+  }
+  .demo .section-head h2 {
+    margin-block: 10px;
+  }
+  .demo .section-head {
+    margin-bottom: 15px;
+  }
+  .switcher[hidden] + #simulation {
+    padding-block: 13px 0;
+  }
+  .switcher {
+    margin-bottom: 10px;
+  }
+  .task {
+    gap: 7px;
+  }
+  .comparison {
+    margin-top: 6px;
   }
 }

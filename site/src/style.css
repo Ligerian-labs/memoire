@@ -566,7 +566,7 @@ pre {
   gap: 12px;
   display: flex;
   align-items: center;
-  padding: 21px 6%;
+  padding: 10px 4%;
   border-bottom: 1px solid var(--line);
   text-transform: none;
   letter-spacing: 0;
@@ -589,12 +589,11 @@ pre {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.setup,
 .fallback {
   padding: 6%;
 }
 .setup:not(.enabled),
-.enabled ~ .fallback {
+.terminal:has(.enabled) .fallback {
   display: none;
 }
 .terminal label {
@@ -602,7 +601,6 @@ pre {
   font-size: 18px;
   font-weight: 500;
 }
-#name,
 #sql {
   display: block;
   width: 100%;
@@ -613,21 +611,13 @@ pre {
   background: #060706;
   border: 1px solid #ffffff36;
   resize: vertical;
-  min-height: 54px;
+  min-height: 8em;
   font-size: 16px;
 }
 #name:user-invalid {
   border-color: #ff916c;
 }
-#sql {
-  min-height: 8em;
-}
-.setup small {
-  display: block;
-}
-.setup .btn {
-  margin-top: 26px;
-}
+
 .panel .btn,
 .lapse .btn {
   font-size: 15px;

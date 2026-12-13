@@ -1,4 +1,5 @@
 import { createRelay } from "./relay";
+import { createSimulation } from "./simulation";
 import { must } from "./scene";
 import type { Request, Reply } from "./sqlite.worker";
 
@@ -19,15 +20,20 @@ function table(columns: string[], rows: string[][]) {
   return view;
 }
 
-export function playground(root: HTMLElement) {
+export function playground(root: HTMLElement, cue: (operation: string) => void) {
   if (!window.Worker || !window.WebAssembly) return;
   const setup = must<HTMLElement>(root, ".setup");
   const editor = must<HTMLElement>(root, ".editor");
   const name = must<HTMLInputElement>(root, "#name");
-  const title = must(root, "#filename");
+  const title = must<HTMLElement>(root, "#filename");
+  const tabs = must<HTMLElement>(root, ".switcher");
+  const files = must<HTMLElement>(root, ".file-actions");
   const create = must<HTMLButtonElement>(root, "#create");
   const run = must<HTMLButtonElement>(root, "#run");
   const sql = must<HTMLTextAreaElement>(root, "#sql");
+  const editMemory = must<HTMLButtonElement>(root, "#edit-memory");
+  const history = must<HTMLButtonElement>(root, "#history");
+  const test = must<HTMLButtonElement>(root, "#test-memory");
   const download = must<HTMLButtonElement>(root, "#download");
   const rows = must(root, ".rows");
   const note = must<HTMLInputElement>(root, "#note");
@@ -39,7 +45,8 @@ export function playground(root: HTMLElement) {
   const received = must<HTMLElement>(root, "#received output");
   const again = must<HTMLButtonElement>(root, "#another");
   const finish = must<HTMLAnchorElement>(root, "#received a");
-  const relay = createRelay(must(root, ".relay"));
+  const relay = createRelay(must(root, ".relay"), cue);
+  const simulation = createSimulation(root, relay);
   const status = must(root, "#result");
   const modes = root.querySelectorAll<HTMLButtonElement>(".switcher button");
   const terminal = must(root, ".terminal");
@@ -53,9 +60,10 @@ export function playground(root: HTMLElement) {
   let worker: Worker | undefined;
   let timeout = 0;
 
+  // Reset stays available to interrupt a slow query.
+  const controls = root.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button:not(#reset), input");
   function pending(busy: boolean) {
-    for (const control of [create, send, run, download, take, name, save, read, note, ...modes])
-      control.disabled = busy;
+    for (const control of [send, take, ...controls]) control.disabled = busy;
     if (!busy) clearTimeout(timeout);
   }
 
@@ -65,6 +73,8 @@ export function playground(root: HTMLElement) {
   }
 
   function mode(panel: string) {
+    simulation.finish();
+    relay("idle");
     for (const button of modes) {
       const id = button.getAttribute("aria-controls")!;
       const active = panel === id;
@@ -81,8 +91,8 @@ export function playground(root: HTMLElement) {
   }
 
   function ready(created: boolean) {
-    setup.hidden = welcome.hidden = created;
-    editor.hidden = keep.hidden = personal.hidden = hint.hidden = !created;
+    setup.hidden = create.hidden = welcome.hidden = created;
+    title.hidden = tabs.hidden = files.hidden = keep.hidden = personal.hidden = hint.hidden = !created;
     title.textContent = created ? name.value + ".sqlite" : "New database";
     must(take, "span").textContent = created ? title.textContent : "";
   }
@@ -98,8 +108,9 @@ export function playground(root: HTMLElement) {
     note.value = note.defaultValue;
     message.value = message.defaultValue;
     received.textContent = "";
-    relay("idle");
-    mode("handoff");
+    history.hidden = editMemory.hidden = test.hidden = true;
+    simulation.reset();
+    mode("simulation");
     handoff("compose");
     report(error, !!error);
     name.focus({ preventScroll: true });
@@ -127,12 +138,23 @@ export function playground(root: HTMLElement) {
       if (command.action === "create") reset("SQLite could not start. Reload the page or try the CLI setup below.");
       else {
         rows.replaceChildren();
+        if (command.action === "simulate") simulation.failed();
         report(data.error, true);
       }
+    } else if ("run" in data) {
+      rows.replaceChildren();
+      history.hidden = editMemory.hidden = false;
+      test.hidden = true;
+      simulation.replay(data.run);
     } else if ("file" in data) {
       downloadFile(data.file, fromEnd);
     } else if ("event" in data && data.event === "created") {
       ready(true);
+      if (command.action === "create" && command.demo) {
+        request({ action: "simulate", scenario: "discover" });
+        return;
+      }
+      mode("handoff");
       if (command.action === "create" && command.body) {
         note.value = command.body;
         request({ action: "save", body: command.body });
@@ -156,6 +178,8 @@ export function playground(root: HTMLElement) {
       if (data.columns.length) rows.append(table(data.columns, data.rows));
       // A SQL edit may have changed what Echo would see.
       if (!must<HTMLElement>(root, "#received").hidden) handoff("recall");
+      simulation.edited();
+      test.hidden = history.hidden;
       report(data.message);
       relay("query");
     }
@@ -179,11 +203,17 @@ export function playground(root: HTMLElement) {
   }
 
   setup.classList.add("enabled");
+  editor.hidden = false;
+  name.addEventListener("input", () => {
+    name.size = Math.max(2, name.value.length);
+  });
+  name.size = name.value.length;
   name.addEventListener("keydown", (event) => {
     if (event.key === "Enter") create.click();
   });
-  function createDatabase(body?: string) {
+  function createDatabase(body?: string, demo = false) {
     if (!name.reportValidity()) return;
+    if (!body) showStage();
     try {
       worker = new Worker(new URL("./sqlite.worker.ts", import.meta.url), { type: "module" });
     } catch {
@@ -191,9 +221,17 @@ export function playground(root: HTMLElement) {
       return;
     }
     worker.onerror = () => reset("SQLite stopped. Create a new local database to try again.");
-    request({ action: "create", body });
+    request({ action: "create", body, demo });
+  }
+  function showStage() {
+    terminal.scrollIntoView({ block: "start" });
   }
   create.addEventListener("click", () => createDatabase());
+  simulation.play.addEventListener("click", () => {
+    if (!worker) return createDatabase(undefined, true);
+    showStage();
+    request({ action: "simulate", scenario: simulation.scenario() });
+  });
   transmit.addEventListener("submit", (event) => {
     event.preventDefault();
     if (send.disabled) return;
@@ -223,7 +261,33 @@ export function playground(root: HTMLElement) {
     note.focus();
     note.select();
   });
+  must(root, "#try-task").addEventListener("click", () => {
+    mode("simulation");
+    showStage();
+    simulation.play.focus({ preventScroll: true });
+  });
+  test.addEventListener("click", () => {
+    mode("simulation");
+    showStage();
+    request({ action: "simulate", scenario: "shared" });
+  });
+  function example(query: string) {
+    test.hidden = true;
+    sql.value = query;
+    rows.replaceChildren();
+    report();
+    sql.focus();
+  }
+  must(root, "#change-size").addEventListener("click", () => {
+    mode("console");
+    editMemory.click();
+  });
+  editMemory.addEventListener("click", () => {
+    example("UPDATE memory SET batch_size = 25 WHERE agent = 'Scout';\nSELECT * FROM memory;");
+  });
+  history.addEventListener("click", () => example("SELECT * FROM runs ORDER BY rowid DESC;"));
   run.addEventListener("click", () => request({ action: "query", sql: sql.value }));
+  sql.addEventListener("input", () => (test.hidden = true));
   sql.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) run.click();
   });

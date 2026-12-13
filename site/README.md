@@ -22,12 +22,31 @@ uses stills of the galaxy and both database views. Without JavaScript the
 assembled image, product details and CLI instructions remain visible.
 External links open in a separate tab to preserve the local database.
 
+## Two agents, one database
+
 The playground runs SQLite in a dedicated worker. It loads sql.js and its
-WebAssembly only when the visitor creates a database. Scout and Echo are
-sample roles the visitor plays. Both use the same local `notes` table as
-the SQL editor. Saving a note binds its text as a parameter. Reading as
-Echo queries the latest row, including any intervening SQL edits. The
-`agents` table includes example records to explore before writing a note.
+WebAssembly only when the visitor starts a database. The filename above
+the agents is editable before the first run.
+
+**Run demo** creates the database and runs two simulated agents locally.
+Scout halves its batch size until a simulated API accepts 50 records and
+writes that value to the `memory` table. Echo queries the row to send
+1,000 records in 20 simulated requests. **Run without memory** bypasses
+the lookup. Echo then starts at 400 and retries three times. The comparison
+counts Echo’s requests only. No external API or model is called.
+
+**Edit batch size** loads an example SQL update. Run it, then choose
+**Run with memory**. Echo reads the edited value of 25 and makes 40
+requests. Try a value above 50 to trigger retries. **Run history** loads
+a query for the `runs` table, which records each transfer before the
+animation starts. Skip the replay or switch tabs at any point. Reduced
+motion shows the result immediately.
+
+**Write your own note** starts the handoff directly. After database
+creation, **Agent handoff**, **Simulation** and **SQL editor** use the
+same database. Saving a note binds its text as a parameter. Reading as
+Echo queries the latest row of `notes`, including intervening SQL edits.
+The `agents` table contains sample records to explore before the first run.
 
 The sample data, edits and queries stay in memory in that tab. Reset,
 reload or a worker timeout discards the database. The playground and final
@@ -93,7 +112,8 @@ It binds loopback. Exposure beyond the host is the operator's choice.
 | `src/dust.ts`, `orbits.ts` | Particle field, network and horizon |
 | `src/sound.ts` | Optional Web Audio soundtrack |
 | `src/playground.ts`, `sqlite.worker.ts` | Local database, handoff, SQL queries and export |
-| `src/relay.ts`, `relay.css` | Visual feedback for completed database operations |
+| `src/batches.ts`, `simulation.ts` | Simulated API, shared batch size, run history and playback |
+| `src/agents.ts`, `relay.ts`, `relay.css` | Particle models and visual feedback for database operations |
 | `src/kinds.ts`, `access.ts`, `start.ts` | Lifetime simulation, key permissions and CLI setup |
 | `src/fonts/` | Martian Mono. Geist comes from Fontsource. The build serves both locally. |
 | `public/` | `robots.txt`, `llms.txt` and third-party licenses |

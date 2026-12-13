@@ -239,85 +239,82 @@
       <section class="chapter wrap demo" id="life" aria-labelledby="life-title">
         <div class="section-head">
           <p class="eyebrow">01 &nbsp; / &nbsp; Playground</p>
-          <h2 id="life-title">
-            Two agents.<br />
-            One database<span>.</span>
-          </h2>
-          <p>Save a note as Scout, then read it as Echo. Try editing the note in SQL between those two steps.</p>
-          <p class="note">
-            These sample agents share a real SQLite file in your browser. Download it before you leave.
-          </p>
+          <h2 id="life-title">Two agents. <br />One database<span>.</span></h2>
+          <p>Run two sample agents in your browser. They share a real SQLite file you can keep.</p>
         </div>
         <div class="terminal panel">
           <div class="window">
-            <svg class="icon" aria-hidden="true"><use href="#db" /></svg><span id="filename">New database</span
-            ><span class="local">Local SQLite</span>
+            <svg class="icon" aria-hidden="true"><use href="#db" /></svg>
+            <div class="setup">
+              <label class="sr-only" for="name">Database name</label>
+              <input
+                id="name"
+                value="relay"
+                required
+                maxlength="63"
+                pattern="[a-z][a-z0-9\-]{1,62}"
+                autocapitalize="off"
+                spellcheck="false"
+                aria-describedby="format"
+              />
+              <span>.sqlite</span>
+              <label for="name" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24">
+                <path d="M4 20l5-1L21 7l-4-4L5 15zM14 6l4 4" />
+              </svg></label>
+              <small id="format">Use 2–63 lowercase letters, digits or hyphens. Start with a letter.</small>
+            </div>
+            <span id="filename" hidden></span>
+            <span class="local"><span class="live"></span> Local SQLite</span>
           </div>
           <div class="relay" aria-hidden="true">
-            <div class="endpoint scout">
-              <svg viewBox="-25 -25 50 50">
-                <path id="petal" d="M0 0 C-21 -23 21 -23 0 0Z" />
-                <use href="#petal" transform="rotate(45)" />
-                <use href="#petal" transform="rotate(90)" />
-                <use href="#petal" transform="rotate(135)" />
-                <use href="#petal" transform="rotate(180)" />
-                <use href="#petal" transform="rotate(225)" />
-                <use href="#petal" transform="rotate(270)" />
-                <use href="#petal" transform="rotate(315)" />
-              </svg>
-              <span>Scout</span>
-            </div>
-            <svg class="wire" viewBox="0 0 400 80" preserveAspectRatio="none">
-              <g id="cable">
-                <path d="M0 40C80 40 95 5 200 5" />
-                <path d="M0 40C80 40 95 20 200 20" />
-                <path d="M0 40H200" />
-                <path d="M0 40C80 40 95 60 200 60" />
-                <path d="M0 40C80 40 95 75 200 75" />
-              </g>
-              <use href="#cable" transform="translate(400) scale(-1 1)" />
-              <path class="transmission write" pathLength="100" d="M0 40C80 40 95 20 200 20" />
-              <path class="transmission read" pathLength="100" d="M200 60C305 60 320 40 400 40" />
-            </svg>
+            <canvas class="field"></canvas>
             <div class="core">
               <img src="./src/database.webp" alt="" width="1200" height="1200" />
-              <canvas width="380" height="380"></canvas>
+              <canvas width="440" height="440"></canvas>
             </div>
-            <div class="endpoint echo">
-              <svg viewBox="-25 -25 50 50">
-                <ellipse id="echo-ring" rx="18" ry="7" />
-                <use href="#echo-ring" transform="rotate(30)" />
-                <use href="#echo-ring" transform="rotate(60)" />
-                <use href="#echo-ring" transform="rotate(90)" />
-                <use href="#echo-ring" transform="rotate(120)" />
-                <use href="#echo-ring" transform="rotate(150)" />
-              </svg>
-              <span>Echo</span>
+            <div class="agents">
+              <div class="scout">Scout<span>Writer</span></div>
+              <div class="storage">memoire<span>Shared memory</span></div>
+              <div class="echo">Echo<span>Reader</span></div>
             </div>
-          </div>
-          <div class="setup">
-            <label for="name">Database name</label>
-            <input
-              id="name"
-              value="relay"
-              required
-              maxlength="63"
-              pattern="[a-z][a-z0-9\-]{1,62}"
-              autocapitalize="off"
-              spellcheck="false"
-              aria-describedby="format"
-            />
-            <small id="format">Use 2–63 lowercase letters, digits or hyphens. Start with a letter.</small>
-            <button class="btn primary" id="create" type="button">
-              Create database <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
-            </button>
           </div>
           <div class="editor" hidden>
-            <div class="switcher" role="group" aria-label="Demo mode">
-              <button type="button" aria-controls="handoff" aria-pressed="true">Agent handoff</button>
+            <div class="switcher" role="group" aria-label="Demo mode" hidden>
+              <button type="button" aria-controls="simulation" aria-pressed="true">Simulation</button>
+              <button type="button" aria-controls="handoff" aria-pressed="false">Agent handoff</button>
               <button type="button" aria-controls="console" aria-pressed="false">SQL editor</button>
             </div>
-            <div id="handoff">
+            <div id="simulation">
+              <div class="task">
+                <div aria-live="polite" aria-atomic="true">
+                  <h3 id="task-title">Can Echo skip the retries?</h3>
+                  <p id="task-detail">
+                    <span>Scout finds a simulated API’s batch limit. Echo has 1,000 records to send.</span>
+                    <button class="text-btn" type="button" id="change-size" hidden>Edit batch size</button>
+                  </p>
+                </div>
+                <div class="actions">
+                  <button type="button" class="btn primary" id="simulate">
+                    <svg class="icon" aria-hidden="true"><use href="#play" /></svg><span>Run demo</span>
+                  </button>
+                  <button type="button" class="text-btn" id="create" aria-label="Create database and write your own note">
+                    Write your own note <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
+                  </button>
+                  <button type="button" class="btn" id="skip-run" hidden>Skip to result</button>
+                  <a class="text-btn" id="keep-run" href="#start" hidden>Keep this database →</a>
+                </div>
+              </div>
+              <div class="progress" hidden><span></span></div>
+              <div class="comparison" hidden>
+                <div id="shared-result" hidden>
+                  <strong>With memory</strong><i aria-hidden="true"></i><span></span><span></span>
+                </div>
+                <div id="solo-result" hidden>
+                  <strong>Without memory</strong><i aria-hidden="true"></i><span></span><span></span>
+                </div>
+              </div>
+            </div>
+            <div id="handoff" hidden>
               <div id="compose">
                 <label for="note">Note from Scout</label>
                 <input id="note" type="text" maxlength="160" value="Use batches of 50" required pattern=".*\S.*" />
@@ -340,26 +337,32 @@
                     >Keep this database <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg
                   ></a>
                   <button type="button" class="text-btn" id="another">New note</button>
+                  <button type="button" class="text-btn" id="try-task">Try the simulation →</button>
                 </div>
               </div>
             </div>
             <div id="console" hidden>
-              <label for="sql">SQL query</label>
+              <div class="sql-tools">
+                <label for="sql">SQL query</label>
+                <button type="button" class="text-btn" id="edit-memory" hidden>Edit memory</button>
+                <button type="button" class="text-btn" id="history" hidden>Run history</button>
+              </div>
               <textarea id="sql" rows="3" spellcheck="false" maxlength="4000" autocapitalize="off">
 SELECT * FROM agents ORDER BY tasks DESC;</textarea>
               <button type="button" class="btn primary" id="run">
                 <svg class="icon" aria-hidden="true"><use href="#play" /></svg>Run query
               </button>
+              <button type="button" class="text-btn" id="test-memory" hidden>Run with memory →</button>
               <div class="rows"></div>
             </div>
-            <div class="file-actions">
+            <div class="file-actions" hidden>
               <button type="button" id="download" class="text-btn">Download SQLite file ↓</button>
               <button type="button" class="text-btn" id="reset">Reset demo</button>
             </div>
           </div>
           <p role="status" id="result"></p>
           <p class="fallback">
-            To try the handoff here, enable JavaScript and WebAssembly. Or run
+            To try the playground here, enable JavaScript and WebAssembly. Or run
             <code>memoire db create relay --persistent</code> with the <a href="#start">CLI setup guide</a>.
           </p>
         </div>

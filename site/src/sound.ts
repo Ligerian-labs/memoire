@@ -3,7 +3,7 @@ import { must } from "./scene";
 // A quiet, slowly beating chord and short notes at interaction boundaries.
 // No context exists until the visitor opts in.
 export function setupSound(button: HTMLButtonElement) {
-  if (!window.AudioContext) return () => {};
+  if (!window.AudioContext) return { travel: () => {}, cue: () => {} };
   const label = must(button, "span:last-child");
   let audio: AudioContext | undefined;
   let volume: GainNode;
@@ -105,5 +105,15 @@ export function setupSound(button: HTMLButtonElement) {
   message.addEventListener("input", () => {
     if (enabled) note(scale[message.value.length % scale.length]!, 0.025, 0.57);
   });
-  return travel;
+  function cue(operation: string) {
+    if (!enabled || document.hidden) return;
+    if (operation === "probe" || operation === "retry") note(220, 0.024, 0.28);
+    if (operation === "write") note(440, 0.03, 1.1);
+    if (operation === "read") note(659.25, 0.03, 1.1);
+    if (operation === "done") {
+      note(554.37, 0.026, 1.4);
+      note(880, 0.018, 1.8);
+    }
+  }
+  return { travel, cue };
 }

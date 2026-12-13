@@ -34,12 +34,12 @@ document.addEventListener("keydown", (event) => {
 
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
 document.documentElement.classList.add("js");
-playground(must(document, "#life"));
+const sound = setupSound(must(document, ".sound"));
+playground(must(document, "#life"), sound.cue);
 createKinds(must(document, "#kinds"), motion);
 createAccess(must(document, "#access"));
 createStart(must(document, "#start"));
-const sound = setupSound(must(document, ".sound"));
-createHero(must(document, "#hero"), motion, sound);
+createHero(must(document, "#hero"), motion, sound.travel);
 
 network(must(document, ".network"), motion);
 horizon(must(document, ".horizon"));

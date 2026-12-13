@@ -202,6 +202,91 @@ try {
   }
 
   const narrowPhone = { ...phone, viewport: { width: 320, height: 568 }, reducedMotion: "reduce" };
+  await check("phone: compare Echo with and without shared memory", narrowPhone, "?nogl#life", async (page) => {
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    assert.equal(await button("Run demo").count(), 1, "can run the simulation in one tap");
+    await button("Run demo").tap();
+    const shared = page.locator("#shared-result");
+    const solo = page.locator("#solo-result");
+    await shared.getByText("20 requests").waitFor();
+    assert.match(await shared.innerText(), /0 retries/);
+    assert.ok(await button("Skip to result").isHidden());
+    await button("Run without memory").tap();
+    await solo.getByText("23 requests").waitFor();
+    assert.match(await solo.innerText(), /3 retries/);
+    assert.ok(await shared.isVisible());
+    assert.ok(await solo.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight));
+    assert.equal(await overflow(page), 0);
+
+    await button("SQL editor").tap();
+    await button("Run history").tap();
+    await button("Run query").tap();
+    await page.locator(".rows tbody tr").nth(1).waitFor();
+    const history = await page
+      .locator(".rows tbody tr")
+      .evaluateAll((rows) => rows.map((row) => Array.from(row.cells, (cell) => cell.textContent)));
+    assert.deepEqual(history, [
+      ["0", "400", "50", "3", "23", "1000"],
+      ["1", "50", "50", "0", "20", "1000"],
+    ]);
+    await button("Edit memory").tap();
+    await page.locator("#sql").fill("UPDATE memory SET batch_size = 25; SELECT batch_size FROM memory;");
+    await button("Run query").tap();
+    await page.getByRole("cell", { name: "25" }).waitFor();
+    await button("Simulation").tap();
+    await button("Run with memory").tap();
+    await shared.getByText("40 requests").waitFor();
+    assert.match(await shared.innerText(), /0 retries/);
+    await button("Edit batch size").tap();
+    await page.locator("#sql").fill("UPDATE memory SET batch_size = 100; SELECT * FROM memory;");
+    await button("Run query").tap();
+    await page.locator("#test-memory").tap();
+    await shared.getByText("21 requests").waitFor();
+    assert.match(await shared.innerText(), /1 retry/);
+    assert.equal(await overflow(page), 0);
+    await button("Reset demo").tap();
+    assert.ok(await shared.isHidden());
+    assert.ok(await button("Run demo").isVisible());
+  });
+
+  await check(
+    "simulation: skip, interrupt, preserve notes and recover from bad data",
+    {},
+    "?nogl#life",
+    async (page) => {
+      const button = (name) => page.getByRole("button", { name, exact: true });
+      await page.locator("#create").click();
+      await page.locator("#save").click();
+      assert.equal(await button("Simulation").count(), 1, "the current database can run both demos");
+      await button("Simulation").click();
+      await button("Run demo").click();
+      await button("Skip to result").click();
+      await page.locator("#shared-result").getByText("20 requests").waitFor();
+      await button("Run without memory").click();
+      await button("SQL editor").click();
+      await page.locator("#sql").fill("DELETE FROM memory; SELECT body FROM notes;");
+      await button("Run query").click();
+      await page.getByRole("cell", { name: "Use batches of 50" }).waitFor();
+      await button("Simulation").click();
+      await button("Run with memory").click();
+      await page.locator("#result.error").getByText(/Scout/).waitFor();
+      await button("Run Scout again").click();
+      await page.locator(".relay[data-side=read]").waitFor();
+      await page
+        .locator("#task-title")
+        .getByText(/No retries/)
+        .waitFor();
+      await button("Agent handoff").click();
+      await button("Read as Echo").click();
+      await page.locator("#received output").getByText("Use batches of 50").waitFor();
+      await button("Simulation").click();
+      await button("Run without memory").click();
+      await button("Reset demo").click();
+      assert.ok(await button("Skip to result").isHidden());
+      assert.ok(await button("Run demo").isVisible());
+    },
+  );
+
   await check("phone: real SQLite handoff, personalized finish and reset", narrowPhone, "?nogl#life", async (page) => {
     await scrollInto(page, ".terminal");
     await page.locator("#name").fill("relay-test");
