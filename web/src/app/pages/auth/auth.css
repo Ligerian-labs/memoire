@@ -1,3 +1,16 @@
+:host {
+  display: block;
+  animation: select-form 0.4s cubic-bezier(0.18, 0.85, 0.24, 1);
+}
+:host(app-register) {
+  --offset: 30px;
+}
+@keyframes select-form {
+  from {
+    opacity: 0;
+    transform: translateX(var(--offset, -30px)) scale(0.98);
+  }
+}
 h1 {
   font-size: clamp(38px, 4.4vw, 62px);
   line-height: 1.02;

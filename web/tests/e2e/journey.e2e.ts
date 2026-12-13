@@ -93,12 +93,16 @@ test('register, create a team and databases, write, read, browse rows, restore a
     await fill(page.getByLabel('Password', { exact: true }), password);
     await screenshot(page, 'register');
     await page.getByRole('button', { name: 'Create account' }).click();
+    await expect(page.locator('app-warp.mail')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible();
+    await expect(page.locator('app-warp')).toHaveCount(0);
     const link = await verificationLink(page);
     expect(new URL(link).origin).toBe(new URL(baseURL!).origin);
     await page.goto(link);
+    await expect(page.locator('app-warp.enter')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'New team' })).toBeVisible();
     expect(page.url()).not.toContain('token');
+    await expect(page.locator('app-warp')).toHaveCount(0);
   });
 
   await test.step('create a team', async () => {
@@ -480,7 +484,28 @@ CREATE VIRTUAL TABLE memoire_memory_fts USING fts5(title, body);`,
     await fill(page.getByLabel('Email'), email);
     await fill(page.getByLabel('Password', { exact: true }), password);
     await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.locator('app-warp.enter')).toBeVisible();
+    await expect(page.locator('app-warp')).toHaveCount(0);
     await expect(page.locator('tbody tr', { hasText: 'scratch' })).toBeVisible();
+  });
+
+  await test.step('failed sign-in and reduced motion both skip the launch on a deep link', async () => {
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
+    await page.goto('/databases/scratch/console');
+    await fill(page.getByLabel('Email'), email);
+    const field = page.getByLabel('Password', { exact: true });
+    await fill(field, 'incorrect-example');
+    await field.press('Enter');
+    await expect(page.getByRole('alert')).toBeVisible();
+    await expect(page.locator('app-warp')).toHaveCount(0);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(page.getByRole('button', { name: 'Resume animations' })).toBeVisible();
+    await fill(field, password);
+    await field.press('Enter');
+    await expect(page).toHaveURL(/\/databases\/scratch\/console$/);
+    await expect(page.getByLabel('SQL', { exact: true })).toBeVisible();
+    await expect(page.locator('app-warp')).toHaveCount(0);
   });
 
   expect(violations).toEqual([]);

@@ -35,7 +35,6 @@ main {
 section {
   max-width: 430px;
   z-index: 1;
-  animation: arrive 0.5s ease-out;
 }
 .eyebrow {
   margin-bottom: 20px;
@@ -231,5 +230,27 @@ footer span {
   }
   .score {
     min-height: 32px;
+  }
+}
+
+:host(.launching) app-stack {
+  animation: lift 0.26s ease-in both;
+}
+:host(.launching) section {
+  animation: depart 0.24s ease-in both;
+}
+@keyframes lift {
+  30% {
+    scale: 0.96;
+  }
+  to {
+    scale: 1.38;
+    rotate: -10deg;
+  }
+}
+@keyframes depart {
+  to {
+    opacity: 0;
+    scale: 0.92;
   }
 }

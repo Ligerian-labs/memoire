@@ -2,22 +2,29 @@ import { Routes } from '@angular/router';
 import { hasTeam, signedIn, signedOut } from './guards';
 
 export const routes: Routes = [
+  { path: '', pathMatch: 'full', redirectTo: 'databases' },
   {
-    path: 'sign-in',
-    canActivate: [signedOut],
-    title: 'Sign in · memoire',
-    loadComponent: () => import('./pages/auth/sign-in').then((m) => m.SignIn),
-  },
-  {
-    path: 'register',
-    canActivate: [signedOut],
-    title: 'Create an account · memoire',
-    loadComponent: () => import('./pages/auth/register').then((m) => m.Register),
-  },
-  {
-    path: 'auth/verify-email',
-    title: 'Confirm your email · memoire',
-    loadComponent: () => import('./pages/auth/verify-email').then((m) => m.VerifyEmail),
+    path: '',
+    loadComponent: () => import('./pages/auth/title-screen').then((m) => m.TitleScreen),
+    children: [
+      {
+        path: 'sign-in',
+        canActivate: [signedOut],
+        title: 'Sign in · memoire',
+        loadComponent: () => import('./pages/auth/sign-in').then((m) => m.SignIn),
+      },
+      {
+        path: 'register',
+        canActivate: [signedOut],
+        title: 'Create an account · memoire',
+        loadComponent: () => import('./pages/auth/register').then((m) => m.Register),
+      },
+      {
+        path: 'auth/verify-email',
+        title: 'Confirm your email · memoire',
+        loadComponent: () => import('./pages/auth/verify-email').then((m) => m.VerifyEmail),
+      },
+    ],
   },
   {
     path: '',
@@ -65,7 +72,6 @@ export const routes: Routes = [
         title: 'Machines and API keys · memoire',
         loadComponent: () => import('./pages/machines/machines').then((m) => m.Machines),
       },
-      { path: '', pathMatch: 'full', redirectTo: 'databases' },
     ],
   },
   { path: '**', redirectTo: '' },

@@ -1,5 +1,5 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { RouterLink } from '@angular/router';
 import { describe } from '../../messages';
 import { SessionStore } from '../../session';
 import { TitleScreen } from './title-screen';
@@ -7,23 +7,21 @@ import { TitleScreen } from './title-screen';
 /** The landing of identity's verification link: `/auth/verify-email#token=…`. */
 @Component({
   selector: 'app-verify-email',
-  imports: [TitleScreen, RouterLink],
+  imports: [RouterLink],
   styleUrl: './auth.css',
   template: `
-    <app-title-screen>
-      <h1>Confirm your email</h1>
-      @if (error()) {
-        <p class="alert" role="alert">{{ error() }}</p>
-        <p class="switch"><a routerLink="/sign-in">Go to sign in</a></p>
-      } @else {
-        <p class="muted">Confirming…</p>
-      }
-    </app-title-screen>
+    <h1>Confirm your email</h1>
+    @if (error()) {
+      <p class="alert" role="alert">{{ error() }}</p>
+      <p class="switch"><a routerLink="/sign-in">Go to sign in</a></p>
+    } @else {
+      <p class="muted">Confirming…</p>
+    }
   `,
 })
 export class VerifyEmail implements OnInit {
+  private readonly title = inject(TitleScreen);
   private readonly session = inject(SessionStore);
-  private readonly router = inject(Router);
   readonly error = signal('');
 
   async ngOnInit(): Promise<void> {
@@ -36,7 +34,7 @@ export class VerifyEmail implements OnInit {
     }
     try {
       await this.session.confirmEmail(token);
-      await this.router.navigateByUrl('/teams/new');
+      await this.title.enter('/teams/new');
     } catch (error) {
       this.error.set(describe(error));
     }

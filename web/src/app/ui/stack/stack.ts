@@ -10,6 +10,7 @@ import {
 } from '@angular/core';
 import { Kind } from '../../api/memoire';
 import { GameSettings } from '../game-controls';
+import { Entry } from '../warp';
 import { makeRenderer } from './renderer';
 
 @Component({
@@ -27,7 +28,7 @@ import { makeRenderer } from './renderer';
     }
     <canvas
       #model
-      [hidden]="!live()"
+      [style.visibility]="live() ? null : 'hidden'"
       role="slider"
       aria-label="Rotate database"
       aria-valuemin="0"
@@ -64,12 +65,16 @@ export class Stack {
   lean = 0;
 
   constructor() {
+    // Starting the destination shader can stall the entire reveal on software GPUs.
+    // Keep the poster until the flight ends and the first frame is ready.
+    const entry = inject(Entry);
+    const arriving = !!entry.flight();
     effect((cleanup) => {
+      if (arriving && entry.flight()) return;
       const canvas = this.model().nativeElement;
       if (this.game.paused() || this.lost()) return;
       const renderer = makeRenderer(canvas);
       if (!renderer) return;
-      this.live.set(true);
       let request = 0,
         last = 0,
         time = 0,
@@ -80,6 +85,7 @@ export class Stack {
         slow = 0;
       const frame = (now: number) => {
         request = requestAnimationFrame(frame);
+        if (!last && arriving) reveal = this.open() ? 1 : 0;
         const elapsed = last ? now - last : 32;
         if (elapsed < (this.grip ? 14 : 32)) return;
         last = now;
@@ -106,6 +112,7 @@ export class Stack {
           reveal,
           2,
         );
+        this.live.set(true);
       };
       const visibility = new IntersectionObserver(([entry]) => {
         cancelAnimationFrame(request);
