@@ -1,3 +1,4 @@
+import { Graph, Path, Memory, RecordHistory, Recall, MemoryEvent } from './memory';
 import { Http, JsonText, Query } from './http';
 import { Params, Value } from './values';
 
@@ -155,8 +156,71 @@ export class MemoireApi {
     name: string,
     request: QueryRequest,
     paramsJson?: string,
+    signal?: AbortSignal,
   ): Promise<{ results: StatementResult[] }> {
-    return this.send('POST', `${db(name)}/query`, queryBody(request, paramsJson));
+    return this.http.request(
+      'POST',
+      `${db(name)}/query`,
+      queryBody(request, paramsJson),
+      undefined,
+      this.team,
+      signal,
+    );
+  }
+
+  events(name: string, signal: AbortSignal): Promise<{ events: MemoryEvent[]; matching: number }> {
+    return this.http.request(
+      'GET',
+      db(name) + '/memory/events',
+      undefined,
+      { limit: 250 },
+      this.team,
+      signal,
+    );
+  }
+
+  recall(name: string, filters: Recall, signal: AbortSignal): Promise<{ memories: Memory[] }> {
+    return this.http.request(
+      'GET',
+      db(name) + '/memory/memories',
+      undefined,
+      { ...filters, limit: 100 },
+      this.team,
+      signal,
+    );
+  }
+
+  memory(name: string, id: string, signal: AbortSignal): Promise<RecordHistory> {
+    return this.http.request(
+      'GET',
+      db(name) + '/memory/memories/' + encodeURIComponent(id),
+      undefined,
+      { history: 'true' },
+      this.team,
+      signal,
+    );
+  }
+
+  neighborhood(name: string, node: string, signal: AbortSignal): Promise<Graph> {
+    return this.http.request(
+      'GET',
+      db(name) + '/memory/graph/explain',
+      undefined,
+      { node, depth: 1, budget: 6000 },
+      this.team,
+      signal,
+    );
+  }
+
+  path(name: string, from: string, to: string, signal: AbortSignal): Promise<Path> {
+    return this.http.request(
+      'GET',
+      db(name) + '/memory/graph/path',
+      undefined,
+      { from, to, max_depth: 8 },
+      this.team,
+      signal,
+    );
   }
 
   schema(name: string): Promise<Schema> {

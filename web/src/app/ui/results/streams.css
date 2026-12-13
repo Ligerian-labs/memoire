@@ -1,0 +1,92 @@
+:host {
+  display: block;
+  min-width: 0;
+  background: radial-gradient(ellipse, #bfff490b, transparent 65%), var(--sunken);
+  border-block: 1px solid var(--rule);
+  padding: 10px 12px;
+}
+.axes {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+select {
+  height: 30px;
+  font: 11px var(--mono);
+  padding: 0 6px;
+  width: clamp(0px, 30%, 180px);
+  border-radius: 7px;
+}
+.plot {
+  position: relative;
+  height: 300px;
+  isolation: isolate;
+}
+svg {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  fill: none;
+}
+path[role='button'] {
+  cursor: pointer;
+  outline: none;
+}
+.active path:nth-child(2) {
+  opacity: 0.95;
+}
+.dim {
+  opacity: 0.18;
+}
+button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  background: var(--surface);
+  border: 1px solid var(--rule-strong);
+  border-left: 3px solid var(--tone);
+  border-radius: 5px;
+  width: min(17%, 170px);
+  height: 30px;
+  padding: 0 8px;
+  color: var(--ink);
+  font: 500 12px var(--sans);
+}
+button:hover,
+button:focus-visible {
+  border-color: var(--tone);
+}
+span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+b,
+strong {
+  color: var(--accent);
+  font: 11px var(--mono);
+}
+.caption {
+  min-height: 28px;
+  font-size: 13px;
+  text-align: center;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+@container (max-width:600px) {
+  button {
+    width: 26%;
+    font-size: 11px;
+    padding: 0 3px;
+    gap: 2px;
+  }
+  .plot {
+    margin-inline: 4%;
+  }
+  select {
+    font-size: 10px;
+  }
+}

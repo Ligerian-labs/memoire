@@ -15,8 +15,8 @@ import { Component, input, model, output } from '@angular/core';
       @for (dot of dots(); track $index) {
         <button
           type="button"
-          [attr.aria-label]="'Play row ' + (offset() + dot.index + 1)"
-          [title]="'Row ' + (offset() + dot.index + 1)"
+          [attr.aria-label]="'Play row ' + numberAt(dot.index)"
+          [title]="'Row ' + numberAt(dot.index)"
           [attr.aria-pressed]="index() === dot.index"
           (click)="picked.emit(dot.index)"
         >
@@ -25,10 +25,8 @@ import { Component, input, model, output } from '@angular/core';
       }
     </div>
     <small
-      >Rows {{ offset() + dots()[0].index + 1 }}–{{
-        offset() + dots()[dots().length - 1].index + 1
-      }}
-      · Higher values play higher notes.</small
+      >Rows {{ numberAt(dots()[0].index) }}–{{ numberAt(dots()[dots().length - 1].index) }} · Higher
+      values play higher notes.</small
     >
   `,
   styles: `
@@ -93,6 +91,10 @@ export class PitchStrip {
   readonly numeric = input.required<{ name: string; i: number }[]>();
   readonly column = model.required<number>();
   readonly index = input.required<number>();
+  readonly numbers = input<number[]>();
+  numberAt(index: number) {
+    return this.numbers()?.[index] ?? index + this.offset() + 1;
+  }
   readonly offset = input.required<number>();
   readonly dots = input.required<{ index: number; pitch: number | null }[]>();
   readonly picked = output<number>();

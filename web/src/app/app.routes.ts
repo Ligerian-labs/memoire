@@ -57,6 +57,14 @@ export const routes: Routes = [
             loadComponent: () => import('./pages/database/rows').then((m) => m.Rows),
           },
           {
+            path: 'memory',
+            loadComponent: () => import('./pages/database/memory/atlas').then((m) => m.Atlas),
+          },
+          {
+            path: 'memory/:id',
+            loadComponent: () => import('./pages/database/memory/atlas').then((m) => m.Atlas),
+          },
+          {
             path: 'schema',
             loadComponent: () => import('./pages/database/schema').then((m) => m.SchemaView),
           },

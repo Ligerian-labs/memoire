@@ -94,10 +94,19 @@
     } @else {
       <div class="workbench">
         <aside class="objects" id="tables" [class.visible]="tables()" aria-label="Tables and views">
+          <div class="lookup">
+            <input
+              type="search"
+              aria-label="Find tables or views"
+              placeholder="Find tables…"
+              [ngModel]="search()"
+              (ngModelChange)="search.set($event)"
+            />
+          </div>
           <h3>Tables</h3>
           <ul>
             @for (table of ctx.groups()?.tables ?? []; track table.name) {
-              <li>
+              <li [hidden]="hidden(table.name)">
                 <a
                   class="mono"
                   (click)="tables.set(false)"
@@ -125,7 +134,7 @@
             <h3>Views</h3>
             <ul>
               @for (view of ctx.schema()!.views; track view.name) {
-                <li>
+                <li [hidden]="hidden(view.name)">
                   <a
                     class="mono"
                     (click)="tables.set(false)"
@@ -144,7 +153,7 @@
               <p class="faint small mono">{{ prefix }}*</p>
               <ul>
                 @for (table of memory.tables; track table.name) {
-                  <li>
+                  <li [hidden]="hidden(table.name)">
                     <a
                       class="mono"
                       (click)="tables.set(false)"
@@ -167,7 +176,7 @@
                   <summary>Search index internals ({{ memory.internals.length }})</summary>
                   <ul>
                     @for (table of memory.internals; track table.name) {
-                      <li>
+                      <li [hidden]="hidden(table.name)">
                         <a
                           class="mono"
                           (click)="tables.set(false)"
@@ -191,6 +200,9 @@
         <div class="tabs-area">
           <nav class="tabs" aria-label="Database views">
             <a routerLink="console" routerLinkActive="on">Console</a>
+            <a routerLink="memory" routerLinkActive="on" class="atlas"
+              ><app-icon name="graph" />Memory</a
+            >
             <a routerLink="schema" routerLinkActive="on">Schema</a>
             <a routerLink="snapshots" routerLinkActive="on">Snapshots</a>
           </nav>

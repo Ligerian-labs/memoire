@@ -1,105 +1,117 @@
-import { Component, computed, input, linkedSignal } from '@angular/core';
+import { Hit, memoryId, references } from './results/memories';
+import { NgTemplateOutlet } from '@angular/common';
+import { Modal } from './modal';
+import { Streams } from './results/streams';
+import { Component, computed, input, linkedSignal, output } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { RowExplorer } from './row-explorer';
 import { Icon } from './icon';
 import { Column } from '../api/memoire';
-import { Cell, Value, cell } from '../api/values';
+import { Value, cell } from '../api/values';
+import { Lens, biggestShift, description, emptyFilter, selectRows } from './results/lens';
+import { download, serialize } from './results/export';
+import { Facet } from './results/facet';
+import { Profiles } from './results/profiles';
 
-/** A read-only result grid: typed headers, one mono cell per value, a row number gutter. */
 @Component({
   selector: 'app-grid',
-  imports: [RowExplorer, Icon],
-  styles: `
-    button {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-      padding: 0;
-      min-height: 28px;
-      min-width: 30px;
-      border: 0;
-      background: none;
-      color: var(--accent);
-    }
-    td button {
-      color: var(--ink-3);
-    }
-    button:hover {
-      color: var(--accent);
-      text-decoration: underline;
-    }
-    .grid .rownum {
-      padding-inline: 8px;
-    }
-    app-icon {
-      font-size: 17px;
-    }
-  `,
-  host: { style: 'display: block; min-width: 0' },
-  template: `
-    <div class="table-wrap" [style.max-height]="maxHeight()">
-      <table class="data grid">
-        <thead>
-          <tr>
-            <th class="rownum" scope="col">
-              @if (rows().length) {
-                <button type="button" (click)="explore(0, $event)" aria-label="Explore rows">
-                  <app-icon name="orbit" />Explore
-                </button>
-              } @else {
-                #
-              }
-            </th>
-            @for (column of columns(); track $index) {
-              <th scope="col">
-                {{ column.name }}
-                @if (column.decltype) {
-                  <span class="type">{{ column.decltype }}</span>
-                }
-              </th>
-            }
-          </tr>
-        </thead>
-        <tbody>
-          @for (row of cells(); track $index; let i = $index) {
-            <tr>
-              <td class="rownum">
-                <button
-                  type="button"
-                  [attr.aria-label]="'Explore row ' + (offset() + i + 1)"
-                  (click)="explore(i, $event)"
-                  tabindex="-1"
-                >
-                  {{ offset() + i + 1 }}
-                </button>
-              </td>
-              @for (value of row; track $index) {
-                <td [class]="'v-' + value.kind" [attr.title]="value.title ?? null">
-                  {{ value.text }}
-                </td>
-              }
-            </tr>
-          }
-        </tbody>
-      </table>
-    </div>
-    @if (exploring(); as current) {
-      <app-row-explorer
-        [columns]="columns()"
-        [rows]="rows()"
-        [offset]="offset()"
-        [start]="current.index"
-        (closed)="dismiss()"
-      />
-    }
-  `,
+  imports: [RowExplorer, Icon, RouterLink, Facet, Profiles, Streams, Modal, NgTemplateOutlet],
+  templateUrl: './grid.html',
+  styleUrl: './grid.css',
 })
 export class Grid {
-  // A refresh or a new result must invalidate a selection in the old rows.
-  readonly exploring = linkedSignal<{ index: number; trigger: HTMLElement } | null>(() => {
+  readonly expanded = linkedSignal(() => {
     this.rows();
+    return false;
+  });
+  readonly columns = input.required<Column[]>();
+  readonly rows = input.required<Value[][]>();
+  readonly offset = input(0);
+  readonly maxHeight = input('none');
+  readonly table = input('');
+  readonly memory = input('');
+  readonly savedLens = input<Lens>();
+  readonly cohort = output<Hit[]>();
+  readonly hits = computed(() =>
+    this.memory() ? references(this.columns(), this.matches(), this.offset()) : [],
+  );
+  readonly queryTable = output<Lens>();
+  readonly lens = linkedSignal(() => {
+    this.rows();
+    return this.savedLens() ?? new Lens();
+  });
+  readonly chooser = linkedSignal(() => {
+    this.rows();
+    return false;
+  });
+  readonly shown = computed(() => this.headers().filter((h) => !this.lens().hidden().has(h.index)));
+  readonly description = description;
+  readonly empty = emptyFilter;
+  readonly all = computed(() => this.rows().map((values, index) => ({ values, index })));
+  readonly matches = computed(() =>
+    selectRows(this.all(), this.lens().criteria(), this.lens().order()),
+  );
+  readonly live = computed(() => new Set(this.matches().map((r) => r.index)));
+  readonly pinned = computed(() => {
+    const pin = this.lens().pin();
+    return new Set(pin ? selectRows(this.all(), pin).map((r) => r.index) : []);
+  });
+  readonly shift = computed(() => {
+    const pin = this.lens().pin();
+    if (!pin) return null;
+    const excluded = new Set(
+      [...pin.filters, ...this.lens().criteria().filters].map((f) => f.column),
+    );
+    return biggestShift(this.all(), this.live(), this.pinned(), excluded);
+  });
+  readonly filtered = computed(
+    () => !!(this.lens().criteria().search || this.lens().criteria().filters.length),
+  );
+  readonly pageSize = computed(() =>
+    Math.max(1, Math.min(200, Math.floor(6000 / this.columns().length))),
+  );
+  readonly start = linkedSignal(() => {
+    this.matches();
+    return 0;
+  });
+  readonly visible = computed(() =>
+    this.matches()
+      .slice(this.start(), this.start() + this.pageSize())
+      .map((row) => ({
+        number: row.index + 1 + this.offset(),
+        cells: this.shown().map(({ index }) => {
+          const v = row.values[index];
+          return { ...cell(v), index, memory: !!this.memory() && memoryId(v) };
+        }),
+      })),
+  );
+  readonly headers = computed(() =>
+    this.columns().map((col, i) => {
+      const order = this.lens().order();
+      const pos = order.findIndex((s) => s.column === i);
+      return {
+        ...col,
+        index: i,
+        sort:
+          pos === -1
+            ? ''
+            : (order[pos].direction === 1 ? '↑' : '↓') + (order.length > 1 ? pos + 1 : ''),
+        filtered: this.lens()
+          .criteria()
+          .filters.some((f) => f.column === i),
+      };
+    }),
+  );
+  readonly exploring = linkedSignal<{ index: number; trigger: HTMLElement } | null>(() => {
+    this.matches();
     return null;
   });
+  readonly values = computed(() => this.matches().map((r) => r.values));
+  readonly numbers = computed(() => this.matches().map((r) => r.index + 1 + this.offset()));
+
+  search(text: string) {
+    this.lens().criteria.update((c) => ({ ...c, search: text }));
+  }
   explore(index: number, event: MouseEvent) {
     this.exploring.set({ index, trigger: event.currentTarget as HTMLElement });
   }
@@ -108,9 +120,17 @@ export class Grid {
     this.exploring.set(null);
     current?.trigger.focus({ preventScroll: true });
   }
-  readonly columns = input.required<Column[]>();
-  readonly rows = input.required<Value[][]>();
-  readonly offset = input(0);
-  readonly maxHeight = input('none');
-  readonly cells = computed<Cell[][]>(() => this.rows().map((row) => row.map(cell)));
+  export(format: 'csv' | 'json') {
+    const shown = this.shown();
+    const columns = shown.map((h) => this.columns()[h.index]);
+    const rows = this.matches().map((r) => ({
+      index: r.index,
+      values: shown.map((h) => r.values[h.index]),
+    }));
+    download(
+      'memoire-results.' + format,
+      serialize(columns, rows, format),
+      format === 'csv' ? 'text/csv' : 'application/json',
+    );
+  }
 }

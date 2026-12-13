@@ -1,0 +1,97 @@
+:host {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  font-size: 13px;
+  clear: both;
+  overflow-wrap: anywhere;
+}
+header,
+.tags,
+.versions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+header {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+header span {
+  background: var(--muted-soft);
+  padding: 3px 8px;
+  border-radius: 20px;
+}
+.confirmed {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.inferred {
+  background: #2c2440;
+  color: #d7beff;
+}
+.disputed {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+h3 {
+  font-size: 15px;
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+}
+p,
+code,
+del,
+ins {
+  white-space: pre-wrap;
+  color: var(--ink-2);
+}
+.tags .btn {
+  font-size: 11px;
+  height: 26px;
+}
+.versions {
+  gap: 4px;
+}
+.versions .btn {
+  padding: 0 10px;
+}
+[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+section {
+  display: grid;
+  gap: 6px;
+  padding: 4px 10px;
+  border-left: 2px solid var(--rule-strong);
+}
+section.open {
+  border-color: var(--danger);
+}
+section.counts {
+  border-color: var(--ok);
+}
+small {
+  color: var(--ink-3);
+  font-size: 11px;
+}
+code {
+  display: block;
+  color: #a6e2ff;
+  font-size: 11px;
+}
+summary {
+  cursor: pointer;
+  color: var(--ink-3);
+  margin-bottom: 6px;
+}
+del {
+  color: var(--danger);
+}
+ins {
+  color: var(--ok);
+  text-decoration: none;
+}

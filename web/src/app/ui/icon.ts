@@ -1,6 +1,19 @@
 import { Component, input } from '@angular/core';
 
 const shapes = {
+  columns: 'M3 4h18v16H3ZM9 4v16M15 4v16',
+  flow: 'M3 5C13 5 11 19 21 19M3 19C13 19 11 5 21 5M3 12h18',
+  tag: 'M3 3h9l9 9-9 9-9-9ZM8 8h.1',
+  file: 'M5 3h9l5 5v13H5ZM14 3v6h5M9 13h6m-6 4h4',
+  code: 'M7 6l-5 6 5 6M17 6l5 6-5 6M14 4l-4 16',
+  bars: 'M4 20V9m5 11V4m6 16v-7m5 7V7',
+  filter: 'M3 5h18l-7 8v5l-4 2v-7Z',
+  pin: 'M9 3h6v6l4 4v2H5v-2l4-4ZM12 15v6',
+  download: 'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
+  save: 'M5 3h14v18l-7-5-7 5Z',
+  history: 'M3 12a9 9 0 1 0 3-7L3 8m0-5v5h5m4-1v6l3 2',
+  graph:
+    'M9 5a3 3 0 1 0 6 0 3 3 0 0 0-6 0ZM2 18a3 3 0 1 0 6 0 3 3 0 0 0-6 0Zm14 0a3 3 0 1 0 6 0 3 3 0 0 0-6 0ZM6 15l5-7m2 0 5 7M8 18h8',
   sound: 'M3 9h4l5-4v14l-5-4H3ZM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14',
   mute: 'M3 9h4l5-4v14l-5-4H3ZM16 10l5 5m0-5-5 5',
   expand: 'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6',

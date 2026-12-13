@@ -41,8 +41,8 @@
             [style.--angle]="dot.angle + 'deg'"
             [style.--pitch]="dot.pitch"
             [class.tone]="dot.pitch !== null"
-            [attr.aria-label]="'Row ' + (offset() + dot.index + 1)"
-            [title]="'Row ' + (offset() + dot.index + 1)"
+            [attr.aria-label]="'Row ' + numberAt(dot.index)"
+            [title]="'Row ' + numberAt(dot.index)"
             [attr.aria-pressed]="index() === dot.index"
             (click)="select(dot.index)"
           ></button>
@@ -79,7 +79,7 @@
       </div>
       @if (last()) {
         <div class="seek">
-          <span>{{ offset() + 1 }}</span><input
+          <span>{{ numberAt(0) }}</span><input
             #seek
             type="range"
             min="0"
@@ -88,7 +88,7 @@
             [attr.aria-valuetext]="'Row ' + number()"
             aria-label="Jump to row"
             (input)="select(seek.valueAsNumber)"
-          /><span>{{ offset() + rows().length }}</span>
+          /><span>{{ numberAt(last()) }}</span>
         </div>
       }
     </div>
@@ -124,6 +124,7 @@
           [(column)]="column"
           [index]="index()"
           [offset]="offset()"
+          [numbers]="numbers()"
           [dots]="dots()"
           (picked)="select($event)"
         />

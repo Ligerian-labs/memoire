@@ -1,0 +1,148 @@
+:host {
+  display: block;
+  background: var(--surface-2);
+  border-block: 1px solid var(--rule);
+  padding: 10px 14px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.top,
+.range,
+.value,
+.value button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.top {
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.top span {
+  margin-right: auto;
+}
+.top select,
+input[type='text'] {
+  height: 32px;
+  font-size: 12px;
+  border-radius: 6px;
+  max-width: 100%;
+  width: 100%;
+  background: var(--sunken);
+}
+.top select {
+  width: auto;
+  max-width: min(100%, 320px);
+  color: var(--accent);
+}
+.facet-body {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 16px;
+}
+.controls,
+.values {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 7px;
+}
+.list {
+  max-height: 160px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.value button {
+  border: 0;
+  border-radius: 4px;
+  padding: 4px 8px;
+  min-height: 32px;
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.value {
+  gap: 3px;
+  margin-bottom: 2px;
+}
+.value button:first-child {
+  flex: 1;
+}
+.text {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  font: 11px var(--mono);
+  margin-right: auto;
+}
+small {
+  color: var(--ink-3);
+}
+.value button:hover,
+.value button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.value button.exclude {
+  font-size: 16px;
+}
+.value .exclude:hover,
+.value .exclude[aria-pressed='true'] {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+strong {
+  color: var(--accent);
+}
+em {
+  color: var(--pin);
+  font-style: normal;
+}
+.bars {
+  display: flex;
+  height: 52px;
+  touch-action: pan-y;
+  user-select: none;
+}
+.bars button {
+  position: relative;
+  flex: 1;
+  padding: 0;
+  border: 0;
+  background: #ffffff05;
+  border-right: 2px solid var(--surface-2);
+}
+.bars button:hover,
+.bars .over {
+  background: #c2ff4933;
+}
+i {
+  background: var(--rule-strong);
+  position: absolute;
+  inset: auto 0 0;
+}
+i.live {
+  background: linear-gradient(to top, #82b935, var(--accent));
+}
+i.pinned {
+  border-top: 2px solid var(--pin);
+  background: transparent;
+}
+[role='alert'] {
+  color: var(--danger);
+}
+@container (width < 560px) {
+  .facet-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .top {
+    gap: 4px;
+  }
+  .list {
+    max-height: 136px;
+  }
+}
+.top {
+  overflow-wrap: anywhere;
+}
