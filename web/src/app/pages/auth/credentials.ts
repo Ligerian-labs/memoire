@@ -59,15 +59,15 @@ import { Icon } from '../../ui/icon';
     }
     .field > span,
     .field > label {
-      font: 23px/1 var(--pixel);
-      letter-spacing: 0.03em;
-      color: #efeaff;
+      font: 510 14px/1.4 var(--sans);
+      letter-spacing: -0.01em;
+      color: var(--ink);
     }
     .entry {
       position: relative;
       display: flex;
       align-items: center;
-      color: #ab9adc;
+      color: var(--ink-3);
     }
     .entry > app-icon {
       position: absolute;
@@ -76,16 +76,18 @@ import { Icon } from '../../ui/icon';
       pointer-events: none;
     }
     .entry:focus-within {
-      color: var(--gold);
+      color: var(--accent);
     }
     .entry input {
       width: 100%;
       height: 50px;
-      border: 2px solid #695893;
-      background: #0e0b2a;
-      box-shadow: inset 0 3px #070621;
+      border: 1px solid var(--rule-strong);
+      background: #111411cc;
+      transition:
+        border-color 0.2s,
+        box-shadow 0.2s;
       padding-left: 46px;
-      font: 15px var(--mono);
+      font: 16px var(--sans);
     }
     #password {
       padding-right: 44px;
@@ -94,7 +96,7 @@ import { Icon } from '../../ui/icon';
       border-color: var(--focus);
     }
     input::placeholder {
-      color: #9991b9;
+      color: #90978f;
       opacity: 1;
     }
     button {
@@ -104,16 +106,16 @@ import { Icon } from '../../ui/icon';
       right: 4px;
       background: none;
       border: 0;
-      color: #b8ade1;
+      color: var(--ink-3);
       cursor: pointer;
       width: 40px;
       height: 40px;
       font-size: 19px;
     }
     button:hover {
-      color: var(--gold);
+      color: var(--accent);
     }
-    @media (max-width: 600px) {
+    @media (max-width: 720px) {
       :host {
         gap: 12px;
       }

@@ -34,16 +34,27 @@
   </div>
   <label class="sr-only" for="sql">SQL</label>
   <textarea
+    #editor
     id="sql"
     class="editor"
     name="sql"
-    rows="8"
+    rows="6"
     spellcheck="false"
     autocomplete="off"
     placeholder="SELECT * FROM sqlite_master;"
     [(ngModel)]="ctx.sql"
     (keydown)="onKey($event)"
   ></textarea>
+  @if (ctx.mode() === 'read' && !ctx.sql && !ctx.params) {
+    <div class="examples">
+      <span>Start with a query</span>
+      @for (example of examples; track example.label) {
+        <button type="button" class="btn small" (click)="ctx.sql = example.sql; editor.focus()">
+          {{ example.label }}
+        </button>
+      }
+    </div>
+  }
   @if (showParams()) {
     <label class="params">
       <span>Parameters (JSON array or object, single statement)</span>

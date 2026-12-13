@@ -2,6 +2,7 @@ import {
   Component,
   ElementRef,
   OnDestroy,
+  computed,
   effect,
   inject,
   signal,
@@ -17,12 +18,14 @@ import { describe } from '../../messages';
 import { SessionStore } from '../../session';
 import { GameSettings } from '../../ui/game-controls';
 import { Icon } from '../../ui/icon';
-import { Island } from '../../ui/island';
+import { Stack } from '../../ui/stack/stack';
+import { Dust } from '../../ui/dust';
+import { Drive } from '../../ui/drive';
 import { CreateDatabaseDialog } from './create-dialog';
 
 @Component({
   selector: 'app-databases',
-  imports: [FormsModule, RouterLink, CreateDatabaseDialog, Island, Icon],
+  imports: [FormsModule, RouterLink, CreateDatabaseDialog, Stack, Dust, Drive, Icon],
   styleUrl: './databases.css',
   templateUrl: './databases.html',
 })
@@ -31,9 +34,19 @@ export class Databases implements OnDestroy {
   private readonly router = inject(Router);
   readonly session = inject(SessionStore);
   private readonly game = inject(GameSettings);
-  private readonly islands = viewChildren<ElementRef<HTMLAnchorElement>>('island');
+  private readonly links = viewChildren<ElementRef<HTMLAnchorElement>>('databaseLink');
   readonly tableView = this.game.tableView;
   readonly items = signal<Database[]>([]);
+  readonly search = signal('');
+  readonly layers = signal(false);
+  readonly filtered = computed(() => {
+    const needle = this.search().trim().toLowerCase();
+    return needle ? this.items().filter((db) => db.name.includes(needle)) : this.items();
+  });
+  readonly selectedId = signal('');
+  readonly selected = computed(
+    () => this.filtered().find((db) => db.id === this.selectedId()) ?? this.filtered()[0],
+  );
   readonly next = signal<string | null>(null);
   readonly loading = signal(true);
   readonly error = signal('');
@@ -53,6 +66,9 @@ export class Databases implements OnDestroy {
       this.session.teamId();
       untracked(() => {
         this.creating.set(false);
+        this.search.set('');
+        this.layers.set(false);
+        this.selectedId.set('');
         void this.load();
       });
     });
@@ -85,8 +101,15 @@ export class Databases implements OnDestroy {
     }
   }
 
-  focusIsland(index: number): void {
-    const links = this.islands();
+  cycle(step: number): void {
+    const list = this.filtered();
+    const index = list.indexOf(this.selected());
+    this.selectedId.set(list[(index + step + list.length) % list.length].id);
+    this.game.chime(440);
+  }
+
+  focusDatabase(index: number): void {
+    const links = this.links();
     links[(index + links.length) % links.length].nativeElement.focus();
     this.game.chime(440);
   }

@@ -2,45 +2,37 @@
   display: block;
   min-height: 100svh;
   isolation: isolate;
-}
-:host::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  background:
-    linear-gradient(#0a092b1c, #0b082c66),
-    url('/sky.webp') center bottom / cover;
-  z-index: -1;
+  background: radial-gradient(ellipse at 70% 0%, #96d53c09, transparent 58%);
 }
 .menu {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 15px clamp(16px, 3vw, 54px);
-  background: #100d2ee8;
-  border-bottom: 2px solid #554087;
-  box-shadow: 0 4px #0a0624;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 18px clamp(18px, 3.8vw, 72px);
+  border-bottom: 1px solid #ffffff1a;
+  background: #060806bf;
 }
 .brand {
-  display: flex;
-  margin-right: 12px;
-}
-.brand img {
-  width: clamp(112px, 11vw, 158px);
-  height: auto;
+  margin-right: 18px;
+  font-size: 24px;
 }
 .team select {
-  max-width: clamp(125px, 14vw, 228px);
-  background: var(--surface-2);
-  font-size: 14px;
+  max-width: clamp(120px, 13vw, 224px);
+  height: 36px;
+  font-size: 13px;
+  border-color: var(--rule);
+  border-radius: 24px;
 }
 .new-team {
-  padding: 0 9px;
+  width: 34px;
+  height: 34px;
+  padding: 0;
   font-size: 16px;
+  border-color: var(--rule);
 }
 .new-team.on {
-  color: var(--gold);
+  color: var(--accent);
 }
 .alert {
   order: 10;
@@ -50,7 +42,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: clamp(14px, 2.4vw, 48px);
   margin: 0 auto;
   padding: 0;
   list-style: none;
@@ -58,107 +50,113 @@
 .links a {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 16px;
-  border-radius: var(--radius);
-  font: 23px/1 var(--pixel);
+  gap: 8px;
+  padding: 10px 0;
+  font-weight: 510;
   text-decoration: none;
   color: var(--ink-2);
+  transition: color 0.2s;
 }
-app-icon {
-  font-size: 16px;
+.links app-icon {
+  font-size: 17px;
 }
-.links a:hover {
-  color: white;
-  background: var(--surface-2);
-}
+.links a:hover,
 .links a.on {
-  color: var(--gold);
-  background: var(--surface-2);
-  box-shadow: inset 0 -3px var(--gold);
+  color: var(--accent);
 }
 .me {
-  display: grid;
-  justify-items: end;
-  gap: 5px;
-  margin-left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-left: 10px;
+  padding-left: 22px;
+  border-left: 1px solid var(--rule);
 }
 .email {
-  max-width: clamp(90px, 12vw, 210px);
-  white-space: nowrap;
+  max-width: clamp(90px, 10vw, 190px);
   overflow: hidden;
+  white-space: nowrap;
   text-overflow: ellipsis;
-  font: 12px var(--mono);
+  font-size: 13px;
   color: var(--ink-2);
 }
-.me .btn {
-  height: auto;
-  padding: 2px 8px;
-}
 .main {
-  max-width: 1700px;
+  max-width: 1740px;
   margin: auto;
 }
-@media (max-width: 1150px) {
+@media (max-width: 1250px) {
+  .me {
+    display: grid;
+    justify-items: end;
+    gap: 1px;
+  }
+  .email {
+    max-width: 13vw;
+  }
+  .me .btn {
+    padding: 0;
+    background: none;
+    border: 0;
+    height: 22px;
+    color: var(--ink-3);
+  }
+  .me .btn:hover {
+    color: var(--accent);
+  }
+}
+@media (max-width: 1090px) {
   .links {
-    order: 5;
     width: 100%;
+    order: 5;
+    gap: 32px;
+  }
+  .menu {
+    padding-block: 12px 4px;
   }
   app-game-controls {
     margin-left: auto;
   }
+  .email {
+    max-width: 20vw;
+  }
 }
 @media (max-width: 720px) {
   .menu {
-    padding: 12px;
-    gap: 12px 8px;
+    padding: 12px 4% 4px;
+  }
+  .brand {
+    margin: 0;
+    font-size: 21px;
   }
   .team {
     order: 2;
   }
   .team select {
-    width: clamp(112px, 39vw, 220px);
-    max-width: 100%;
+    width: 42vw;
+    max-width: 52vw;
   }
   .new-team {
     order: 3;
   }
   .me {
-    margin-left: auto;
     order: 4;
-    display: flex;
-    align-items: center;
-  }
-  .email {
-    max-width: 22vw;
-  }
-  .brand {
-    margin: 0;
-  }
-  .links {
-    gap: 4px;
-    justify-content: space-evenly;
-  }
-  .links a {
-    padding: 9px 5px;
-    font-size: clamp(18px, 4vw, 22px);
-    gap: 6px;
-  }
-}
-@media (max-width: 470px) {
-  .me {
-    display: grid;
-    gap: 2px;
-  }
-  .email {
-    max-width: 31vw;
-  }
-  .me .btn {
-    border: none;
-    background: none;
-    text-decoration: underline;
+    margin-left: auto;
+    border: 0;
     padding: 0;
   }
+  .email {
+    max-width: 30vw;
+  }
+  .links {
+    justify-content: space-between;
+    gap: 5px;
+  }
+  .links a {
+    font-size: clamp(12px, 3.5vw, 14px);
+    gap: 5px;
+  }
+}
+@media (max-width: 360px) {
   .links app-icon {
     display: none;
   }

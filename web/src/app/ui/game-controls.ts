@@ -95,7 +95,7 @@ export class GameSettings {
   styles: `
     :host {
       display: flex;
-      gap: 10px;
+      gap: 4px;
     }
     .btn {
       width: 40px;
@@ -103,22 +103,16 @@ export class GameSettings {
       justify-content: center;
       padding: 0;
       font-size: 19px;
-      background: #100c32db;
-      border: 2px solid #9182c4;
-      box-shadow:
-        0 3px #090623,
-        inset 0 -3px #392a61;
+      border-color: transparent;
+      color: var(--ink-2);
     }
-    .btn:hover {
-      color: var(--gold);
-      border-color: currentColor;
-    }
+    .btn:hover,
     button[aria-pressed='true'] {
-      color: var(--gold);
+      color: var(--accent);
     }
     @media (max-width: 600px) {
       :host {
-        gap: 7px;
+        gap: 1px;
       }
       .btn {
         width: 36px;

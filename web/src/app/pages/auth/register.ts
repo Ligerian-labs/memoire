@@ -28,7 +28,7 @@ import { TitleScreen } from './title-screen';
             <p class="alert" role="alert">{{ error() }}</p>
           }
           <button class="btn primary" type="submit" [disabled]="busy()">
-            <app-icon name="play" /> {{ busy() ? 'Creating…' : 'Create account' }}
+            {{ busy() ? 'Creating…' : 'Create account' }} <app-icon name="arrow" />
           </button>
         </form>
         <p class="switch">Already registered? <a routerLink="/sign-in">Sign in</a></p>

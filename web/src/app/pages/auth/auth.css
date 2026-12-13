@@ -1,81 +1,71 @@
 h1 {
-  display: flex;
-  align-items: center;
-  gap: 15px;
-  justify-content: center;
-  font: normal clamp(30px, 2.8vw, 40px)/1 var(--pixel);
-  color: #fff9ff;
-  text-shadow: 0 3px #644797;
-  text-align: center;
-}
-h1::before,
-h1::after {
-  content: '';
-  flex: 1;
-  height: 14px;
-  background:
-    url('/favicon.svg') right center / 14px no-repeat,
-    linear-gradient(90deg, transparent, #b995eb) left center / calc(100% - 13px) 2px no-repeat;
+  font-size: clamp(38px, 4.4vw, 62px);
+  line-height: 1.02;
+  font-weight: 560;
+  letter-spacing: -0.065em;
 }
 h1::after {
-  transform: rotate(180deg);
+  content: '.' / '';
+  color: var(--accent);
 }
 form {
   display: grid;
-  gap: 22px;
-  margin-top: 24px;
+  gap: 23px;
+  margin-top: 34px;
 }
 .btn.primary {
-  justify-content: center;
-  font: normal 30px/1 var(--pixel);
-  letter-spacing: 0.02em;
-  gap: 12px;
+  font-size: 16px;
+  gap: 13px;
   height: 54px;
-  margin-top: 4px;
+  margin-top: 5px;
 }
 .btn app-icon {
-  font-size: 18px;
+  font-size: 20px;
+  transition: transform 0.26s;
 }
 .btn:hover app-icon {
-  animation: point 0.7s ease-in-out infinite alternate;
-}
-@keyframes point {
-  to {
-    transform: translateX(4px);
-  }
+  transform: translateX(5px);
 }
 p {
   margin-top: 22px;
   overflow-wrap: anywhere;
+  color: var(--ink-2);
 }
 .switch {
   text-align: center;
-  font: 14px/1.5 var(--mono);
-  color: #c6bee3;
-  margin-top: 28px;
+  font-size: 15px;
+  margin-top: 24px;
+  color: var(--ink-3);
 }
 .switch a {
-  color: var(--gold);
-  text-decoration: none;
-  font-weight: bold;
+  color: var(--ink);
+  font-weight: 550;
+  text-underline-offset: 4px;
+  text-decoration-color: #c2ff4977;
+  margin-left: 4px;
 }
 .switch a:hover {
-  text-decoration: underline;
+  color: var(--accent);
 }
 form .alert {
   margin-top: 0;
 }
-@media (max-width: 600px), (max-height: 740px) {
+@media (max-width: 720px), (max-height: 740px) {
   form {
     gap: 14px;
-    margin-top: 16px;
+    margin-top: 19px;
   }
   .switch {
-    margin-top: 22px;
-    font-size: 13px;
+    margin-top: 16px;
+    font-size: 14px;
   }
   .btn.primary {
     height: 46px;
-    font-size: 26px;
+  }
+}
+@media (max-width: 720px) {
+  h1 {
+    text-align: center;
+    font-size: clamp(32px, 9vw, 44px);
   }
 }

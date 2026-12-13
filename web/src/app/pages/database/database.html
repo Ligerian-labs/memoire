@@ -3,7 +3,7 @@
     <a class="back" routerLink="/databases">Databases</a>
     <span class="faint">/</span>
     @if (ctx.database(); as db) {
-      <app-island [name]="db.name" [kind]="db.kind" />
+      <app-drive [kind]="db.kind" />
     }
     <h1 class="mono">{{ ctx.name() }}</h1>
     @if (ctx.database(); as db) {
@@ -27,7 +27,29 @@
   }
 
   @if (ctx.database(); as db) {
-    <dl class="facts">
+    <div class="mobile">
+      <button
+        class="btn small"
+        type="button"
+        aria-controls="details"
+        [attr.aria-expanded]="details()"
+        (click)="details.set(!details())"
+      >
+        Details
+      </button>
+      @if (db.state === 'active') {
+        <button
+          class="btn small"
+          type="button"
+          aria-controls="tables"
+          [attr.aria-expanded]="tables()"
+          (click)="tables.set(!tables())"
+        >
+          Tables and views
+        </button>
+      }
+    </div>
+    <dl class="facts" id="details" [class.visible]="details()">
       <div>
         <dt>Size</dt>
         <dd>{{ bytes(db.size_bytes) }}</dd>
@@ -71,12 +93,16 @@
       </div>
     } @else {
       <div class="workbench">
-        <aside class="objects" aria-label="Tables and views">
+        <aside class="objects" id="tables" [class.visible]="tables()" aria-label="Tables and views">
           <h3>Tables</h3>
           <ul>
             @for (table of ctx.groups()?.tables ?? []; track table.name) {
               <li>
-                <a class="mono" [routerLink]="['tables', table.name]" routerLinkActive="on"
+                <a
+                  class="mono"
+                  (click)="tables.set(false)"
+                  [routerLink]="['tables', table.name]"
+                  routerLinkActive="on"
                   ><span class="name">{{ table.name }}</span>
                   @if (ctx.groups()!.ftsInternals.has(table.name)) {
                     <span class="faint tag" title="Storage of a full-text search index">fts5</span>
@@ -100,9 +126,13 @@
             <ul>
               @for (view of ctx.schema()!.views; track view.name) {
                 <li>
-                  <a class="mono" [routerLink]="['tables', view.name]" routerLinkActive="on">{{
-                    view.name
-                  }}</a>
+                  <a
+                    class="mono"
+                    (click)="tables.set(false)"
+                    [routerLink]="['tables', view.name]"
+                    routerLinkActive="on"
+                    >{{ view.name }}</a
+                  >
                 </li>
               }
             </ul>
@@ -117,6 +147,7 @@
                   <li>
                     <a
                       class="mono"
+                      (click)="tables.set(false)"
                       [routerLink]="['tables', table.name]"
                       routerLinkActive="on"
                       [title]="table.name"
@@ -139,6 +170,7 @@
                       <li>
                         <a
                           class="mono"
+                          (click)="tables.set(false)"
                           [routerLink]="['tables', table.name]"
                           routerLinkActive="on"
                           [title]="table.name"

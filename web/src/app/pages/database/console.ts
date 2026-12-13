@@ -23,6 +23,21 @@ export class Console {
   readonly failedSql = signal<string | null>(null);
   readonly showParams = signal(this.ctx.params !== '');
   readonly cell = cell;
+  readonly examples = [
+    {
+      label: 'List tables',
+      sql: "SELECT name, type FROM sqlite_schema WHERE type IN ('table', 'view') ORDER BY name;",
+    },
+    {
+      label: 'Try a melody',
+      sql: `-- Run, then open Explore and enable sound to play the rows.
+WITH melody(semitones, note) AS (VALUES
+  (0,'C'), (4,'E'), (7,'G'), (9,'A'), (12,'C'),
+  (7,'G'), (4,'E'), (2,'D'), (5,'F'), (9,'A'), (7,'G'), (0,'C')
+)
+SELECT * FROM melody;`,
+    },
+  ];
 
   setMode(mode: Mode): void {
     this.ctx.mode.set(mode);

@@ -14,7 +14,7 @@ export class App {
   feedback(event: MouseEvent): void {
     if (
       event.target instanceof Element &&
-      event.target.closest('a, .btn.primary, .btn.write, .segmented button')
+      event.target.closest('a, .btn.primary:not(.playback), .btn.write, .segmented button')
     ) {
       this.game.chime(392, 523);
     }

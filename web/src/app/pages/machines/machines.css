@@ -1,6 +1,7 @@
 .lede {
   max-width: 72ch;
-  font-size: 13px;
+  font-size: 15px;
+  line-height: 1.55;
 }
 .panel .data th {
   position: static;
@@ -37,4 +38,12 @@ legend {
   flex: 1;
   overflow-wrap: anywhere;
   user-select: all;
+}
+.eyebrow {
+  margin-bottom: 10px;
+}
+
+.lede code {
+  color: var(--accent);
+  overflow-wrap: anywhere;
 }

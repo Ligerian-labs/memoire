@@ -11,9 +11,8 @@ import { SessionStore } from '../../session';
   styleUrl: './shell.css',
   template: `
     <nav class="menu" aria-label="Main">
-      <a class="brand" routerLink="/databases"
-        ><img src="wordmark.svg" alt="memoire" width="147" height="38"
-      /></a>
+      <a class="brand" routerLink="/databases"><img src="favicon.svg" alt="" />memoire</a>
+
       <label class="team">
         <span class="sr-only">Team</span>
         <select
@@ -40,6 +39,7 @@ import { SessionStore } from '../../session';
         routerLinkActive="on"
         ><app-icon name="plus"
       /></a>
+
       @if (error()) {
         <p class="alert" role="alert">{{ error() }}</p>
       }

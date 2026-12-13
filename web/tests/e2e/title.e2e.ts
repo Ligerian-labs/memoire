@@ -50,3 +50,21 @@ test('the whole scene and forms fit a small phone with reduced motion', async ({
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   await expect(page.getByRole('button', { name: 'Create account' })).toBeEnabled();
 });
+
+test('the stack opens even without WebGL and replay reassembles it', async ({ page }) => {
+  await page.addInitScript(() => {
+    const get = HTMLCanvasElement.prototype.getContext;
+    Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+      value: function (type: string, ...args: unknown[]) {
+        return type === 'webgl2' ? null : Reflect.apply(get, this, [type, ...args]);
+      },
+    });
+  });
+  await page.goto('/');
+  const stack = page.getByRole('img', { name: 'Database stack' });
+  await expect(stack).toBeVisible();
+  for (const n of [1, 2, 3]) await page.getByRole('button', { name: 'Collect star ' + n }).click();
+  await expect(page.getByRole('img', { name: 'Open database layers' })).toBeVisible();
+  await page.getByRole('button', { name: 'Play again' }).click();
+  await expect(stack).toBeVisible();
+});

@@ -4,7 +4,7 @@ import { Api } from '../../api/api';
 import { Database, Kind } from '../../api/memoire';
 import { DATABASE_NAME } from '../../format';
 import { describe } from '../../messages';
-import { Island } from '../../ui/island';
+import { Drive } from '../../ui/drive';
 import { Modal } from '../../ui/modal';
 import { SessionStore } from '../../session';
 
@@ -18,7 +18,7 @@ export const TTL_CHOICES = [
 
 @Component({
   selector: 'app-create-database',
-  imports: [FormsModule, Modal, Island],
+  imports: [FormsModule, Modal, Drive],
   template: `
     <dialog appModal (closed)="cancelled.emit()" aria-labelledby="create-title">
       <form (ngSubmit)="submit()">
@@ -51,7 +51,7 @@ export const TTL_CHOICES = [
               [checked]="kind() === 'burstable'"
               (change)="kind.set('burstable')"
             />
-            <app-island [name]="name" kind="burstable" /><strong>Burstable</strong>
+            <app-drive kind="burstable" /><strong>Burstable</strong>
             <span
               >Scratch space. Expires when idle, at most 7 days after creation. No backups.</span
             >
@@ -64,7 +64,7 @@ export const TTL_CHOICES = [
               [checked]="kind() === 'persistent'"
               (change)="kind.set('persistent')"
             />
-            <app-island [name]="name" kind="persistent" /><strong>Persistent</strong>
+            <app-drive kind="persistent" /><strong>Persistent</strong>
             <span>Lives until deleted. Snapshots every 6 hours, kept 7 days.</span>
           </label>
         </fieldset>
@@ -116,14 +116,14 @@ export const TTL_CHOICES = [
       border-radius: var(--radius);
       cursor: pointer;
     }
-    .kind app-island {
+    .kind app-drive {
       grid-column: 1/-1;
       grid-row: 1;
       justify-self: center;
-      --island-size: 88px;
+      --drive-size: 88px;
       transition: transform 0.2s;
     }
-    .kind.on app-island {
+    .kind.on app-drive {
       transform: translateY(-4px);
     }
     .kind strong {
