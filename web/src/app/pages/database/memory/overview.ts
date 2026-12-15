@@ -32,14 +32,14 @@ const groups = [
   imports: [Icon],
   templateUrl: './overview.html',
   styleUrl: './overview.css',
-  host: { '[class.still]': 'game.paused()' },
+  host: { '[class.still]': 'game.paused()', '[class.compact]': 'compact()' },
 })
 export class MemoryOverview {
   readonly game = inject(GameSettings);
   readonly notes = input.required<Memory[]>();
   readonly selected = input.required<string>();
   readonly filterBy = output<string>();
-  readonly help = output<void>();
+  readonly compact = input(false);
   readonly summary = computed(() => {
     const notes = this.notes();
     const agents = new Set(notes.map((n) => n.author.agent).filter(Boolean));

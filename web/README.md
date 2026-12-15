@@ -83,8 +83,19 @@ active database named `memory` or the only active database. If you have
 several, you can choose one. Each database keeps its own notes. You can
 also open **Memory** from inside a database.
 
-The web reader is read-only. **How memory works** lets you try both outcomes of a review
-with a fictional bakery, even before your team has saved anything.
+### Try a new chat
+
+In the café example, choose a drink for Scout to remember and select
+**Save example**. Leave the note unchecked, confirm it, or dispute it.
+**Start a new chat** and ask Nova the same question with and without
+memory. A disputed order prompts Nova to check with you.
+
+This is a local example. It never writes to the team’s database or sends
+a message to an agent. **Done** and **Skip example** put it away for this
+tab. **How memory works** brings it back. Only the dismissal is stored.
+The example is available even before the team chooses a database.
+
+### Follow an actual note
 
 Run `pnpm demo --memory` to open the reader with 26 sample memories,
 using the same prerequisites and disposable database as the SQL demo.
@@ -125,7 +136,7 @@ database across all projects. It doesn’t tell you if an agent used the note.
 | `pnpm typecheck` | development build and the end-to-end sources |
 | `pnpm build` | production build in `dist/memoire-web/browser` |
 | `pnpm e2e` | Playwright against a real gateway (below) |
-| `pnpm demo --memory --check` | Try a review, follow a link, replay a correction and test a search |
+| `pnpm demo --memory --check` | Compare both café answers, follow a link, replay an edit and test a search |
 | `pnpm demo --check` | Trace a disputed memory in an isolated sample database |
 
 `pnpm e2e` starts everything it needs on loopback and removes it afterwards:

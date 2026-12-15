@@ -3,9 +3,9 @@
     [notes]="overview()"
     [selected]="criteria().status"
     (filterBy)="quickFilter($event)"
-    (help)="guide.set(true)"
+    [compact]="compact()"
   />
-} @else {
+} @else if (!standalone()) {
   <header class="intro">
     <div>
       <h2>Team memory</h2>

@@ -1,0 +1,277 @@
+<svg viewBox="0 0 600 310" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="var(--zenith)" />
+      <stop offset="1" stop-color="var(--horizon)" />
+    </linearGradient>
+    <linearGradient id="metal" x1=".2" y1="0" x2=".8" y2="1">
+      <stop stop-color="#fffdec" />
+      <stop offset=".34" stop-color="#dfe9de" />
+      <stop offset=".67" stop-color="#9daea7" />
+      <stop offset=".92" stop-color="#526d68" />
+      <stop offset="1" stop-color="#b9dccb" />
+    </linearGradient>
+    <linearGradient id="glaze">
+      <stop stop-color="#7c8b87" />
+      <stop offset=".1" stop-color="#edf0d5" />
+      <stop offset=".36" stop-color="#fff9df" />
+      <stop offset=".74" stop-color="#b6c4ac" />
+      <stop offset=".95" stop-color="#647773" />
+      <stop offset="1" stop-color="#aebab1" />
+    </linearGradient>
+    <radialGradient id="glass" cx=".2" cy=".1" r=".92">
+      <stop stop-color="#2a4747" />
+      <stop offset=".5" stop-color="#112126" />
+      <stop offset="1" stop-color="#070d12" />
+    </radialGradient>
+    <radialGradient id="moon" cx=".32" cy=".15" r=".85">
+      <stop stop-color="#fffdd5" />
+      <stop offset=".6" stop-color="#ffce93" />
+      <stop offset="1" stop-color="#e88678" />
+    </radialGradient>
+    <radialGradient id="aura">
+      <stop stop-color="#ffb074" stop-opacity=".5" />
+      <stop offset="1" stop-color="#ffb074" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="counter" x2="0" y2="1">
+      <stop stop-color="#4c5a51" />
+      <stop offset=".52" stop-color="#203030" />
+      <stop offset="1" stop-color="#101c1f" />
+    </linearGradient>
+    <linearGradient id="beam" x2="0" y2="1">
+      <stop stop-color="#ffd688" stop-opacity=".24" />
+      <stop offset="1" stop-color="#ffd688" stop-opacity="0" />
+    </linearGradient>
+    <g id="lamp">
+      <path d="M0 -120V0" stroke="#131d21" stroke-width="5" />
+      <circle r="46" cy="14" fill="url(#aura)" />
+      <path d="M-19 12H19L90 189H-90Z" fill="url(#beam)" />
+      <path d="M-26 13Q-18 -9 -6 -10V-15H6V-10Q18 -9 26 13" fill="#192528" stroke="#5d6252" />
+      <ellipse rx="25" ry="4.5" cy="13" fill="#ffb253" />
+      <ellipse rx="16" ry="3" cy="14" fill="#fff6bb" />
+    </g>
+    <g id="plant" fill="#26664f" stroke="#122e2b" stroke-width="1.5">
+      <path d="M0 0Q-40 -13 -40 -56Q1 -42 0 0" />
+      <path d="M1 0Q-17 -54 8 -78Q29 -38 1 0" fill="#368466" />
+      <path d="M1 0Q9 -31 40 -40Q35 -9 1 0" fill="#579f64" />
+      <path d="M-22 -8H23L16 25H-17Z" fill="#bf7354" />
+      <path d="M-20 -3H20" stroke="#ffa783" stroke-width="3" />
+    </g>
+  </defs>
+
+  <!-- The same counter, one day apart. -->
+  <path fill="url(#sky)" d="M0 0H600V226H0Z" />
+  <g fill="#e1fff4">
+    @for (star of stars; track $index) {
+      <circle [attr.cx]="star.x" [attr.cy]="star.y" [attr.r]="star.size" />
+    }
+  </g>
+  <g class="planet">
+    <circle r="127" fill="url(#aura)" />
+    <ellipse
+      rx="89"
+      ry="9"
+      transform="rotate(-21)"
+      fill="none"
+      stroke="#fdd79c"
+      stroke-opacity=".4"
+      stroke-width="3"
+    />
+    <circle r="41" fill="url(#moon)" />
+    <path d="M-83 32Q-75 41 22 1Q79 -22 83 -32" fill="none" stroke="#ffdfae" stroke-width="3" />
+    <path d="M-83 35Q-72 44 24 4Q80 -19 83 -30" fill="none" stroke="#ffbf9e" />
+  </g>
+  <path
+    d="M0 144L55 120 102 161 162 106 244 164 322 128 375 166 457 118 504 155 601 102V234H0Z"
+    fill="#233e46"
+  />
+  <path d="M0 152Q110 121 198 180T432 171T600 133V238H0Z" fill="#182d34" />
+  <path d="M0 185Q124 155 290 188T600 151V228H0Z" fill="#0c2024" />
+  <path d="M117 -1V217M486 -1V217M0 186H600" fill="none" stroke="#0f1d21" stroke-width="10" />
+  <path d="M122 0V181M481 0V181M0 181H600" fill="none" stroke="#99b6a4" stroke-opacity=".35" />
+  <use href="#lamp" x="155" y="46" />
+  <use href="#lamp" x="515" y="72" />
+  <use href="#plant" x="88" y="198" />
+  <use href="#plant" transform="translate(513 201) scale(-.84 .84)" />
+  <path d="M0 207H600V235H0Z" fill="#0b1719" />
+  <path d="M0 212H600" stroke="#698177" stroke-width="2" />
+
+  <!-- Two baristas share a body shape and have distinct faces and antennae. -->
+  <g class="barista">
+    <g transform="translate(237 139)">
+      <ellipse cy="97" rx="82" ry="12" fill="#0b1318" opacity=".8" />
+      <path d="M-49 90Q-44 35 0 35T49 90" fill="url(#metal)" stroke="#0c1919" stroke-width="4" />
+      <path d="M-31 89L-25 46Q0 57 25 46L31 89" fill="#243737" />
+      <path d="M-29 89L-25 46M25 46L29 89" stroke="var(--bot)" stroke-width="4" />
+      <path d="M0 -46V-75" stroke="#a9beb5" stroke-width="5" />
+      @if (tomorrow()) {
+        <path d="M0 -92L12 -78L0 -64L-12 -78Z" fill="var(--bot)" class="lit" />
+      } @else {
+        <circle cy="-79" r="8" fill="var(--bot)" class="lit" />
+      }
+      <rect
+        x="-83"
+        y="-10"
+        width="166"
+        height="39"
+        rx="13"
+        fill="#183839"
+        stroke="#9eaa98"
+        stroke-width="3"
+      />
+      <rect
+        x="-68"
+        y="-56"
+        width="136"
+        height="107"
+        [attr.rx]="tomorrow() ? 31 : 47"
+        fill="url(#metal)"
+        stroke="#19272a"
+        stroke-width="3"
+      />
+      <path
+        d="M-54 -27Q-42 -53 -10 -51H18"
+        stroke="#fffce1"
+        stroke-width="3"
+        stroke-linecap="round"
+        fill="none"
+      />
+      <rect
+        x="-56"
+        y="-36"
+        width="119"
+        height="75"
+        [attr.rx]="tomorrow() ? 24 : 33"
+        fill="url(#glass)"
+        stroke="#546864"
+        stroke-width="4"
+      />
+      <path
+        d="M-44 -16Q-38 -29 -16 -29"
+        stroke="#e1fff6"
+        stroke-opacity=".22"
+        stroke-width="5"
+        stroke-linecap="round"
+        fill="none"
+      />
+      <g fill="var(--bot)" stroke="var(--bot)" class="lit">
+        <g class="eyes">
+          @if (tomorrow() && shown() && !disputed()) {
+            <path
+              d="M-26 5q8 -17 17 0M19 5q8 -17 17 0"
+              fill="none"
+              stroke-width="6"
+              stroke-linecap="round"
+            />
+          } @else {
+            <rect x="-23" y="-10" width="11" height="23" rx="6" />
+            <rect x="22" y="-10" width="11" height="23" rx="6" />
+          }
+        </g>
+        <path
+          class="mouth"
+          d="M-3 15Q5 24 13 15"
+          fill="none"
+          stroke-width="3"
+          stroke-linecap="round"
+        />
+      </g>
+      <g stroke="#ffad98" stroke-width="3.5" stroke-linecap="round" opacity=".75">
+        <path d="M-35 15h8M37 15h8" />
+      </g>
+      <text
+        x="0"
+        y="76"
+        font-size="12"
+        fill="var(--bot)"
+        text-anchor="middle"
+        font-family="var(--mono)"
+      >
+        {{ tomorrow() ? 'NOVA' : 'SCOUT' }}
+      </text>
+      <ellipse cx="-58" cy="74" rx="18" ry="14" fill="url(#metal)" />
+      <ellipse cx="57" cy="74" rx="18" ry="14" fill="url(#metal)" />
+    </g>
+  </g>
+
+  <path d="M0 224H600V310H0Z" fill="url(#counter)" />
+  <path d="M0 226H600M0 279H600" stroke="#91b5a2" stroke-opacity=".55" stroke-width="2" />
+  <path d="M0 283H600" stroke="#152025" stroke-width="6" />
+  <path d="M0 290H600" stroke="#bb8e65" stroke-width="2" />
+  <g transform="translate(389 235)">
+    <ellipse rx="86" ry="14" cy="11" fill="#041013" opacity=".66" />
+    <ellipse rx="75" ry="15" cy="6" fill="url(#glaze)" />
+    <ellipse rx="67" ry="11" cy="4" fill="none" stroke="#6b867a" />
+    @if (shown() && !(tomorrow() && disputed())) {
+      @for (cup of [drink()]; track cup) {
+        <g class="cup">
+          <path d="M37 -42C95 -62 80 -2 31 -10" fill="none" stroke="#f6e8cd" stroke-width="10" />
+          <path d="M-49 -49Q-48 5 0 5T49 -49" fill="url(#glaze)" />
+          <ellipse rx="49" ry="14" cy="-49" fill="#fffbeb" />
+          <ellipse rx="44" ry="10" cy="-48" fill="#99704c" />
+          @switch (cup) {
+            @case ('Latte') {
+              <path
+                d="M0 -39Q-45 -53 -20 -55Q-8 -56 0 -49Q8 -56 20 -55Q45 -53 0 -39"
+                fill="#ffe5b7"
+              />
+            }
+            @case ('Mint tea') {
+              <ellipse rx="43" ry="10" cy="-48" fill="#c6a941" />
+              <path
+                d="M0 -46Q-25 -45 -26 -67Q-5 -67 0 -46M0 -46Q-3 -74 22 -75Q23 -50 0 -46"
+                fill="#96dc76"
+                stroke="#41724a"
+                stroke-width="2"
+              />
+              <path d="M25 -50Q56 -52 36 -29" fill="none" stroke="#496a4d" />
+              <rect x="29" y="-33" width="13" height="16" rx="2" fill="#39845c" />
+            }
+            @case ('Cocoa') {
+              <ellipse rx="43" ry="10" cy="-48" fill="#613620" />
+              <rect x="-24" y="-58" width="18" height="15" rx="5" fill="#fff1e0" />
+              <rect x="1" y="-51" width="14" height="10" rx="4" fill="#ffd7d9" />
+              <rect x="15" y="-61" width="15" height="12" rx="4" fill="#fff4dd" />
+            }
+          }
+          <g class="steam" fill="none" stroke="#fff2d6" stroke-width="3" stroke-linecap="round">
+            <path d="M-18 -77q-8 -8 0 -16t0 -16M3 -80q-8 -8 0 -16t0 -16M24 -76q-8 -8 0 -16t0 -16" />
+          </g>
+        </g>
+      }
+    } @else {
+      <text
+        x="0"
+        y="-25"
+        fill="#ffe1ab"
+        font-family="var(--sans)"
+        font-size="52"
+        font-weight="550"
+        text-anchor="middle"
+      >
+        ?
+      </text>
+    }
+  </g>
+
+  @if (saved() && shown()) {
+    <g class="note">
+      <g transform="translate(330 81) rotate(-8)">
+        <path d="M-17 -23H10L21 -12V25H-17Z" fill="#fff4c2" stroke="#ffd19e" stroke-width="2" />
+        <path
+          d="M10 -23V-12H21M-9 -5H11M-9 2H7M-9 9H12"
+          fill="none"
+          stroke="#866032"
+          stroke-width="2"
+        />
+        <circle cx="19" cy="18" r="13" [attr.fill]="disputed() ? '#ff9393' : '#c2ff49'" />
+        <path
+          [attr.d]="disputed() ? 'M19 11V19M19 24V25' : 'M14 18H24M19 13V23'"
+          stroke="#20251b"
+          stroke-linecap="round"
+          stroke-width="3"
+        />
+      </g>
+    </g>
+  }
+</svg>

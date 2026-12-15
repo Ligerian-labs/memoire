@@ -1,5 +1,7 @@
 import {
   Component,
+  ElementRef,
+  viewChild,
   effect,
   inject,
   linkedSignal,
@@ -14,14 +16,30 @@ import { Icon } from '../../../ui/icon';
 import { SessionStore } from '../../../session';
 import { DatabaseContext } from '../context';
 import { Atlas } from './atlas';
-import { MemoryGuide } from './guide';
+import { Cafe } from './cafe';
 
 @Component({
   selector: 'app-memory-home',
-  imports: [Atlas, RouterLink, MemoryGuide, Icon],
+  imports: [Atlas, RouterLink, Cafe, Icon],
   providers: [DatabaseContext],
   template: `
     <section class="page">
+      <header>
+        <div>
+          <h1>Team memory</h1>
+          <p>Agents save notes here so they can find them again in later tasks.</p>
+        </div>
+        <button #helpButton class="btn" [class.dismiss]="guide()" (click)="toggleGuide()">
+          @if (guide()) {
+            Skip example <app-icon name="close" />
+          } @else {
+            <app-icon name="play" />How memory works
+          }
+        </button>
+      </header>
+      @if (guide()) {
+        <app-cafe #lesson (finished)="toggleGuide()" />
+      }
       @if (databases.error(); as error) {
         <p role="alert" class="alert">
           {{ describe(error) }}
@@ -29,11 +47,6 @@ import { MemoryGuide } from './guide';
         </p>
       } @else if (databases.hasValue()) {
         @if (!selected()) {
-          <h1>Team memory</h1>
-          <p>
-            Agents can save notes for later tasks. Try a short example to see how another agent
-            finds and checks a note.
-          </p>
           @if (databases.value().length) {
             <p>Each database keeps its own notes. Choose the one your agents use.</p>
           } @else {
@@ -52,25 +65,20 @@ import { MemoryGuide } from './guide';
             </select>
           </label>
         }
-        @if (!selected()) {
-          <button class="btn" (click)="guide.set(true)">
-            <app-icon name="play" />How memory works
-          </button>
-          @if (guide()) {
-            <app-memory-guide (closed)="guide.set(false)" />
-          }
-        } @else if (ctx.error()) {
-          <p class="alert" role="alert">
-            {{ ctx.error() }} <button class="btn small" (click)="ctx.refresh()">Try again</button>
-          </p>
-        } @else if (ctx.database()?.name === selected()) {
-          @if (ctx.database()?.state === 'active') {
-            <app-atlas [standalone]="true" />
+        @if (selected()) {
+          @if (ctx.error()) {
+            <p class="alert" role="alert">
+              {{ ctx.error() }} <button class="btn small" (click)="ctx.refresh()">Try again</button>
+            </p>
+          } @else if (ctx.database()?.name === selected()) {
+            @if (ctx.database()?.state === 'active') {
+              <app-atlas [standalone]="true" [compact]="guide()" />
+            } @else {
+              <p>This database expired. Choose another database.</p>
+            }
           } @else {
-            <p>This database expired. Choose another database.</p>
+            <p role="status">Opening memories…</p>
           }
-        } @else {
-          <p role="status">Opening memories…</p>
         }
       } @else {
         <p role="status">Finding your team’s databases…</p>
@@ -80,7 +88,41 @@ import { MemoryGuide } from './guide';
   styles: `
     .page {
       padding: clamp(16px, 3vw, 44px) clamp(12px, 4vw, 70px);
-      gap: 14px;
+      gap: 20px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    h1 {
+      font-size: clamp(28px, 3vw, 48px);
+    }
+    header p {
+      font-size: 15px;
+      color: var(--ink-2);
+      margin-top: 7px;
+    }
+    header .btn:not(.dismiss) {
+      color: var(--accent);
+      border-color: #baff3955;
+      background: linear-gradient(110deg, #baff391a, transparent);
+    }
+    @media (max-width: 760px) {
+      .page {
+        gap: 12px;
+      }
+      header:has(.dismiss) p {
+        display: none;
+      }
+      header .btn {
+        padding: 0 10px;
+        height: 34px;
+        font-size: 12px;
+        gap: 4px;
+      }
     }
     .page > p {
       max-width: 62ch;
@@ -111,7 +153,27 @@ export class MemoryHome {
   private readonly session = inject(SessionStore);
   readonly ctx = inject(DatabaseContext);
   readonly describe = describe;
-  readonly guide = signal(false);
+  readonly guide = signal(showExample());
+  private readonly lesson = viewChild<Cafe, ElementRef<HTMLElement>>('lesson', {
+    read: ElementRef,
+  });
+  private readonly helpButton = viewChild.required<ElementRef<HTMLButtonElement>>('helpButton');
+  toggleGuide() {
+    this.guide.update((open) => !open);
+    if (this.guide()) {
+      requestAnimationFrame(() =>
+        this.lesson()?.nativeElement.scrollIntoView({ block: 'nearest' }),
+      );
+    } else {
+      try {
+        sessionStorage.setItem('memoire.cafe.dismissed', 'yes');
+      } catch {
+        // With storage disabled the example can still be closed for this visit.
+      }
+      requestAnimationFrame(() => this.helpButton().nativeElement.focus());
+    }
+  }
+
   readonly databases = resource({
     params: () => this.session.teamId() ?? undefined,
     loader: async ({ params, abortSignal }) => {
@@ -136,5 +198,13 @@ export class MemoryHome {
       const name = this.selected();
       if (name) untracked(() => void this.ctx.open(name));
     });
+  }
+}
+
+function showExample() {
+  try {
+    return sessionStorage.getItem('memoire.cafe.dismissed') !== 'yes';
+  } catch {
+    return true;
   }
 }

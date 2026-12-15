@@ -50,6 +50,7 @@ export class Atlas {
   private readonly router = inject(Router);
   private readonly game = inject(GameSettings);
   readonly standalone = input(false);
+  readonly compact = input(false);
   readonly id = input<string>();
   readonly view = input<string>();
   readonly map = linkedSignal(() => this.view() === 'map');

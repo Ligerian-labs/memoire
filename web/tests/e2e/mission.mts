@@ -139,9 +139,15 @@ export async function showcase(baseURL: string, check: boolean, memory: boolean)
       await page.goto('/memory');
       await expect(page.getByRole('heading', { name: second.title })).toBeVisible();
       if (check) {
-        await button('How memory works').click();
+        await button('Mint tea').click();
         await button('Save example').click();
         await button('Dispute').click();
+        await button('Start a new chat').click();
+        await button('Without memory').click();
+        const cafe = page.getByRole('region', { name: 'Café example' });
+        await expect(cafe).toContainText('What would you like');
+        await button('With memory').click();
+        await expect(cafe).toContainText('still your usual');
         await button('Done').click();
         await button('Open map').click();
         await button('Focus Relay clocks drift at high temperatures').click();
@@ -155,7 +161,7 @@ export async function showcase(baseURL: string, check: boolean, memory: boolean)
         console.log('Demo verified. Traced a decision and found the edited memory in search.');
       } else {
         console.log(
-          'Try Replay this memory or How memory works. Close this tab to discard the example database.',
+          'Pick a drink and compare the two chats, then try Replay this memory. Close this tab to discard the example database.',
         );
         await page.waitForEvent('close', { timeout: 0 });
       }

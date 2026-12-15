@@ -24,10 +24,12 @@ test('read a decision, understand the objection and follow its cause without SQL
   await button('Save example').click();
   await page.screenshot({ path: 'test-results/screenshots/guide.png', animations: 'disabled' });
   await button('Dispute').click();
+  await button('Start a new chat').click();
   await expect(tour).toContainText('Disputed');
   await button('Try again').click();
   await button('Save example').click();
   await button('Confirm').click();
+  await button('Start a new chat').click();
   await expect(tour).toContainText('Confirmed');
   await page.keyboard.press('Escape');
   await expect(tour).toHaveCount(0);
@@ -146,6 +148,7 @@ test('open team memory from the main menu and replay a real correction and revie
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await page.getByRole('link', { name: 'Team memory', exact: true }).click();
   await expect(page).toHaveURL(/\/memory$/);
+  await button('Skip example').click();
   await expect(page.getByRole('heading', { name: second.title })).toBeVisible();
   await expect(page.getByText('26 memories from 4 agents')).toBeVisible();
   await expect(page.locator('.hit')).toHaveCount(26);
@@ -196,8 +199,15 @@ test('team memory keeps databases separate and never creates a store', async ({
   await page.goto('/memory');
   const picker = page.getByLabel('Memory database');
   await expect(picker).toHaveValue('');
+  await expect(page.getByRole('region', { name: 'Café example' })).toBeVisible();
+  await page.getByRole('button', { name: 'Mint tea' }).click();
   await expect(page.getByText(/Each database keeps its own notes/)).toBeVisible();
   await expect(page.locator('app-atlas')).toHaveCount(0);
+  await picker.selectOption('mission');
+  await expect(page.getByRole('button', { name: 'Mint tea' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
   await post('memoire/databases', { name: 'memory', kind: 'persistent' });
   await page.reload();
   await expect(page.getByText('Memory isn’t set up in memory yet')).toBeVisible();
@@ -275,4 +285,100 @@ test('explain when a check stops counting and when a concern is resolved', async
   await expect(dialog).toContainText('Added an offline option');
   await button('Next').click();
   await expect(dialog).not.toContainText('Offline burns cannot reach');
+});
+
+test('teach a preference to one agent and compare the next chat with and without memory', async ({
+  page,
+  baseURL,
+}) => {
+  await seed(page, baseURL!, 'fleet');
+  await page.goto('/memory');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const cafe = page.getByRole('region', { name: 'Café example' });
+  await expect(cafe).toBeVisible();
+  await expect(page.locator('.hit')).toHaveCount(26);
+  await expect(button('Save example')).toBeInViewport();
+  const writes: string[] = [];
+  page.on('request', (req) => {
+    if (req.url().includes('/mission/') && req.method() !== 'GET') writes.push(req.url());
+  });
+  await button('Mint tea').click();
+  await page.screenshot({ path: 'test-results/screenshots/cafe.png', animations: 'disabled' });
+  await button('Save example').click();
+  await expect(cafe).toContainText('Scout saved');
+  await expect(cafe).toContainText('Mint tea');
+  await expect(cafe).toContainText('Unverified');
+  await button('Start a new chat').click();
+  await expect(cafe).toContainText('Nova');
+  await expect(cafe).toContainText('Mint tea');
+  await button('Without memory').click();
+  await expect(cafe).toContainText('What would you like');
+  await expect(cafe).not.toContainText('Mint tea');
+  await page.screenshot({
+    path: 'test-results/screenshots/without-memory.png',
+    animations: 'disabled',
+  });
+  await button('With memory').click();
+  await expect(cafe).toContainText('Mint tea');
+  await expect(button('With memory')).toHaveAttribute('aria-pressed', 'true');
+  await page.screenshot({
+    path: 'test-results/screenshots/with-memory.png',
+    animations: 'disabled',
+  });
+  await button('Try again').click();
+  await button('Cocoa').click();
+  await button('Save example').click();
+  await button('Dispute').click();
+  await button('Start a new chat').click();
+  await expect(cafe).toContainText('Disputed');
+  await expect(cafe).toContainText('still your usual');
+  await button('Done').click();
+  await expect(cafe).toBeHidden();
+  await expect(page.locator('.hit')).toHaveCount(26);
+  await page.reload();
+  await expect(page.locator('.hit')).toHaveCount(26);
+  await expect(cafe).toBeHidden();
+  await button('How memory works').click();
+  await expect(cafe).toBeVisible();
+  await expect(button('Latte')).toHaveAttribute('aria-pressed', 'true');
+  await button('Skip example').click();
+  expect(writes).toEqual([]);
+});
+
+test('the café example fits a small phone, pauses motion and leaves the search alone', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await seed(page, baseURL!);
+  await page.goto('/memory');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Skip example').click();
+  const search = page.getByRole('searchbox', { name: 'Search memories' });
+  await search.fill('clocks');
+  await search.press('Enter');
+  await expect(page.locator('.hit')).toHaveCount(1);
+  await button('How memory works').click();
+  const cafe = page.getByRole('region', { name: 'Café example' });
+  await expect(cafe).toBeVisible();
+  await expect(button('Save example')).toBeInViewport();
+  await page.screenshot({
+    path: 'test-results/screenshots/cafe-phone.png',
+    animations: 'disabled',
+  });
+  expect(
+    await cafe.evaluate(
+      (n) => n.getAnimations({ subtree: true }).filter((a) => a.playState === 'running').length,
+    ),
+  ).toBe(0);
+  await button('Save example').click();
+  await button('Confirm').click();
+  await button('Start a new chat').click();
+  await expect(cafe).toContainText('Confirmed');
+  await expect(cafe).toContainText('Latte');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await button('Done').click();
+  await expect(search).toHaveValue('clocks');
+  await expect(page.locator('.hit')).toHaveCount(1);
 });

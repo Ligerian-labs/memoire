@@ -1,0 +1,113 @@
+<app-cafe-counter
+  [drink]="drink()"
+  [tomorrow]="stage() === 'chat'"
+  [shown]="useMemory()"
+  [saved]="stage() !== 'order'"
+  [disputed]="verdict() === 'Disputed'"
+/>
+<section #content tabindex="-1" aria-label="Try memory">
+  <div class="topline">
+    <span>Example · {{ stage() === 'chat' ? 'Tomorrow with Nova' : 'Today with Scout' }}</span>
+    <span>{{ stage() === 'order' ? '1' : stage() === 'note' ? '2' : '3' }} / 3</span>
+  </div>
+  @switch (stage()) {
+    @case ('order') {
+      <h2>What’s your usual?</h2>
+      <p>Pick a drink for Scout to remember. Tomorrow, a different agent will take your order.</p>
+      <div class="options" role="group" aria-label="Choose your usual drink">
+        @for (cup of drinks; track cup) {
+          <button [attr.aria-pressed]="cup === drink()" (click)="pick(cup)">
+            @if (cup === drink()) {
+              <app-icon name="check" />
+            }
+            {{ cup }}
+          </button>
+        }
+      </div>
+      <div class="actions">
+        <button class="btn primary" (click)="advance('note')">
+          Save example <app-icon name="arrow" />
+        </button>
+        <small>Your team’s notes won’t change.</small>
+      </div>
+    }
+    @case ('note') {
+      <h2>Scout saved a note</h2>
+      <div class="ticket" aria-live="polite">
+        <b>Usual drink · {{ drink() }}</b>
+        <strong [class]="verdict()">{{ verdict() }}</strong>
+      </div>
+      <p aria-live="polite">
+        @switch (verdict()) {
+          @case ('Unverified') {
+            Confirm it if it’s right. Dispute it if your order has changed.
+          }
+          @case ('Confirmed') {
+            You checked the note. It matches your order.
+          }
+          @case ('Disputed') {
+            You flagged a change. Nova should ask before ordering.
+          }
+        }
+      </p>
+      <div class="actions">
+        <button
+          class="btn small"
+          [attr.aria-pressed]="verdict() === 'Confirmed'"
+          (click)="review('Confirmed')"
+        >
+          <app-icon name="check" />Confirm
+        </button>
+        <button
+          class="btn small"
+          [attr.aria-pressed]="verdict() === 'Disputed'"
+          (click)="review('Disputed')"
+        >
+          <app-icon name="flag" />Dispute
+        </button>
+        <button class="btn primary" (click)="advance('chat')">
+          Start a new chat <app-icon name="arrow" />
+        </button>
+      </div>
+    }
+    @case ('chat') {
+      <div class="options toggle" role="group" aria-label="Compare the same chat">
+        <button [attr.aria-pressed]="useMemory()" (click)="compare(true)">With memory</button>
+        <button [attr.aria-pressed]="!useMemory()" (click)="compare(false)">Without memory</button>
+      </div>
+      <div class="chat" aria-live="polite" aria-atomic="true">
+        <p><b>You</b><span>What’s my usual?</span></p>
+        <p>
+          <b>Nova</b
+          ><span>
+            @if (!useMemory()) {
+              I don’t know yet. What would you like?
+            } @else if (verdict() === 'Disputed') {
+              Scout wrote down “{{ drink() }}”, but you flagged a change. Is that still your usual?
+            } @else if (verdict() === 'Confirmed') {
+              {{ drink() }}! Scout saved your order and you confirmed it.
+            } @else {
+              {{ drink() }}! I found Scout’s note from yesterday.
+            }
+          </span>
+        </p>
+        @if (useMemory()) {
+          <small
+            ><app-icon name="save" />Scout’s note ·
+            <strong [class]="verdict()">{{ verdict() }}</strong></small
+          >
+        } @else {
+          <small><app-icon name="closed" />Nova can’t see yesterday’s note in this example.</small>
+        }
+      </div>
+      <div class="actions">
+        <button class="btn primary" (click)="finished.emit()">
+          Done <app-icon name="check" />
+        </button>
+        <button class="btn ghost" (click)="advance('order')">
+          <app-icon name="refresh" />Try again
+        </button>
+      </div>
+    }
+  }
+</section>
