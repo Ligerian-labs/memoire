@@ -135,8 +135,9 @@ export class Atlas {
   });
   search(form: Recall) {
     this.detail.set(false);
-    this.map.set(false);
-    this.origin.set(null);
+    // A search can supply the other end of a path. Keep the current view and pin.
+    this.lookup.set(false);
+    this.lookupText.set('');
     this.source.set('recall');
     this.revision.set(null);
     this.agent.set('');

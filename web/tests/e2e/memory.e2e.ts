@@ -116,3 +116,23 @@ test('a map outage leaves the memory readable and retry restores its links', asy
   await page.getByRole('button', { name: 'Retry map' }).click();
   await expect(page.getByRole('button', { name: 'Read ' + first.title })).toBeVisible();
 });
+
+test('searching for the other end of a path keeps its starting memory', async ({
+  page,
+  baseURL,
+}) => {
+  const { first, second } = await seed(page, baseURL!);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.goto('/databases/mission/memory');
+  await button('Open map').click();
+  await button('Start path').click();
+  const search = page.getByRole('searchbox', { name: 'Search memories' });
+  await search.fill('clocks');
+  await search.press('Enter');
+  await expect(page.getByRole('heading', { name: first.title })).toBeVisible();
+  await expect(page.locator('.path')).toContainText(second.title);
+  await button('Find path').click();
+  await expect(page.locator('.path')).toContainText('Caused by');
+  await button('Clear path').click();
+  await expect(button('Start path')).toBeVisible();
+});
