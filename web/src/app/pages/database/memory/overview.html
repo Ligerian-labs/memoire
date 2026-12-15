@@ -1,0 +1,58 @@
+<header>
+  <div>
+    <h1>Team memory</h1>
+    <p>Agents save notes here so they can find them again in later tasks.</p>
+  </div>
+  <button class="btn" (click)="help.emit()"><app-icon name="play" />How memory works</button>
+</header>
+<section aria-label="Browse memories by review status">
+  <div class="field-art">
+    <svg aria-hidden="true" viewBox="0 0 360 102" preserveAspectRatio="none">
+      @for (g of lanes(); track g.status) {
+        <g
+          [attr.stroke]="g.color"
+          [attr.fill]="g.color"
+          [class.dim]="selected() && selected() !== g.status"
+        >
+          @for (line of g.lines; track $index) {
+            <path [attr.d]="line" fill="none" stroke-width=".58" stroke-opacity=".24" />
+          }
+          <path
+            class="flow"
+            [attr.d]="g.lines[6]"
+            fill="none"
+            stroke-width="1"
+            stroke-dasharray="14 386"
+            stroke-linecap="round"
+          />
+          @for (bead of g.beads; track $index) {
+            <circle [attr.cx]="bead.x" [attr.cy]="bead.y" r="5" stroke="none" fill-opacity=".12" />
+            <circle
+              [attr.cx]="bead.x"
+              [attr.cy]="bead.y"
+              r="1.8"
+              stroke="#fff9"
+              stroke-width=".5"
+            />
+          }
+        </g>
+      }
+    </svg>
+    <strong>{{ summary() }}</strong>
+  </div>
+  <div class="choices">
+    @for (g of lanes(); track g.status) {
+      <button
+        [style.--tone]="g.color"
+        [attr.aria-label]="g.title + ' memories'"
+        [attr.aria-pressed]="selected() === g.status"
+        [attr.aria-describedby]="'count-' + g.status"
+        (click)="filterBy.emit(g.status)"
+      >
+        <span><app-icon [name]="g.icon" />{{ g.title }}</span>
+        <b [id]="'count-' + g.status">{{ g.count }}</b>
+        <small>{{ g.hint }}</small>
+      </button>
+    }
+  </div>
+</section>

@@ -156,7 +156,9 @@ try {
   );
   if (components.some((c) => !existsSync(c)))
     run(join(repo, 'scripts/build-guests.sh'), [], { cwd: repo });
-  writeFileSync(join(runtime, 'memoire.toml'), config, { mode: 0o600 });
+  // The suite registers more than ten isolated users from the same loopback address.
+  const testLimits = demo ? '' : '\n[modules.identity.rate_limits.registration_ip]\nlimit = 24\n';
+  writeFileSync(join(runtime, 'memoire.toml'), config + testLimits, { mode: 0o600 });
   const gatewayProcess = start(
     'gateway',
     gateway,

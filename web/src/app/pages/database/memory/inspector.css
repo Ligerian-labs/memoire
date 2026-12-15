@@ -6,6 +6,7 @@
   overflow-wrap: anywhere;
 }
 header,
+.verdict,
 .tags,
 .versions,
 h3,
@@ -69,10 +70,16 @@ h3 {
 .confirmed {
   --color: var(--ok);
 }
+.verdict {
+  justify-content: space-between;
+}
+.verdict button {
+  color: var(--ink);
+}
 .review h3 {
   color: var(--color);
 }
-.review app-icon {
+.review h3 app-icon {
   font-size: 19px;
 }
 blockquote {

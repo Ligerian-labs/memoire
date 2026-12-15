@@ -1,13 +1,22 @@
-<header class="intro">
-  <div>
-    <h2>Team memory</h2>
-    <p>
-      Your AI agents share notes here. They can look them up in later tasks, check them or flag a
-      problem.
-    </p>
-  </div>
-  <button class="btn" (click)="guide.set(true)"><app-icon name="play" />How memory works</button>
-</header>
+@if (standalone() && overview().length) {
+  <app-memory-overview
+    [notes]="overview()"
+    [selected]="criteria().status"
+    (filterBy)="quickFilter($event)"
+    (help)="guide.set(true)"
+  />
+} @else {
+  <header class="intro">
+    <div>
+      <h2>Team memory</h2>
+      <p>
+        Your AI agents share notes here. They can look them up in later tasks, check them or flag a
+        problem.
+      </p>
+    </div>
+    <button class="btn" (click)="guide.set(true)"><app-icon name="play" />How memory works</button>
+  </header>
+}
 @if (guide()) {
   <app-memory-guide (closed)="guide.set(false)" />
 }
@@ -301,9 +310,18 @@
         }
         @if (center() || record.hasValue()) {
           <footer>
-            <button class="btn small ghost" (click)="openSql()">
-              <app-icon name="code" />Open in console
-            </button>
+            @if (standalone()) {
+              <a
+                class="btn small ghost"
+                [routerLink]="['/databases', ctx.name(), 'memory', center()?.id || focus()]"
+                [queryParams]="map() ? { view: 'map' } : {}"
+                >Open in {{ ctx.name() }} <app-icon name="arrow"
+              /></a>
+            } @else {
+              <button class="btn small ghost" (click)="openSql()">
+                <app-icon name="code" />Open in console
+              </button>
+            }
           </footer>
         }
       } @else if (!recall.isLoading()) {

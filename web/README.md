@@ -77,18 +77,28 @@ to the browser profile can read local storage.
 
 ## Read your team’s memories
 
-Open a database and choose **Memory**. Your agents can save a note with
-its sources and look it up again in a later task. The web reader is
-read-only. **How memory works** lets you try both outcomes of a review
+Choose **Team memory** in the main menu. Agents can save a note with
+its sources and look it up again in a later task. The reader opens the
+active database named `memory` or the only active database. If you have
+several, you can choose one. Each database keeps its own notes. You can
+also open **Memory** from inside a database.
+
+The web reader is read-only. **How memory works** lets you try both outcomes of a review
 with a fictional bakery, even before your team has saved anything.
 
 Run `pnpm demo --memory` to open the reader with 26 sample memories,
 using the same prerequisites and disposable database as the SQL demo.
 Read **Sync packets before each burn**. The analyst’s objection appears
 under the decision. Follow **Caused by** to see why the team made that
-decision and who checked the clock observation. **Back** retraces your
-steps. On a phone, **Back to list** returns to the search results.
+decision and who checked the clock observation. Choose **Replay this
+memory**. Step through the correction from two seconds to three and the
+check that followed. At **Now**, try searching for “Relay”, then change
+the words to see whether this note still appears. This searches the current
+database across all projects. It doesn’t tell you if an agent used the note.
+**Back** retraces your steps. On a phone, **Back to list** returns to the search results.
 
+- The overview counts the latest 100 current notes at most. Choose a status to
+  search the database for that group. Choose it again to clear the filter.
 - **Unverified** means the current text still needs a second check.
   **Confirmed** means at least one check counts for the current text.
   **Disputed** means someone raised a concern that remains open, even
@@ -115,7 +125,7 @@ steps. On a phone, **Back to list** returns to the search results.
 | `pnpm typecheck` | development build and the end-to-end sources |
 | `pnpm build` | production build in `dist/memoire-web/browser` |
 | `pnpm e2e` | Playwright against a real gateway (below) |
-| `pnpm demo --memory --check` | Try a review in the walkthrough and follow a real link in the sample store |
+| `pnpm demo --memory --check` | Try a review, follow a link, replay a correction and test a search |
 | `pnpm demo --check` | Trace a disputed memory in an isolated sample database |
 
 `pnpm e2e` starts everything it needs on loopback and removes it afterwards:

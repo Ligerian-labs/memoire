@@ -136,3 +136,143 @@ test('searching for the other end of a path keeps its starting memory', async ({
   await button('Clear path').click();
   await expect(button('Start path')).toBeVisible();
 });
+
+test('open team memory from the main menu and replay a real correction and review', async ({
+  page,
+  baseURL,
+}) => {
+  const { first, second } = await seed(page, baseURL!, 'fleet');
+  await page.goto('/databases');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.getByRole('link', { name: 'Team memory', exact: true }).click();
+  await expect(page).toHaveURL(/\/memory$/);
+  await expect(page.getByRole('heading', { name: second.title })).toBeVisible();
+  await expect(page.getByText('26 memories from 4 agents')).toBeVisible();
+  await expect(page.locator('.hit')).toHaveCount(26);
+  await expect(page.getByRole('link', { name: 'Console' })).toHaveCount(0);
+  await page.screenshot({
+    path: 'test-results/screenshots/team-memory.png',
+    animations: 'disabled',
+  });
+  await button('Disputed memories').click();
+  await expect(page.locator('.hit')).toHaveCount(7);
+  await button('Read ' + first.title).click();
+  await button('Replay this memory').click();
+  const dialog = page.getByRole('dialog', { name: 'Memory replay' });
+  await expect(dialog).toContainText('Scout saved');
+  await expect(dialog).toContainText('two seconds');
+  await button('Next').click();
+  await expect(dialog).toContainText('Repeat run');
+  await expect(dialog.locator('del')).toContainText('two seconds');
+  await expect(dialog.locator('ins')).toContainText('three seconds');
+  await expect(dialog.locator('ins mark')).toHaveText('three');
+  await page.screenshot({ path: 'test-results/screenshots/replay.png', animations: 'disabled' });
+  await page.keyboard.press('ArrowRight');
+  await expect(dialog).toContainText('Observer confirmed');
+  await expect(dialog).toContainText('Thermal run 37');
+  await button('Next').click();
+  await expect(dialog).toContainText('What an agent can find now');
+  await expect(dialog).toContainText('three seconds');
+  await expect(dialog).not.toContainText('two seconds');
+  await page.keyboard.press('Escape');
+  await expect(button('Replay this memory')).toBeFocused();
+  await button('Back').click();
+  await expect(page.locator('.hit')).toHaveCount(7);
+  await button('Replay this memory').click();
+  await button('Next').click();
+  await expect(dialog).toContainText('Offline burns cannot reach the relay.');
+  await button('Next').click();
+  await expect(dialog).toContainText('Disputed');
+  await button('Done').click();
+  await expect(dialog).toHaveCount(0);
+});
+
+test('team memory keeps databases separate and never creates a store', async ({
+  page,
+  baseURL,
+}) => {
+  const { post, second } = await seed(page, baseURL!);
+  await post('memoire/databases', { name: 'alpha', kind: 'persistent' });
+  await page.goto('/memory');
+  const picker = page.getByLabel('Memory database');
+  await expect(picker).toHaveValue('');
+  await expect(page.getByText(/Each database keeps its own notes/)).toBeVisible();
+  await expect(page.locator('app-atlas')).toHaveCount(0);
+  await post('memoire/databases', { name: 'memory', kind: 'persistent' });
+  await page.reload();
+  await expect(page.getByText('Memory isn’t set up in memory yet')).toBeVisible();
+  await expect(picker).toHaveValue('memory');
+  await picker.selectOption('mission');
+  await expect(page.getByRole('heading', { name: second.title })).toBeVisible();
+  await picker.selectOption('memory');
+  await expect(page.getByText('Memory isn’t set up in memory yet')).toBeVisible();
+  await expect(page.getByRole('heading', { name: second.title })).toHaveCount(0);
+});
+
+test('try a live search on a phone without changing the note, list or filters', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const { first } = await seed(page, baseURL!);
+  await page.goto('/memory');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await expect(page.locator('.hit')).toHaveCount(2);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await button('Confirmed memories').click();
+  await expect(page.locator('.hit')).toHaveCount(1);
+  await page.locator('.hit').click();
+  await expect(page.getByRole('heading', { name: first.title })).toBeInViewport();
+  await button('Replay this memory').click();
+  await button('Step 4, Now').click();
+  const dialog = page.getByRole('dialog', { name: 'Memory replay' });
+  const trial = dialog.getByRole('searchbox');
+  await expect(trial).toHaveValue('Relay');
+  expect(await trial.evaluate((el) => el.clientWidth)).toBeGreaterThan(110);
+  await button('Try search').click();
+  await expect(dialog).toContainText('This memory came up first');
+  await page.screenshot({
+    path: 'test-results/screenshots/mobile-lookup.png',
+    animations: 'disabled',
+  });
+  await trial.fill('banana');
+  await trial.press('ArrowLeft');
+  await trial.press('Enter');
+  await expect(dialog).toContainText('No matches');
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await button('Done').click();
+  await button('Back to list').click();
+  await expect(page.locator('.hit')).toHaveCount(1);
+  await expect(button('Confirmed memories')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('explain when a check stops counting and when a concern is resolved', async ({
+  page,
+  baseURL,
+}) => {
+  const { first, second, post } = await seed(page, baseURL!);
+  const api = 'memoire/databases/mission/memory/memories/';
+  await post(api + first.id + '/revise', {
+    agent: 'Vega',
+    body: 'The loss was four seconds.',
+    reason: 'Corrected clock',
+  });
+  await post(api + second.id + '/resolve', { agent: 'Pilot', reason: 'Added an offline option' });
+  await page.goto('/memory');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.locator('.hit').filter({ hasText: first.title }).click();
+  await button('Replay this memory').click();
+  const dialog = page.getByRole('dialog', { name: 'Memory replay' });
+  await expect(page.locator('app-inspector > header')).toContainText('Saved by Scout');
+  await button('Step 3, Confirmed').click();
+  await expect(dialog).toContainText('doesn’t count for the current text');
+  await button('Step 5, Now').click();
+  await expect(dialog).toContainText('Unverified');
+  await button('Done').click();
+  await page.locator('.hit').filter({ hasText: second.title }).click();
+  await button('Replay this memory').click();
+  await button('Step 3, Resolved').click();
+  await expect(dialog).toContainText('Added an offline option');
+  await button('Next').click();
+  await expect(dialog).not.toContainText('Offline burns cannot reach');
+});

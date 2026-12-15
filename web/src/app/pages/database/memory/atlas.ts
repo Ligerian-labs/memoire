@@ -9,7 +9,7 @@ import {
   resource,
   signal,
 } from '@angular/core';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { GraphNode, Recall } from '../../../api/memory';
 import { describe } from '../../../messages';
@@ -23,6 +23,7 @@ import { Connections } from './connections';
 import { MemoryGuide } from './guide';
 import { Inspector } from './inspector';
 import { statusLabel, nodeLabel, relationLabel } from './language';
+import { MemoryOverview } from './overview';
 import { MemorySearch } from './search';
 
 const blank: Recall = { query: '', scope: '', status: '', kind: '', tag: '' };
@@ -31,6 +32,8 @@ const blank: Recall = { query: '', scope: '', status: '', kind: '', tag: '' };
   selector: 'app-atlas',
   imports: [
     FormsModule,
+    RouterLink,
+    MemoryOverview,
     Icon,
     Constellation,
     Inspector,
@@ -46,6 +49,7 @@ export class Atlas {
   readonly ctx = inject(DatabaseContext);
   private readonly router = inject(Router);
   private readonly game = inject(GameSettings);
+  readonly standalone = input(false);
   readonly id = input<string>();
   readonly view = input<string>();
   readonly map = linkedSignal(() => this.view() === 'map');
@@ -78,6 +82,19 @@ export class Atlas {
       this.ctx.memoire.recall(this.ctx.name(), params, abortSignal),
   });
   readonly hits = computed(() => (this.recall.hasValue() ? this.recall.value().memories : []));
+  // The overview counts the original window, even while a narrower query is in flight.
+  readonly overview = linkedSignal({
+    source: () =>
+      this.recall.hasValue() && !Object.values(this.criteria()).some(Boolean)
+        ? this.hits()
+        : undefined,
+    computation: (latest, previous): ReturnType<typeof this.hits> =>
+      latest ?? previous?.value ?? [],
+  });
+  quickFilter(status: string) {
+    this.search({ ...blank, status: this.criteria().status === status ? '' : status });
+    this.showList();
+  }
   readonly agent = signal('');
   readonly agents = computed(() =>
     [

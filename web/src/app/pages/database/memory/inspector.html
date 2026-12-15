@@ -1,7 +1,7 @@
 @let m = record().memory;
 <header>
   <span class="kind">{{ m.kind }}</span>
-  <span>Saved by {{ m.author.agent || 'an agent' }}</span>
+  <span>Saved by {{ record().revisions.at(0)?.author_agent || 'an agent' }}</span>
   <span [title]="m.scope">{{ scopeLabel(m.scope) }}</span>
   <time [attr.datetime]="m.updated_at" [title]="timestamp(m.updated_at)"
     >Updated {{ m.updated_at.slice(0, 10) }}</time
@@ -12,11 +12,19 @@
   <p class="body">{{ m.body }}</p>
 }
 <section class="review" [class]="m.status" aria-label="Review status">
-  <h3>
-    <app-icon
-      [name]="m.status === 'disputed' ? 'flag' : m.status === 'confirmed' ? 'check' : 'history'"
-    />{{ statusLabel(m.status) }}
-  </h3>
+  <div class="verdict">
+    <h3>
+      <app-icon
+        [name]="m.status === 'disputed' ? 'flag' : m.status === 'confirmed' ? 'check' : 'history'"
+      />{{ statusLabel(m.status) }}
+    </h3>
+    <button #replay class="btn small" (click)="replaying.set(true)">
+      <app-icon name="play" />Replay this memory
+    </button>
+  </div>
+  @if (replaying()) {
+    <app-memory-replay [record]="record()" (closed)="closeReplay(replay)" />
+  }
   @switch (m.status) {
     @case ('disputed') {
       <p>

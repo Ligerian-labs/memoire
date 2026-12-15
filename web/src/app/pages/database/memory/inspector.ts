@@ -1,17 +1,23 @@
-import { Component, computed, input, linkedSignal, output } from '@angular/core';
+import { Component, computed, input, linkedSignal, output, signal } from '@angular/core';
 import { RecordHistory } from '../../../api/memory';
 import { timestamp } from '../../../format';
 import { Icon } from '../../../ui/icon';
 import { scopeLabel, statusLabel } from './language';
+import { MemoryReplay } from './replay';
 
 @Component({
   selector: 'app-inspector',
-  imports: [Icon],
+  imports: [Icon, MemoryReplay],
   templateUrl: './inspector.html',
   styleUrl: './inspector.css',
 })
 export class Inspector {
   readonly record = input.required<RecordHistory>();
+  readonly replaying = signal(false);
+  closeReplay(trigger: HTMLButtonElement) {
+    this.replaying.set(false);
+    requestAnimationFrame(() => trigger.focus());
+  }
   readonly revision = input<number | null>(null);
   readonly tagged = output<string>();
   readonly picked = output<string>();

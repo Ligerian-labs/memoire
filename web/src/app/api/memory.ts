@@ -35,6 +35,8 @@ export interface RecordHistory {
   revisions: {
     rev: number;
     reason: string;
+    kind: string;
+    scope: string;
     title: string;
     body: string;
     status: string;

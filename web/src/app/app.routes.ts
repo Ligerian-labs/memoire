@@ -43,6 +43,12 @@ export const routes: Routes = [
         loadComponent: () => import('./pages/databases/databases').then((m) => m.Databases),
       },
       {
+        path: 'memory',
+        canActivate: [hasTeam],
+        title: 'Team memory · memoire',
+        loadComponent: () => import('./pages/database/memory/home').then((m) => m.MemoryHome),
+      },
+      {
         path: 'databases/:name',
         canActivate: [hasTeam],
         loadComponent: () => import('./pages/database/database').then((m) => m.DatabasePage),

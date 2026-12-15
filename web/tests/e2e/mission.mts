@@ -136,7 +136,7 @@ export async function showcase(baseURL: string, check: boolean, memory: boolean)
     const { second } = await seed(page, baseURL, 'fleet');
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     if (memory) {
-      await page.goto('/databases/mission/memory');
+      await page.goto('/memory');
       await expect(page.getByRole('heading', { name: second.title })).toBeVisible();
       if (check) {
         await button('How memory works').click();
@@ -147,10 +147,15 @@ export async function showcase(baseURL: string, check: boolean, memory: boolean)
         await button('Focus Relay clocks drift at high temperatures').click();
         await button('Read memory').click();
         await expect(page.getByText('Thermal run 37').first()).toBeVisible();
-        console.log('Demo verified. Traced a disputed decision to a confirmed observation.');
+        await button('Replay this memory').click();
+        await button('Step 4, Now').click();
+        await button('Try search').click();
+        await expect(page.getByRole('dialog')).toContainText('This memory came up first');
+        await button('Done').click();
+        console.log('Demo verified. Traced a decision and found the edited memory in search.');
       } else {
         console.log(
-          'Try How memory works or open the map. Close this tab to discard the example database.',
+          'Try Replay this memory or How memory works. Close this tab to discard the example database.',
         );
         await page.waitForEvent('close', { timeout: 0 });
       }
