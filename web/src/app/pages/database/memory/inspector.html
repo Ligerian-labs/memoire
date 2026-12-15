@@ -1,102 +1,178 @@
 @let m = record().memory;
 <header>
-  <span [class]="m.status">{{ m.status }}</span>{{ m.kind }} · v{{ m.rev }}
+  <span class="kind">{{ m.kind }}</span>
+  <span>Saved by {{ record().revisions.at(0)?.author_agent || 'an agent' }}</span>
+  <span [title]="m.scope">{{ scopeLabel(m.scope) }}</span>
+  <time [attr.datetime]="m.updated_at" [title]="timestamp(m.updated_at)"
+    >Updated {{ m.updated_at.slice(0, 10) }}</time
+  >
 </header>
 <h2>{{ m.title }}</h2>
-<p class="faint">{{ m.author.agent || 'Unspecified agent' }} · {{ m.scope }}</p>
-<p>{{ m.body }}</p>
-<div class="tags">
-  @for (t of m.tags; track t) {
-    <button class="btn small" (click)="tagged.emit(t)">#{{ t }}</button>
+@if (m.body) {
+  <p class="body">{{ m.body }}</p>
+}
+<section class="review" [class]="m.status" aria-label="Review status">
+  <div class="verdict">
+    <h3>
+      <app-icon
+        [name]="m.status === 'disputed' ? 'flag' : m.status === 'confirmed' ? 'check' : 'history'"
+      />{{ statusLabel(m.status) }}
+    </h3>
+    <button #replay class="btn small" (click)="replaying.set(true)">
+      <app-icon name="play" />Replay this memory
+    </button>
+  </div>
+  @if (replaying()) {
+    <app-memory-replay [record]="record()" (closed)="closeReplay(replay)" />
   }
-</div>
+  @switch (m.status) {
+    @case ('disputed') {
+      <p>
+        Read {{ m.open_disputes === 1 ? 'this objection' : 'these objections' }} before using this
+        memory.
+      </p>
+    }
+    @case ('confirmed') {
+      <p>
+        {{
+          m.confirmers === 1
+            ? 'A second check supports this memory.'
+            : m.confirmers + ' reviewers checked this memory.'
+        }}
+      </p>
+    }
+    @case ('inferred') {
+      <p>No one else has confirmed this version yet. Check the sources before relying on it.</p>
+    }
+    @case ('superseded') {
+      <p>A newer memory replaces this one. Agents won’t find this one in a normal search.</p>
+    }
+    @case ('forgotten') {
+      <p>Agents won’t find this memory in a normal search.</p>
+    }
+  }
+  @for (d of concerns(); track $index) {
+    <blockquote>
+      <b>{{ d.agent || 'A reviewer' }} raised a concern</b>
+      <p>{{ d.reason }}</p>
+    </blockquote>
+  }
+  @if (m.superseded_by) {
+    <button class="btn small" (click)="picked.emit(m.superseded_by)">
+      Read replacement <app-icon name="arrow" />
+    </button>
+  }
+  @if (current()[0]; as check) {
+    <blockquote>
+      <b>{{ check.agent || 'A reviewer' }} checked against</b>
+      @for (item of check.evidence; track $index) {
+        <p>{{ item }}</p>
+      }
+    </blockquote>
+  }
+</section>
 @if (m.supersedes) {
-  <button class="btn small" (click)="picked.emit(m.supersedes)">View previous memory</button>
+  <button class="btn small" (click)="picked.emit(m.supersedes)">
+    <app-icon name="back" />View previous memory
+  </button>
 }
-@if (m.superseded_by) {
-  <button class="btn small" (click)="picked.emit(m.superseded_by)">View replacement</button>
-}
-<h3>
-  Evidence <small>{{ m.evidence.length }}</small>
-</h3>
-@for (item of m.evidence; track $index) {
-  <code>{{ item }}</code>
-} @empty {
-  <p class="faint">No evidence attached.</p>
-}
-<h3>Reviews</h3>
-<p class="faint">
-  {{ m.confirmers }} confirmer{{ m.confirmers === 1 ? '' : 's' }} · {{ m.open_disputes }} open
-  dispute{{ m.open_disputes === 1 ? '' : 's' }}
-</p>
-@for (d of record().disputes; track $index) {
-  <section [class.open]="!d.resolved_at">
-    <small
-      >{{ d.agent || 'Reviewer' }} · v{{ d.rev }} ·
-      {{ d.resolved_at ? 'resolved' : 'disputed' }}</small
-    >
-    <p>{{ d.reason }}</p>
-    <small>{{ timestamp(d.created_at) }}</small>
-    @for (e of d.evidence; track $index) {
-      <code>{{ e }}</code>
-    }
-    @if (d.resolved_at) {
-      <p>{{ d.resolution }}</p>
-      <small>{{ timestamp(d.resolved_at) }}</small>
-    }
-  </section>
-}
-@for (c of record().confirmations; track $index) {
-  <section [class.counts]="c.counts">
-    <small
-      >{{ c.agent || 'Reviewer' }} · v{{ c.rev }} ·
-      {{ c.counts ? 'confirmed' : 'not counted' }}</small
-    >
-    @for (e of c.evidence; track $index) {
-      <code>{{ e }}</code>
-    }
-    <small>{{ timestamp(c.created_at) }}</small>
-  </section>
-}
-@if (version(); as v) {
-  <h3>Revision history</h3>
-  <div class="versions">
-    @for (rev of record().revisions; track rev.rev; let i = $index) {
-      <button
-        type="button"
-        class="btn small"
-        [attr.aria-pressed]="index() === i"
-        (click)="index.set(i)"
-      >
-        v{{ rev.rev }}
+<section class="sources">
+  <h3>
+    Sources <small>{{ m.evidence.length }}</small>
+  </h3>
+  @for (item of m.evidence; track $index) {
+    <div>
+      <app-icon name="file" /><span>{{ item }}</span>
+    </div>
+  } @empty {
+    <p class="faint">The author didn’t attach any evidence.</p>
+  }
+</section>
+@if (m.tags.length) {
+  <div class="tags">
+    @for (t of m.tags; track t) {
+      <button class="btn small" [title]="'Find memories tagged ' + t" (click)="tagged.emit(t)">
+        #{{ t }}
       </button>
     }
   </div>
-  <section>
-    <small>{{ timestamp(v.created_at) }} · {{ v.author_agent }} · {{ v.status }}</small>
-    <p>{{ v.reason }}</p>
-    @if (previous(); as prev) {
-      @if (prev.title !== v.title) {
-        <del>{{ prev.title }}</del><ins>{{ v.title }}</ins>
+}
+<details [open]="revision() !== null">
+  <summary>History and reviews</summary>
+  @if (version(); as v) {
+    <div class="versions">
+      @for (rev of record().revisions; track rev.rev; let i = $index) {
+        <button
+          type="button"
+          class="btn small"
+          [attr.aria-pressed]="index() === i"
+          (click)="index.set(i)"
+        >
+          v{{ rev.rev }}
+        </button>
       }
-      @if (prev.body !== v.body) {
-        <del>{{ prev.body }}</del><ins>{{ v.body }}</ins>
+    </div>
+    <section class="entry">
+      <b>{{ v.author_agent || 'An agent' }} {{ v.rev === 1 ? 'saved' : 'edited' }} this memory</b>
+      <small>{{ timestamp(v.created_at) }} · {{ statusLabel(v.status) }} at the time</small>
+      @if (v.reason && v.reason !== 'remembered') {
+        <p>{{ v.reason }}</p>
       }
-    }
-    <details>
-      <summary>Full revision</summary>
-      <b>{{ v.title }}</b>
-      <p>{{ v.body }}</p>
-      <p>{{ v.tags.join(' · ') }}</p>
-      @for (item of v.evidence; track $index) {
+      @if (previous(); as prev) {
+        @if (prev.title !== v.title) {
+          <del>{{ prev.title }}</del><ins>{{ v.title }}</ins>
+        }
+        @if (prev.body !== v.body) {
+          <del>{{ prev.body }}</del><ins>{{ v.body }}</ins>
+        }
+      }
+      <details>
+        <summary>Full version</summary>
+        <b>{{ v.title }}</b>
+        <p>{{ v.body }}</p>
+        <p>{{ v.tags.join(' · ') }}</p>
+        @for (item of v.evidence; track $index) {
+          <code>{{ item }}</code>
+        }
+      </details>
+    </section>
+  }
+  <h3>Reviews across all versions</h3>
+  @for (d of record().disputes; track $index) {
+    <section class="entry" [class.open]="!d.resolved_at">
+      <b>{{ d.agent || 'A reviewer' }} disputed v{{ d.rev }}</b>
+      <small>{{ timestamp(d.created_at) }}</small>
+      <p>{{ d.reason }}</p>
+      @for (item of d.evidence; track $index) {
         <code>{{ item }}</code>
       }
-    </details>
-  </section>
-}
+      @if (d.resolved_at) {
+        <small>Resolved {{ timestamp(d.resolved_at) }}</small>
+        <p>{{ d.resolution }}</p>
+      }
+    </section>
+  }
+  @for (c of record().confirmations; track $index) {
+    <section class="entry" [class.counts]="c.counts">
+      <b>{{ c.agent || 'A reviewer' }} confirmed v{{ c.rev }}</b>
+      <small
+        >{{ timestamp(c.created_at) }} ·
+        {{ c.counts ? 'Applies to the current text' : 'Doesn’t count for the current text' }}</small
+      >
+      @for (item of c.evidence; track $index) {
+        <code>{{ item }}</code>
+      }
+    </section>
+  }
+  @if (!record().confirmations.length && !record().disputes.length) {
+    <p class="faint">No reviews yet.</p>
+  }
+</details>
 <details>
-  <summary>Provenance</summary>
+  <summary>Technical details</summary>
   <code>{{ m.id }}</code>
+  <p>Scope {{ m.scope }}</p>
+  <p>Status {{ m.status }} · v{{ m.rev }}</p>
   <p>Created {{ timestamp(m.created_at) }}</p>
   <p>Updated {{ timestamp(m.updated_at) }}</p>
   <p>Session {{ m.author.session || 'unspecified' }}</p>

@@ -48,6 +48,11 @@ import { SessionStore } from '../../session';
           <a routerLink="/databases" routerLinkActive="on"><app-icon name="database" />Databases</a>
         </li>
         <li>
+          <a routerLink="/memory" routerLinkActive="on" ariaCurrentWhenActive="page"
+            ><app-icon name="orbit" />Team memory</a
+          >
+        </li>
+        <li>
           <a routerLink="/machines" routerLinkActive="on"
             ><app-icon name="key" />Machines and API keys</a
           >

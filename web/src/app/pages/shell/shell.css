@@ -104,7 +104,7 @@
     color: var(--accent);
   }
 }
-@media (max-width: 1090px) {
+@media (max-width: 1190px) {
   .links {
     width: 100%;
     order: 5;
@@ -156,7 +156,7 @@
     gap: 5px;
   }
 }
-@media (max-width: 360px) {
+@media (max-width: 445px) {
   .links app-icon {
     display: none;
   }

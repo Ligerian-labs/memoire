@@ -5,6 +5,18 @@ import { timestamp } from '../../../format';
 import { Icon } from '../../../ui/icon';
 import { MemoryEvent } from '../../../api/memory';
 
+const eventLabels = new Map([
+  ['remember', 'Saved a memory'],
+  ['revise', 'Edited a memory'],
+  ['confirm', 'Confirmed a memory'],
+  ['dispute', 'Raised a concern'],
+  ['resolve', 'Resolved a concern'],
+  ['forget', 'Forgot a memory'],
+  ['supersede', 'Replaced a memory'],
+  ['link', 'Added a link'],
+  ['unlink', 'Removed a link'],
+]);
+
 @Component({
   selector: 'app-activity',
   imports: [Icon],
@@ -30,7 +42,7 @@ import { MemoryEvent } from '../../../api/memory';
         <select aria-label="Event type" #verb (change)="type.set(verb.value)">
           <option value="">All events</option>
           @for (v of types(); track v) {
-            <option [value]="v">{{ v }}</option>
+            <option [value]="v">{{ eventLabel(v) }}</option>
           }
         </select>
         <select aria-label="Event agent" #who (change)="agent.set(who.value)">
@@ -77,7 +89,7 @@ import { MemoryEvent } from '../../../api/memory';
         </div>
         <article aria-live="polite">
           <strong
-            >{{ event.verb }}
+            >{{ eventLabel(event.verb) }}
             @if (event.rev) {
               · v{{ event.rev }}
             }
@@ -86,9 +98,12 @@ import { MemoryEvent } from '../../../api/memory';
           <time>{{ timestamp(event.created_at) }}</time>
           <p>{{ event.summary }}</p>
           <button class="btn small" (click)="picked.emit(event)">
-            Inspect memory <app-icon name="arrow" />
+            Read memory <app-icon name="arrow" />
           </button>
-          <small>Opens the current map and selects the event’s revision when available.</small>
+          <small
+            >Opens the current memory and highlights the version from this event when
+            available.</small
+          >
         </article>
       } @else {
         <p>No events match.</p>
@@ -179,6 +194,7 @@ import { MemoryEvent } from '../../../api/memory';
 export class Activity {
   private readonly ctx = inject(DatabaseContext);
   readonly picked = output<MemoryEvent>();
+  readonly eventLabel = (verb: string) => eventLabels.get(verb) ?? verb.replaceAll('_', ' ');
   readonly log = resource({
     params: () => this.ctx.name(),
     loader: ({ params, abortSignal }) => this.ctx.memoire.events(params, abortSignal),

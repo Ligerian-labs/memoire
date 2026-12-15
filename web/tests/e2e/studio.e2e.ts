@@ -47,7 +47,8 @@ test('SQL studio and memory paths', async ({ page, baseURL }) => {
   await page.screenshot({ path: 'test-results/screenshots/studio.png', animations: 'disabled' });
   await page.getByRole('link', { name: 'Trace ' + first.id }).click();
   await expect(page.getByRole('heading', { name: first.title })).toBeVisible();
-  await expect(page.getByText('Thermal run 37')).toBeVisible();
+  await expect(page.getByText('Thermal run 37').first()).toBeVisible();
+  await page.getByText('History and reviews').click();
   await expect(page.locator('app-inspector del')).toContainText('two seconds');
   await button('v1').click();
   await expect(page.locator('app-inspector del')).toHaveCount(0);
@@ -56,22 +57,26 @@ test('SQL studio and memory paths', async ({ page, baseURL }) => {
   await expect(page.getByRole('slider', { name: 'Browse events' })).toBeVisible();
   await button('Earlier event').click();
   await expect(page.locator('app-activity article')).toContainText('Pilot');
-  await button('Matches').click();
-  await page.getByLabel('Recall memories').fill('zzznosuchentry');
-  await button('Recall').click();
+  await button('Memories').click();
+  await page.getByLabel('Search memories').fill('zzznosuchentry');
+  await button('Search').click();
   await expect(page.getByText('No memories found.', { exact: false })).toBeVisible();
   await button('Reset').click();
   await page.locator('.hit').filter({ hasText: first.title }).click();
   await expect(page.getByRole('heading', { name: first.title })).toBeVisible();
-  await button('Toggle node lookup').click();
-  await page.getByLabel('Node label').fill('systems/clock.ts');
-  await button('Find node').click();
+  await button('Open map').click();
+  await button('Find on map').click();
+  await page.getByLabel('Search map').fill('systems/clock.ts');
+  await button('Go').click();
   await expect(page.getByRole('heading', { name: 'systems/clock.ts' })).toBeVisible();
-  await button('Back one node').click();
+  await button('Back').click();
   await expect(page.getByRole('heading', { name: first.title })).toBeVisible();
   await button('Start path').click();
   await button('Focus ' + second.title).click();
-  await expect(page.getByText('Offline burns cannot reach the relay.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: second.title })).toBeVisible();
+  await button('Read memory').click();
+  await expect(page.getByText('Offline burns cannot reach the relay.').first()).toBeVisible();
+  await button('Open map').click();
   await page.screenshot({
     path: 'test-results/screenshots/neighborhood.png',
     animations: 'disabled',

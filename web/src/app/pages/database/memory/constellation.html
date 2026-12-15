@@ -6,7 +6,7 @@
       [style.--tone]="palette[k]"
       (click)="kind.set(kind() === k ? '' : k)"
     >
-      {{ k === 'ref' ? 'source' : k }}
+      {{ nodeLabel(k) }}
     </button>
   }
   <button class="btn small ghost" [attr.aria-pressed]="list()" (click)="list.set(!list())">
@@ -86,7 +86,7 @@
         </g>
       </svg>
       <app-icon [name]="icon(center())" />
-      <span>{{ center().sort }}</span>
+      <span>{{ nodeLabel(center().sort) }}</span>
     </div>
     @for (l of visible(); track $index; let i = $index) {
       <button
@@ -103,23 +103,23 @@
         (click)="picked.emit(l.node.id)"
       >
         <app-icon [name]="icon(l.node)" />
-        <small>{{ l.outgoing ? '→' : '←' }} {{ l.edge.relation }}</small>
+        <small>{{ relationLabel(l.edge, l.outgoing) }}</small>
         <b>{{ l.node.label }}</b>
       </button>
     }
   </div>
   <div class="caption" aria-live="polite">
     @if (preview(); as link) {
-      <small [style.color]="link.color"
-        >{{ link.edge.origin }} · {{ link.edge.relation }} · {{ link.edge.score }}</small
-      >
+      <small [style.color]="link.color">{{ relationLabel(link.edge, link.outgoing) }}</small>
       <span>{{ link.edge.note || link.node.label }}</span>
     } @else {
       <small
         >{{ links().length }} link{{ links().length === 1 ? '' : 's' }} ·
         {{ center().kind || center().sort }}</small
       >
-      <span>{{ center().label }}</span>
+      <span>{{
+        links().length ? 'Choose a point to see its connections.' : 'No connections yet.'
+      }}</span>
     }
   </div>
   @if (matching().length > 6) {

@@ -5,7 +5,7 @@
 // test-results/e2e-runtime/ and is removed afterwards unless the run fails.
 //
 //   pnpm e2e [playwright args…]
-//   pnpm demo [--check]   disposable, synthetic SQL and memory exploration
+//   pnpm demo [--memory] [--check]   disposable, synthetic SQL and memory exploration
 //
 // MEMOIRE_GATEWAY_BIN   prebuilt memoire-gateway (default: cargo build)
 // MEMOIRE_E2E_REUSE_BUILD=1  test the existing dist/ instead of running pnpm build
@@ -156,7 +156,9 @@ try {
   );
   if (components.some((c) => !existsSync(c)))
     run(join(repo, 'scripts/build-guests.sh'), [], { cwd: repo });
-  writeFileSync(join(runtime, 'memoire.toml'), config, { mode: 0o600 });
+  // The suite registers more than ten isolated users from the same loopback address.
+  const testLimits = demo ? '' : '\n[modules.identity.rate_limits.registration_ip]\nlimit = 24\n';
+  writeFileSync(join(runtime, 'memoire.toml'), config + testLimits, { mode: 0o600 });
   const gatewayProcess = start(
     'gateway',
     gateway,
@@ -186,7 +188,7 @@ try {
 
   if (demo) {
     const { showcase } = await import('./mission.mts');
-    await showcase(origin, process.argv.includes('--check'));
+    await showcase(origin, process.argv.includes('--check'), process.argv.includes('--memory'));
     failed = false;
   } else {
     const result = spawnSync('pnpm', ['exec', 'playwright', 'test', ...process.argv.slice(2)], {

@@ -1,0 +1,169 @@
+@let step = current();
+@let note = record().memory;
+<dialog
+  appModal
+  aria-labelledby="replay-title"
+  [class]="step.label"
+  (closed)="closed.emit()"
+  (keydown.arrowleft)="go(index() - 1); $event.preventDefault()"
+  (keydown.arrowright)="go(index() + 1); $event.preventDefault()"
+>
+  <div class="body">
+    <header>
+      <h2 id="replay-title">Memory replay</h2>
+      <button class="btn small ghost" aria-label="Close replay" (click)="closed.emit()">
+        <app-icon name="close" />
+      </button>
+    </header>
+    @if (last() < 5) {
+      <nav aria-label="Replay steps" [style.--count]="steps().length" [style.--index]="index()">
+        <span class="halo" aria-hidden="true"></span>
+        @for (event of steps(); track $index; let i = $index) {
+          <button
+            (click)="go(i)"
+            [attr.aria-current]="i === index() ? 'step' : null"
+            [attr.aria-label]="'Step ' + (i + 1) + ', ' + event.label"
+          >
+            <app-icon [name]="icons[event.label]" /><span>{{ event.label }}</span>
+          </button>
+        }
+      </nav>
+    } @else {
+      <input
+        #slider
+        aria-label="Replay step"
+        type="range"
+        min="0"
+        [max]="last()"
+        [value]="index()"
+        [attr.aria-valuetext]="index() + 1 + ' of ' + steps().length + ', ' + step.label"
+        (input)="go(slider.valueAsNumber)"
+      />
+    }
+    <section #content tabindex="0" aria-label="Step details" aria-live="polite" aria-atomic="true">
+      <small
+        >Step {{ index() + 1 }} of {{ steps().length }}
+        @if (step.at) {
+          · <time [attr.datetime]="step.at">{{ step.at | date: 'medium' }}</time>
+        }
+      </small>
+      @switch (step.label) {
+        @case ('Saved') {
+          <h3>{{ step.version.author_agent || 'An agent' }} saved this memory</h3>
+          <article>
+            <b>{{ step.version.title }}</b>
+            @if (step.version.body) {
+              <p>{{ step.version.body }}</p>
+            }
+          </article>
+          @if (step.version.reason && step.version.reason !== 'remembered') {
+            <p>{{ step.version.reason }}</p>
+          }
+          @for (item of step.version.evidence; track $index) {
+            <p class="source"><app-icon name="file" />{{ item }}</p>
+          }
+        }
+        @case ('Edited') {
+          <h3>{{ step.version.author_agent || 'An agent' }} edited this memory</h3>
+          <p>{{ step.version.reason }}</p>
+          @for (change of changes(); track change.field) {
+            <article>
+              <small>{{ change.field }} before</small>
+              <del
+                >{{ change.start }}<mark>{{ change.old }}</mark
+                >{{ change.end }}</del
+              >
+              <small>After this edit</small>
+              <ins
+                >{{ change.start }}<mark>{{ change.current }}</mark
+                >{{ change.end }}</ins
+              >
+            </article>
+          }
+        }
+        @case ('Replaced') {
+          <h3>A newer memory took its place</h3>
+          <p>{{ step.version.reason }}</p>
+        }
+        @case ('Forgotten') {
+          <h3>This memory was marked as forgotten</h3>
+          <p>{{ step.version.reason }}</p>
+        }
+        @case ('Confirmed') {
+          <h3>{{ step.check.agent || 'A reviewer' }} confirmed this version</h3>
+          <p>
+            {{
+              step.check.counts
+                ? 'This check still applies to the current text.'
+                : 'This check doesn’t count for the current text.'
+            }}
+          </p>
+          @for (item of step.check.evidence; track $index) {
+            <p class="source"><app-icon name="file" />{{ item }}</p>
+          }
+        }
+        @case ('Disputed') {
+          <h3>{{ step.concern.agent || 'A reviewer' }} raised a concern</h3>
+          <article>{{ step.concern.reason }}</article>
+          @for (item of step.concern.evidence; track $index) {
+            <p class="source"><app-icon name="file" />{{ item }}</p>
+          }
+        }
+        @case ('Resolved') {
+          <h3>The concern was resolved</h3>
+          <article><small>Original concern</small>{{ step.concern.reason }}</article>
+          <p>{{ step.concern.resolution }}</p>
+        }
+        @case ('Now') {
+          <h3>What an agent can find now</h3>
+          @if (note.status === 'superseded' || note.status === 'forgotten') {
+            <p>{{ statusLabel(note.status) }} · This note won’t appear in a normal search.</p>
+          } @else {
+            <app-memory-trial [note]="note" />
+            <article>
+              <strong [class]="note.status">{{ statusLabel(note.status) }}</strong>
+              <b>{{ note.title }}</b>
+              @if (note.body) {
+                <p>{{ note.body }}</p>
+              }
+            </article>
+            @switch (note.status) {
+              @case ('disputed') {
+                <p>
+                  A concern can lower this note’s rank in search. Check it before relying on the
+                  note.
+                </p>
+                @for (d of record().disputes; track $index) {
+                  @if (!d.resolved_at) {
+                    <p class="disputed">{{ d.reason }}</p>
+                  }
+                }
+              }
+              @case ('confirmed') {
+                <p>Checks can help a note rank higher in search.</p>
+              }
+              @default {
+                <p>
+                  No one else has confirmed this version yet. Check the sources before relying on
+                  it.
+                </p>
+              }
+            }
+          }
+        }
+      }
+    </section>
+    <footer>
+      <button class="btn" [disabled]="!index()" (click)="go(index() - 1)">
+        <app-icon name="back" />Previous
+      </button>
+      <button class="btn primary" (click)="index() === last() ? closed.emit() : go(index() + 1)">
+        @if (index() === last()) {
+          Done
+        } @else {
+          Next <app-icon name="arrow" />
+        }
+      </button>
+    </footer>
+  </div>
+</dialog>

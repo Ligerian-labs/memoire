@@ -1,92 +1,165 @@
 :host {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-  font-size: 13px;
-  clear: both;
+  gap: 16px;
+  align-content: start;
   overflow-wrap: anywhere;
 }
 header,
+.verdict,
 .tags,
-.versions {
+.versions,
+h3,
+.sources div {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 header {
   color: var(--ink-3);
+  font-size: 13px;
+  gap: 6px 12px;
+}
+.kind {
+  font: 500 11px var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+time {
+  margin-left: auto;
   font-size: 12px;
 }
-header span {
-  background: var(--muted-soft);
-  padding: 3px 8px;
-  border-radius: 20px;
-}
-.confirmed {
-  background: var(--ok-soft);
-  color: var(--ok);
-}
-.inferred {
-  background: #2c2440;
-  color: #d7beff;
-}
-.disputed {
-  background: var(--danger-soft);
-  color: var(--danger);
-}
-h3 {
-  font-size: 15px;
-  margin-top: 8px;
-  padding-top: 12px;
-  border-top: 1px solid var(--rule);
+h2 {
+  font: 560 clamp(24px, 2.2vw, 36px)/1.14 var(--sans);
+  letter-spacing: -0.04em;
+  text-wrap: pretty;
 }
 p,
 code,
 del,
-ins {
+ins,
+.sources span {
   white-space: pre-wrap;
   color: var(--ink-2);
 }
+.body {
+  font-size: 16px;
+  line-height: 1.55;
+}
+h3 {
+  font-size: 16px;
+}
+.review {
+  --color: var(--ink-2);
+  background: color-mix(in srgb, var(--color) 6%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--color) 27%, transparent);
+  border-radius: 14px;
+  padding: 16px 18px;
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.disputed {
+  --color: var(--danger);
+}
+.inferred {
+  --color: #c9aeff;
+}
+.confirmed {
+  --color: var(--ok);
+}
+.verdict {
+  justify-content: space-between;
+}
+.verdict button {
+  color: var(--ink);
+}
+.review h3 {
+  color: var(--color);
+}
+.review h3 app-icon {
+  font-size: 19px;
+}
+blockquote {
+  margin: 6px 0 0;
+  padding-left: 13px;
+  border-left: 2px solid var(--color);
+}
+blockquote b {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--color);
+}
+blockquote p {
+  margin-top: 3px;
+  color: var(--ink);
+  font-size: 15px;
+}
+.sources {
+  display: grid;
+  gap: 8px;
+}
+.sources div {
+  flex-wrap: nowrap;
+  align-items: baseline;
+  color: #89d4ff;
+}
+.sources span {
+  font-size: 14px;
+}
+small {
+  font-size: 12px;
+  color: var(--ink-3);
+  font-weight: 400;
+}
 .tags .btn {
-  font-size: 11px;
-  height: 26px;
+  white-space: normal;
+  height: auto;
+  min-height: 32px;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  color: #cebaff;
 }
-.versions {
-  gap: 4px;
+.btn {
+  justify-self: start;
 }
-.versions .btn {
-  padding: 0 10px;
+details {
+  border-top: 1px solid var(--rule);
+}
+details + details {
+  margin-top: -12px;
+}
+summary {
+  padding: 12px 0;
+  cursor: pointer;
+  color: var(--ink-2);
+  font-weight: 520;
+}
+summary:hover {
+  color: var(--accent);
 }
 [aria-pressed='true'] {
   background: var(--accent-soft);
   color: var(--accent);
 }
-section {
+.entry {
   display: grid;
   gap: 6px;
-  padding: 4px 10px;
+  margin: 12px 0;
+  padding: 4px 12px;
   border-left: 2px solid var(--rule-strong);
 }
-section.open {
+.open {
   border-color: var(--danger);
 }
-section.counts {
+.counts {
   border-color: var(--ok);
-}
-small {
-  color: var(--ink-3);
-  font-size: 11px;
 }
 code {
   display: block;
   color: #a6e2ff;
-  font-size: 11px;
-}
-summary {
-  cursor: pointer;
-  color: var(--ink-3);
-  margin-bottom: 6px;
 }
 del {
   color: var(--danger);
@@ -94,4 +167,15 @@ del {
 ins {
   color: var(--ok);
   text-decoration: none;
+}
+@media (max-width: 600px) {
+  time {
+    margin: 0;
+  }
+  .review {
+    padding: 12px;
+  }
+  .body {
+    font-size: 15px;
+  }
 }

@@ -11,6 +11,14 @@
       <span class="badge" [class]="db.state"><span class="dot"></span>{{ db.state }}</span>
     }
     <span class="spacer"></span>
+    <button
+      class="btn small manage"
+      aria-controls="details"
+      [attr.aria-expanded]="details()"
+      (click)="details.set(!details())"
+    >
+      Database details
+    </button>
     @if (ctx.database(); as db) {
       @if (db.kind === 'burstable' && db.state === 'active') {
         <button class="btn" type="button" (click)="openDialog('extend')">Extend</button>

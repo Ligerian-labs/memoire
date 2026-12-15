@@ -1,3 +1,4 @@
+import { relationLabel, nodeLabel } from './language';
 import { Component, computed, inject, input, linkedSignal, output, signal } from '@angular/core';
 import { Graph, GraphNode } from '../../../api/memory';
 import { GameSettings } from '../../../ui/game-controls';
@@ -37,6 +38,8 @@ export class Constellation {
   readonly picked = output<string>();
   readonly center = computed(() => this.graph().nodes[0]);
   readonly palette = palette;
+  readonly relationLabel = relationLabel;
+  readonly nodeLabel = nodeLabel;
   readonly links = computed(() => neighbors(this.graph()));
   readonly kind = linkedSignal(() => {
     this.graph();

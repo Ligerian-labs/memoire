@@ -1,6 +1,8 @@
 import { Component, input } from '@angular/core';
 
 const shapes = {
+  flag: 'M5 21V4Q9 2 13 4T21 4V14Q17 16 13 14T5 14',
+  check: 'M3 12l6 6L21 5',
   columns: 'M3 4h18v16H3ZM9 4v16M15 4v16',
   flow: 'M3 5C13 5 11 19 21 19M3 19C13 19 11 5 21 5M3 12h18',
   tag: 'M3 3h9l9 9-9 9-9-9ZM8 8h.1',

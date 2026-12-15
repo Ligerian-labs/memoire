@@ -1,0 +1,187 @@
+dialog.modal {
+  width: min(568px, calc(100vw - 24px));
+  --tone: var(--accent);
+}
+dialog .body {
+  max-height: calc(100dvh - 40px);
+  grid-template-rows: auto auto minmax(68px, 1fr) auto;
+}
+dialog.Confirmed,
+dialog.Resolved {
+  --tone: var(--ok);
+}
+dialog.Disputed {
+  --tone: var(--danger);
+}
+dialog.Edited {
+  --tone: #c9aeff;
+}
+dialog.modal header {
+  align-items: center;
+}
+h2 {
+  font-size: 19px;
+}
+nav {
+  display: flex;
+  position: relative;
+  isolation: isolate;
+  padding: 18px 0 12px;
+  background: var(--sunken);
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  overflow: clip;
+}
+nav::before {
+  content: '';
+  position: absolute;
+  top: 38px;
+  left: calc(50% / var(--count));
+  right: calc(50% / var(--count));
+  border-top: 1px dashed var(--rule-strong);
+}
+nav button {
+  position: relative;
+  display: grid;
+  flex: 1 1 0;
+  min-width: 0;
+  justify-items: center;
+  align-content: start;
+  gap: 7px;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+nav button:hover,
+nav [aria-current] {
+  color: var(--tone);
+}
+nav app-icon {
+  padding: 9px;
+  font-size: 20px;
+  width: 40px;
+  height: 40px;
+  background: var(--sunken);
+  border-radius: 50%;
+  border: 1px solid var(--rule-strong);
+}
+[aria-current] app-icon {
+  border-color: var(--tone);
+  box-shadow: inset 0 0 14px color-mix(in srgb, var(--tone) 21%, transparent);
+}
+.halo {
+  position: absolute;
+  left: calc((var(--index) + 0.5) * 100% / var(--count));
+  top: 38px;
+  width: 136px;
+  height: 136px;
+  background: radial-gradient(closest-side, var(--tone), transparent);
+  transform: translate(-50%, -50%);
+  opacity: 0.24;
+  transition: left 0.35s ease;
+}
+section {
+  min-height: 0;
+  height: min(352px, 56dvh);
+  max-height: 100%;
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: 4px;
+  line-height: 1.5;
+}
+small {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+h3 {
+  font-size: clamp(20px, 4vw, 25px);
+  margin: 6px 0 10px;
+  line-height: 1.2;
+}
+p,
+article {
+  white-space: pre-wrap;
+  color: var(--ink-2);
+  font-size: 15px;
+}
+article {
+  display: grid;
+  gap: 4px;
+  margin: 12px 0;
+  background: var(--sunken);
+  border-radius: 0 12px 12px 0;
+  border-left: 2px solid var(--tone);
+  padding: 12px 16px;
+  color: var(--ink);
+}
+b {
+  font-size: 17px;
+}
+del + small {
+  margin-top: 8px;
+}
+del,
+ins {
+  text-decoration: none;
+}
+.disputed,
+del mark {
+  color: var(--danger);
+}
+.confirmed,
+ins mark {
+  color: var(--ok);
+}
+mark {
+  font-weight: 600;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+del mark {
+  text-decoration: line-through;
+}
+.inferred {
+  color: #c9aeff;
+}
+.source {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 10px;
+  color: #9cdeff;
+}
+input {
+  accent-color: var(--tone);
+}
+dialog.modal footer {
+  justify-content: space-between;
+}
+.primary {
+  min-width: 100px;
+}
+:host(.still) * {
+  animation: none;
+  transition: none;
+}
+@media (max-width: 500px), (max-height: 560px) {
+  dialog.modal .body {
+    padding: 12px;
+    gap: 8px;
+  }
+  article {
+    padding: 10px;
+  }
+  nav button span {
+    display: none;
+  }
+  nav {
+    padding-bottom: 18px;
+  }
+  footer .btn {
+    padding: 0 12px;
+  }
+  .primary {
+    min-width: 80px;
+  }
+}

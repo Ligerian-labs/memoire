@@ -75,22 +75,57 @@ title in browser local storage, scoped by user, team and database ID.
 Keep sensitive values in the separate parameters field. Anyone with access
 to the browser profile can read local storage.
 
-## Follow agent memory
+## Read your team’s memories
 
-Open **Memory** in a database with an initialized store. Recall searches
-all scopes by default. Filter the first 100 matches by agent, or open
-**Activity** to scrub up to 250 recent events. Inspect a revision alongside
-the current record, evidence, confirmations and disputes. Select a connected
-memory, tag, entity, source or code node to recenter the map. The list
-view shows edge direction, origin, score and notes. The map can cross scopes.
-**Start path** pins one endpoint. Select another node and use **Find path**
-to ask the gateway for the shortest connection within eight hops.
+Choose **Team memory** in the main menu. Agents can save a note with
+its sources and look it up again in a later task. The reader opens the
+active database named `memory` or the only active database. If you have
+several, you can choose one. Each database keeps its own notes. You can
+also open **Memory** from inside a database.
 
-From a SQL result, click **Map** to bring the distinct matching memory IDs
-into the explorer in result order. Click an ID to begin there. The list
-comes from the SQL result and the graph and records load live. **Open in
-console** prepares a read draft for the selected node without executing it.
-The explorer never initializes or writes a store.
+### Try a new chat
+
+In the café example, choose a drink for Scout to remember and select
+**Save example**. Leave the note unchecked, confirm it, or dispute it.
+**Start a new chat** and ask Nova the same question with and without
+memory. A disputed order prompts Nova to check with you.
+
+This is a local example. It never writes to the team’s database or sends
+a message to an agent. **Done** and **Skip example** put it away for this
+tab. **How memory works** brings it back. Only the dismissal is stored.
+The example is available even before the team chooses a database.
+
+### Follow an actual note
+
+Run `pnpm demo --memory` to open the reader with 26 sample memories,
+using the same prerequisites and disposable database as the SQL demo.
+Read **Sync packets before each burn**. The analyst’s objection appears
+under the decision. Follow **Caused by** to see why the team made that
+decision and who checked the clock observation. Choose **Replay this
+memory**. Step through the correction from two seconds to three and the
+check that followed. At **Now**, try searching for “Relay”, then change
+the words to see whether this note still appears. This searches the current
+database across all projects. It doesn’t tell you if an agent used the note.
+**Back** retraces your steps. On a phone, **Back to list** returns to the search results.
+
+- The overview counts the latest 100 current notes at most. Choose a status to
+  search the database for that group. Choose it again to clear the filter.
+- **Unverified** means the current text still needs a second check.
+  **Confirmed** means at least one check counts for the current text.
+  **Disputed** means someone raised a concern that remains open, even
+  if another check agrees with the note. **Replaced** points to a newer
+  memory. Expand **History and reviews** to compare versions.
+- Search across all scopes or use **Filters** to narrow the results.
+  The agent selector filters the first 100 matches. **Activity** lets
+  you browse up to 250 recent changes and open the affected memory.
+- **Open map** shows connected memories, tags, topics, sources and code.
+  Choose a point to explore it. The map can cross scopes. **Links**
+  shows direction, origin, score and notes. **Start path** pins one end.
+  Choose another point, then **Find path** to search within eight hops.
+- In SQL results, **Map** opens the distinct memory IDs in result order.
+  Click an ID to read the memory. The list comes from the SQL result.
+  The records and connections load live. **Open in console** prepares
+  a read query without running it.
 
 ## Checks
 
@@ -101,6 +136,7 @@ The explorer never initializes or writes a store.
 | `pnpm typecheck` | development build and the end-to-end sources |
 | `pnpm build` | production build in `dist/memoire-web/browser` |
 | `pnpm e2e` | Playwright against a real gateway (below) |
+| `pnpm demo --memory --check` | Compare both café answers, follow a link, replay an edit and test a search |
 | `pnpm demo --check` | Trace a disputed memory in an isolated sample database |
 
 `pnpm e2e` starts everything it needs on loopback and removes it afterwards:
