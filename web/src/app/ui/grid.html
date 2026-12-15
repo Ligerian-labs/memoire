@@ -24,6 +24,7 @@
     @if (hits().length) {
       <a
         class="btn small cohort"
+        [queryParams]="{ view: 'map' }"
         [routerLink]="['/databases', memory(), 'memory', hits()[0].id]"
         (click)="cohort.emit(hits())"
         title="Explore the unique memory IDs in these matches"

@@ -1,66 +1,42 @@
+<header class="intro">
+  <div>
+    <h2>Team memory</h2>
+    <p>
+      Your AI agents share notes here. They can look them up in later tasks, check them or flag a
+      problem.
+    </p>
+  </div>
+  <button class="btn" (click)="guide.set(true)"><app-icon name="play" />How memory works</button>
+</header>
+@if (guide()) {
+  <app-memory-guide (closed)="guide.set(false)" />
+}
 @if (!ctx.schema()) {
   @if (ctx.schemaError()) {
-    <p role="alert" class="alert">{{ ctx.schemaError() }}</p>
+    <p role="alert" class="alert">
+      {{ ctx.schemaError() }}
+      <button class="btn small" (click)="ctx.refreshSchema()">Try again</button>
+    </p>
   } @else {
-    <p class="faint">Reading schema…</p>
+    <p class="faint">Looking for memories…</p>
   }
 } @else if (!ctx.memory()) {
-  <div class="panel empty">
-    <h2>No memory store in {{ ctx.name() }}</h2>
-    <p>Open a database with agent memories or initialize this one from the CLI.</p>
-    <p>
+  <section class="panel empty">
+    <h2>Memory isn’t set up in {{ ctx.name() }} yet</h2>
+    <p>Open a database where your agents save memories, or ask your team to set up this one.</p>
+    <details>
+      <summary>Set up with the command line</summary>
+      <p>In a terminal signed in to this team, run</p>
       <code>memoire memory init --db {{ ctx.name() }} --json</code>
-    </p>
-    <button class="btn small" (click)="ctx.refreshSchema()">Refresh schema</button>
-  </div>
+    </details>
+    <button class="btn" (click)="ctx.refreshSchema()">Check again</button>
+  </section>
 } @else {
-  <form class="controls" (ngSubmit)="search()">
-    <label
-      ><app-icon name="search" /><input
-        type="search"
-        aria-label="Recall memories"
-        name="query"
-        placeholder="Search titles, text and tags…"
-        [(ngModel)]="form.query"
-    /></label>
-    <select name="status" aria-label="Memory status" [(ngModel)]="form.status">
-      <option value="">All current</option>
-      @for (s of statuses; track s) {
-        <option [value]="s">{{ s }}</option>
-      }
-    </select>
-    <input
-      type="text"
-      name="kind"
-      aria-label="Memory kind"
-      placeholder="All kinds"
-      list="kinds"
-      [(ngModel)]="form.kind"
-    />
-    <datalist id="kinds">
-      @for (k of kinds; track k) {
-        <option [value]="k"></option>
-      }
-    </datalist>
-    <input type="text" name="tag" aria-label="Tag" placeholder="Tag" [(ngModel)]="form.tag" />
-    <input
-      type="text"
-      name="scope"
-      aria-label="Scope"
-      placeholder="Scope"
-      [(ngModel)]="form.scope"
-    />
-    <button class="btn primary" type="submit">Recall</button>
-    <button class="btn ghost" type="button" (click)="reset()">Reset</button>
-  </form>
-  @if (recall.error(); as error) {
-    <p class="alert" role="alert">{{ describe(error) }}</p>
-  }
-  <div class="workspace">
-    <aside class="hits">
+  <div class="workspace" [class.detail]="detail()">
+    <aside #list class="hits">
       <nav class="segmented" aria-label="Memory source">
         <button [attr.aria-pressed]="source() === 'recall'" (click)="source.set('recall')">
-          Matches
+          Memories
         </button>
         <button [attr.aria-pressed]="source() === 'activity'" (click)="source.set('activity')">
           Activity
@@ -70,10 +46,10 @@
         }
       </nav>
       @if (source() === 'activity') {
-        <app-activity (picked)="visit($event.memory_id, $event.rev)" />
+        <app-activity (picked)="choose($event.memory_id, $event.rev)" />
       } @else if (source() === 'sql') {
         <header>
-          <span class="eyebrow">{{ ctx.cohort().length }} from SQL</span>
+          <strong>{{ ctx.cohort().length }} from SQL</strong>
         </header>
         <div class="hitlist">
           @for (hit of ctx.cohort().slice(0, hitLimit()); track hit.id) {
@@ -81,205 +57,270 @@
               class="hit"
               [class.selected]="focus() === hit.id"
               [attr.aria-pressed]="focus() === hit.id"
-              (click)="visit(hit.id)"
+              (click)="choose(hit.id)"
             >
               <small>Row {{ hit.row }}</small
               ><b>{{ hit.title || hit.id }}</b>
-              @if (hit.title) {
-                <small class="mono">{{ hit.id }}</small>
-              }
             </button>
           }
           @if (hitLimit() < ctx.cohort().length) {
-            <button class="btn small" (click)="hitLimit.set(hitLimit() + 100)">More IDs</button>
+            <button class="btn small" (click)="hitLimit.set(hitLimit() + 100)">Show more</button>
           }
         </div>
       } @else {
-        <header>
-          <span class="eyebrow"
-            >{{ shown().length }} {{ shown().length === 1 ? 'match' : 'matches' }}</span
-          >
-          <select
-            aria-label="Filter results by agent"
-            #who
-            [value]="agent()"
-            (change)="selectAgent(who.value)"
-          >
-            <option value="">All agents</option>
-            @for (name of agents(); track name) {
-              <option [value]="name">{{ name }}</option>
-            }
-          </select>
-        </header>
-        @if (hits().length === 100) {
-          <p class="faint">First 100 results. Refine recall to narrow the list.</p>
-        }
-        @if (recall.isLoading()) {
-          <p class="faint">Recalling…</p>
-        } @else if (!shown().length && !recall.error()) {
-          <p class="faint">No memories found. Try fewer filters or reset recall.</p>
-        }
-        <div class="hitlist">
-          @for (m of shown(); track m.id) {
-            <button
-              class="hit"
-              [class.selected]="focus() === m.id"
-              [attr.aria-pressed]="focus() === m.id"
-              (click)="visit(m.id)"
+        <app-memory-search
+          [criteria]="criteria()"
+          [hits]="hits()"
+          [agent]="agent()"
+          (submitted)="search($event)"
+        />
+        @if (recall.error(); as error) {
+          <p class="alert" role="alert">
+            {{ describe(error) }} <button class="btn small" (click)="recall.reload()">Retry</button>
+          </p>
+        } @else if (recall.isLoading()) {
+          <p role="status">Finding memories…</p>
+        } @else {
+          <header>
+            <strong role="status"
+              >{{ shown().length }} {{ shown().length === 1 ? 'memory' : 'memories' }}</strong
             >
-              <small
-                ><span [class]="m.status">{{ m.status }}</span
-                >{{ m.kind }}</small
+            @if (agents().length > 1) {
+              <select
+                aria-label="Filter results by agent"
+                #who
+                [value]="agent()"
+                (change)="selectAgent(who.value)"
               >
-              <b>{{ m.title }}</b>
-              <small>{{ m.author.agent || 'Unspecified agent' }} · v{{ m.rev }}</small>
-            </button>
+                <option value="">All agents</option>
+                @for (name of agents(); track name) {
+                  <option [value]="name">{{ name }}</option>
+                }
+              </select>
+            }
+          </header>
+          @if (hits().length === 100) {
+            <p class="faint">
+              Showing the first 100 results before filtering by agent. Search to narrow the list.
+            </p>
           }
-        </div>
+          <div class="hitlist">
+            @for (m of shown(); track m.id) {
+              <button
+                class="hit"
+                [class.selected]="focus() === m.id"
+                [attr.aria-pressed]="focus() === m.id"
+                (click)="choose(m.id)"
+              >
+                <b>{{ m.title }}</b>
+                <small
+                  ><span [class]="m.status">{{ statusLabel(m.status) }}</span
+                  >{{ m.author.agent || 'Unknown agent' }}</small
+                >
+              </button>
+            } @empty {
+              @if (filtered()) {
+                <p>No memories found. Try fewer words or reset the filters.</p>
+              } @else {
+                <p>
+                  No current memories. Ask an agent to remember something it learned, then refresh.
+                </p>
+                <button class="btn small" (click)="recall.reload()">Refresh memories</button>
+              }
+            }
+          </div>
+        }
       }
     </aside>
-    <main>
-      <div class="map-head">
-        <button
-          class="btn small ghost"
-          (click)="back()"
-          [disabled]="!trail().length"
-          aria-label="Back one node"
-        >
-          <app-icon name="back" />
-        </button>
-        <span class="eyebrow">Memory map</span>
-        <button
-          class="btn small ghost"
-          aria-label="Toggle node lookup"
-          title="Find a source, entity or tag"
-          [attr.aria-expanded]="lookup()"
-          (click)="lookup.set(!lookup())"
-        >
-          <app-icon name="search" />
-        </button>
-        @if (center(); as node) {
-          @if (!origin()) {
-            <button class="btn small" (click)="origin.set(node)">
-              <app-icon name="pin" />Start path
-            </button>
-          } @else if (origin()?.id !== node.id) {
-            <button
-              class="btn small primary"
-              (click)="destination.set(node.id)"
-              [disabled]="path.isLoading()"
-            >
-              Find path
-            </button>
+    <section #reader class="reader" tabindex="-1" aria-label="Selected memory">
+      @if (focus()) {
+        <div class="navigation">
+          <button class="btn small ghost to-list" (click)="showList()">
+            <app-icon name="list" />Back to list
+          </button>
+          @if (trail().length) {
+            <button class="btn small ghost" (click)="back()"><app-icon name="back" />Back</button>
           }
-        }
-      </div>
-      @if (lookup()) {
-        <form class="controls locate" (ngSubmit)="locate(nodeName.value)">
-          <label
-            ><input
-              #nodeName
-              type="search"
-              aria-label="Node label"
-              placeholder="File, tag, entity or memory ID"
-              required
-              name="node"
-              [(ngModel)]="lookupText"
-          /></label>
-          <button class="btn small" [disabled]="!lookupText().trim()">Find node</button>
-        </form>
-      }
-      @if (origin(); as start) {
-        <div class="path">
-          <header>
-            <span
-              >From <b>{{ start.label }}</b></span
-            ><button class="btn small ghost" aria-label="Clear path" (click)="origin.set(null)">
-              <app-icon name="close" />
+          @if (map() && record.hasValue()) {
+            <button class="btn small" (click)="switchView(false)">
+              <app-icon name="file" />Read memory
             </button>
-          </header>
-          @if (path.isLoading()) {
-            <p>Finding the shortest path…</p>
-          } @else if (path.error(); as error) {
-            <p role="alert">{{ describe(error) }}</p>
-          } @else if (path.hasValue()) {
-            @let route = path.value();
-            @if (route.found) {
-              <strong
-                >{{ route.edges.length }} {{ route.edges.length === 1 ? 'hop' : 'hops' }}</strong
-              >
-              @for (n of route.nodes; track n.id; let i = $index) {
-                <button class="stop" (click)="visit(n.id)">{{ n.label }}</button>
-                @if (route.edges[i]; as edge) {
-                  <p>{{ edge.src === n.id ? '↓' : '↑' }} {{ edge.relation }} · {{ edge.origin }}</p>
-                  @if (edge.note) {
-                    <p>{{ edge.note }}</p>
-                  }
-                }
-              }
-            } @else {
-              <p>
-                {{
-                  route.exhausted
-                    ? 'Search limit reached. Try a closer node.'
-                    : 'No path found within eight hops.'
-                }}
-              </p>
-            }
-          } @else {
-            <p>Choose another node or recall a memory, then find the shortest path.</p>
           }
         </div>
-      }
-      @if (graph.error(); as error) {
-        <p class="alert" role="alert">
-          {{ describe(error) }}
-          <button class="btn small" (click)="graph.reload()">Retry map</button>
-        </p>
-      } @else if (graph.hasValue() && center()) {
-        <app-constellation [graph]="graph.value()" (picked)="visit($event)" />
-      } @else {
-        <p class="empty">
-          {{
-            graph.isLoading() ? 'Following links…' : 'Select a memory to see what connects to it.'
-          }}
-        </p>
-      }
-    </main>
-    <section class="record">
-      @if (center() || record.hasValue()) {
-        <button class="btn small sql" (click)="openSql()">
-          Open in console <app-icon name="arrow" />
-        </button>
-      }
-      @if (record.error(); as error) {
-        <p class="alert" role="alert">
-          {{ describe(error) }}
-          <button class="btn small" (click)="record.reload()">Retry record</button>
-        </p>
-      } @else if (record.hasValue()) {
-        <app-inspector
-          [revision]="revision()"
-          [record]="record.value()"
-          (picked)="visit($event)"
-          (tagged)="tag($event)"
-        />
-      } @else if (center(); as node) {
-        <p class="eyebrow">{{ node.sort }}</p>
-        <h2>{{ node.label }}</h2>
-        <p class="mono">{{ node.id }}</p>
-        @if (node.source_file) {
-          <p>{{ node.source_file }} {{ node.source_location }}</p>
+        @if (map()) {
+          <div class="map-head">
+            <h2>{{ center()?.label || 'Memory map' }}</h2>
+            <button
+              class="btn small"
+              [attr.aria-expanded]="lookup()"
+              (click)="lookup.set(!lookup())"
+            >
+              <app-icon name="search" />Find on map
+            </button>
+            @if (center(); as node) {
+              @if (!origin()) {
+                <button class="btn small" (click)="origin.set(node)">
+                  <app-icon name="pin" />Start path
+                </button>
+              } @else if (origin()?.id !== node.id) {
+                <button
+                  class="btn small primary"
+                  (click)="destination.set(node.id)"
+                  [disabled]="path.isLoading()"
+                >
+                  Find path
+                </button>
+              }
+            }
+          </div>
+          @if (lookup()) {
+            <form class="controls locate" (ngSubmit)="locate(nodeName.value)">
+              <label
+                ><input
+                  #nodeName
+                  type="search"
+                  aria-label="Search map"
+                  placeholder="File, tag, entity or memory ID"
+                  required
+                  name="node"
+                  [(ngModel)]="lookupText"
+              /></label>
+              <button class="btn small" [disabled]="!lookupText().trim()">Go</button>
+            </form>
+          }
+          @if (origin(); as start) {
+            <div class="path">
+              <header>
+                <span
+                  >From <b>{{ start.label }}</b></span
+                ><button class="btn small ghost" aria-label="Clear path" (click)="origin.set(null)">
+                  <app-icon name="close" />
+                </button>
+              </header>
+              @if (path.isLoading()) {
+                <p>Finding the shortest path…</p>
+              } @else if (path.error(); as error) {
+                <p role="alert">{{ describe(error) }}</p>
+              } @else if (path.hasValue()) {
+                @let route = path.value();
+                @if (route.found) {
+                  <strong
+                    >{{ route.edges.length }}
+                    {{ route.edges.length === 1 ? 'hop' : 'hops' }}</strong
+                  >
+                  @for (n of route.nodes; track n.id; let i = $index) {
+                    <button class="stop" (click)="visit(n.id)">{{ n.label }}</button>
+                    @if (route.edges[i]; as edge) {
+                      <p>
+                        {{ edge.src === n.id ? '↓' : '↑' }}
+                        {{ relationLabel(edge, edge.src === n.id) }}
+                      </p>
+                      @if (edge.note) {
+                        <p>{{ edge.note }}</p>
+                      }
+                    }
+                  }
+                } @else {
+                  <p>
+                    {{
+                      route.exhausted
+                        ? 'Search limit reached. Try a closer node.'
+                        : 'No path found within eight hops.'
+                    }}
+                  </p>
+                }
+              } @else {
+                <p>
+                  @if (origin()?.id === center()?.id) {
+                    Choose another point on the map or a memory in the list.
+                  } @else {
+                    Select Find path to see how these two are connected.
+                  }
+                </p>
+              }
+            </div>
+          }
+          @if (graph.error(); as error) {
+            <p class="alert" role="alert">
+              {{ describe(error) }}
+              <button class="btn small" (click)="graph.reload()">Retry map</button>
+            </p>
+          } @else if (graph.hasValue() && center()) {
+            <app-constellation [graph]="graph.value()" (picked)="visit($event)" />
+          } @else {
+            <p class="empty">
+              {{
+                graph.isLoading()
+                  ? 'Following links…'
+                  : 'Select a memory to see what connects to it.'
+              }}
+            </p>
+          }
+          @if (center(); as node) {
+            @if (node.sort !== 'memory') {
+              <p class="faint">
+                {{ nodeLabel(node.sort) }} · {{ node.id }} {{ node.source_file }}
+                {{ node.source_location }}
+              </p>
+              @if (node.sort === 'tag') {
+                <button class="btn small" (click)="tag(node.label)">
+                  Find memories with this tag
+                </button>
+              }
+            }
+          }
         }
-        @if (node.sort === 'tag') {
-          <button class="btn small" (click)="tag(node.label)">Recall this tag</button>
+        @if (record.error(); as error) {
+          <p role="alert" class="alert">
+            {{ describe(error) }}
+            <button class="btn small" (click)="record.reload()">Retry record</button>
+          </p>
+        } @else if (record.hasValue() && !map()) {
+          <app-inspector
+            [revision]="revision()"
+            [record]="record.value()"
+            (picked)="visit($event)"
+            (tagged)="tag($event)"
+          />
+        } @else if (record.isLoading() && !map()) {
+          <p role="status">Loading memory…</p>
         }
-      } @else {
-        <p class="faint">
-          {{
-            record.isLoading() ? 'Loading evidence…' : 'Evidence and revision history appear here.'
-          }}
-        </p>
+        @if (!map() && record.hasValue()) {
+          @if (graph.hasValue() && center()) {
+            <app-connections
+              [graph]="graph.value()"
+              (picked)="visit($event)"
+              (explore)="switchView(true)"
+            />
+          } @else if (graph.error(); as error) {
+            <p class="alert" role="alert">
+              {{ describe(error) }}
+              <button class="btn small" (click)="graph.reload()">Retry map</button>
+            </p>
+          }
+        }
+        @if (center() || record.hasValue()) {
+          <footer>
+            <button class="btn small ghost" (click)="openSql()">
+              <app-icon name="code" />Open in console
+            </button>
+          </footer>
+        }
+      } @else if (!recall.isLoading()) {
+        <div class="empty">
+          <app-icon name="orbit" />
+          @if (source() === 'activity') {
+            <p>Open an event to read its memory.</p>
+          } @else if (filtered() || recall.error()) {
+            <p>Choose a memory from the results to see its sources and reviews.</p>
+          } @else {
+            <h2>Your agents’ notes will appear here</h2>
+            <p>
+              Try asking an agent with memory access to remember a team decision and where it came
+              from.
+            </p>
+          }
+        </div>
       }
     </section>
   </div>

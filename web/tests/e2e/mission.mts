@@ -64,6 +64,31 @@ export async function seed(page: Page, origin: string, sample: 'pair' | 'fleet' 
   await post('memoire/databases', { name: 'mission', kind: 'persistent' });
   const api = 'memoire/databases/mission/memory/';
   await post(api + 'init', {});
+  if (sample === 'fleet') {
+    for (const [i, title] of names.entries()) {
+      const memory = await post(api + 'memories', {
+        title,
+        agent: ['Scout', 'Pilot', 'Vega', 'Atlas'][i % 4],
+        kind: ['decision', 'procedure', 'fact', 'pitfall', 'fact'][i % 5],
+        tags: ['telemetry', i % 2 ? 'radio' : 'thermal'],
+        evidence: ['systems/clock.ts:' + (i + 1)],
+        force: true,
+      });
+      if (i % 4 === 0) {
+        await post(api + 'memories/' + memory.id + '/dispute', {
+          reason: 'Ground tests are still pending.',
+          agent: 'Analyst',
+          session: 'review',
+        });
+      } else if (i % 3) {
+        await post(api + 'memories/' + memory.id + '/confirm', {
+          session: 'independent',
+          agent: 'Observer',
+          evidence: ['Ground test ' + i],
+        });
+      }
+    }
+  }
   const first = await post(api + 'memories', {
     title: 'Relay clocks drift at high temperatures',
     body: 'The timer lost two seconds during the thermal test.',
@@ -96,37 +121,12 @@ export async function seed(page: Page, origin: string, sample: 'pair' | 'fleet' 
     session: 'third',
     reason: 'Offline burns cannot reach the relay.',
   });
-  if (sample === 'fleet') {
-    for (const [i, title] of names.entries()) {
-      const memory = await post(api + 'memories', {
-        title,
-        agent: ['Scout', 'Pilot', 'Vega', 'Atlas'][i % 4],
-        kind: ['decision', 'procedure', 'fact', 'pitfall', 'fact'][i % 5],
-        tags: ['telemetry', i % 2 ? 'radio' : 'thermal'],
-        evidence: ['systems/clock.ts:' + (i + 1)],
-        force: true,
-      });
-      if (i % 4 === 0) {
-        await post(api + 'memories/' + memory.id + '/dispute', {
-          reason: 'Ground tests are still pending.',
-          agent: 'Analyst',
-          session: 'review',
-        });
-      } else if (i % 3) {
-        await post(api + 'memories/' + memory.id + '/confirm', {
-          session: 'independent',
-          agent: 'Observer',
-          evidence: ['Ground test ' + i],
-        });
-      }
-    }
-  }
   await page.goto('/databases/mission/console');
-  return { first, second };
+  return { first, second, post };
 }
 
 // Use the real sign-in cookie in a fresh browser context. Nothing is written to a user's profile.
-export async function showcase(baseURL: string, check: boolean) {
+export async function showcase(baseURL: string, check: boolean, memory: boolean) {
   const browser = await chromium.launch({ headless: check });
   try {
     const page = await browser.newPage({
@@ -135,6 +135,27 @@ export async function showcase(baseURL: string, check: boolean) {
     });
     const { second } = await seed(page, baseURL, 'fleet');
     const button = (name: string) => page.getByRole('button', { name, exact: true });
+    if (memory) {
+      await page.goto('/databases/mission/memory');
+      await expect(page.getByRole('heading', { name: second.title })).toBeVisible();
+      if (check) {
+        await button('How memory works').click();
+        await button('Save example').click();
+        await button('Dispute').click();
+        await button('Done').click();
+        await button('Open map').click();
+        await button('Focus Relay clocks drift at high temperatures').click();
+        await button('Read memory').click();
+        await expect(page.getByText('Thermal run 37').first()).toBeVisible();
+        console.log('Demo verified. Traced a disputed decision to a confirmed observation.');
+      } else {
+        console.log(
+          'Try How memory works or open the map. Close this tab to discard the example database.',
+        );
+        await page.waitForEvent('close', { timeout: 0 });
+      }
+      return;
+    }
     await button('Recent memories').click();
     await page.getByRole('button', { name: /^Run/ }).click();
     await button('Focus results').click();
@@ -144,7 +165,7 @@ export async function showcase(baseURL: string, check: boolean) {
       await page.locator('app-streams button').filter({ hasText: 'disputed' }).click();
       await expect(page.getByRole('link', { name: 'Map 7' })).toBeVisible();
       await page.getByRole('link', { name: 'Trace ' + second.id }).click();
-      await expect(page.getByText('Offline burns cannot reach the relay.')).toBeVisible();
+      await expect(page.getByText('Offline burns cannot reach the relay.').first()).toBeVisible();
       console.log('Demo verified. Explored 26 memories and traced a disputed decision.');
     } else {
       console.log('Try a ribbon or select disputed. Close the demo tab to discard the database.');

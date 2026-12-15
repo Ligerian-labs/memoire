@@ -1,0 +1,84 @@
+<form class="search" (ngSubmit)="search()">
+  <div class="field-search">
+    <input
+      type="search"
+      name="query"
+      aria-label="Search memories"
+      placeholder="Search memories…"
+      [(ngModel)]="form().query"
+    />
+    <button class="btn small ghost" type="submit" aria-label="Search">
+      <app-icon name="search" />
+    </button>
+  </div>
+  <button
+    class="btn small"
+    type="button"
+    [attr.aria-expanded]="filters()"
+    (click)="toggleFilters()"
+  >
+    <app-icon name="filter" />Filters
+  </button>
+  @if (filters()) {
+    <div class="filters">
+      <label class="field"
+        ><span>Review status</span
+        ><select name="status" aria-label="Memory status" [(ngModel)]="form().status">
+          <option value="">All current</option>
+          @for (s of statuses; track s) {
+            <option [value]="s">{{ statusLabel(s) }}</option>
+          }
+        </select></label
+      >
+      <label class="field"
+        ><span>Type</span
+        ><input
+          type="text"
+          name="kind"
+          placeholder="Any type"
+          list="kinds"
+          [(ngModel)]="form().kind"
+      /></label>
+      <datalist id="kinds">
+        @for (k of kinds; track k) {
+          <option [value]="k"></option>
+        }
+      </datalist>
+      <label class="field"
+        ><span>Tag</span
+        ><input
+          type="text"
+          name="tag"
+          list="memory-tags"
+          placeholder="Any tag"
+          [(ngModel)]="form().tag"
+      /></label>
+      <label class="field"
+        ><span>Where it applies</span
+        ><input
+          type="text"
+          name="scope"
+          placeholder="Everywhere"
+          list="scopes"
+          [(ngModel)]="form().scope"
+      /></label>
+      <datalist id="memory-tags">
+        @for (tag of tags(); track tag) {
+          <option [value]="tag"></option>
+        }</datalist
+      ><datalist id="scopes">
+        @for (scope of scopes(); track scope) {
+          <option [value]="scope"></option>
+        }
+      </datalist>
+      <button type="submit" class="btn small primary">Apply filters</button>
+      <button type="button" class="btn small ghost" (click)="reset()">Reset</button>
+    </div>
+  }
+</form>
+@if (activeFilters().length && !filters()) {
+  <div class="applied">
+    <span>{{ activeFilters().join(' · ') }}</span>
+    <button class="btn small ghost" (click)="reset()">Reset <app-icon name="close" /></button>
+  </div>
+}

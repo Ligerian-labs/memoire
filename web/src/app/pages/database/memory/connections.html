@@ -1,0 +1,61 @@
+<button class="poster" aria-label="Open map" (click)="explore.emit()">
+  <svg viewBox="0 0 320 180" aria-hidden="true">
+    @for (s of stars; track $index) {
+      <circle [attr.cx]="s.x" [attr.cy]="s.y" [attr.r]="$index % 4 ? 0.6 : 1" fill="#ffffff85" />
+    }
+    <g transform="translate(160 90)" stroke="currentColor" fill="none">
+      <ellipse rx="123" ry="72" stroke-opacity=".42" stroke-dasharray="1 5" />
+      <ellipse rx="96" ry="54" stroke-opacity=".16" transform="rotate(-18)" />
+    </g>
+    @for (s of satellites(); track $index) {
+      <g [attr.stroke]="s.color" [attr.fill]="s.color">
+        <path
+          [attr.d]="
+            'M160 90 Q' + (s.x + 160) / 2 + ' ' + (s.y < 90 ? 28 : 152) + ' ' + s.x + ' ' + s.y
+          "
+          fill="none"
+          stroke-opacity=".58"
+        />
+        <circle [attr.cx]="s.x" [attr.cy]="s.y" r="9" fill-opacity=".08" stroke-opacity=".42" />
+        <circle [attr.cx]="s.x" [attr.cy]="s.y" r="3" />
+      </g>
+    }
+    <g transform="translate(160 90)">
+      <circle r="49" fill="#0a1208" />
+      <g class="spin" fill="none" stroke="currentColor">
+        @for (r of rings; track r) {
+          <ellipse
+            [attr.rx]="47"
+            [attr.ry]="24 + (r % 3)"
+            [attr.transform]="'rotate(' + (r * 180) / 28 + ')'"
+            stroke-opacity=".58"
+            stroke-width=".75"
+          />
+        }
+      </g>
+      <circle fill="none" r="55" stroke="currentColor" stroke-dasharray="1 4" opacity=".8" />
+    </g>
+  </svg>
+  <app-icon name="orbit" />
+  <b>Open map <app-icon name="arrow" /></b>
+  <small
+    >{{ links().length }}{{ graph().truncated ? '+' : '' }}
+    {{ links().length === 1 ? 'connection' : 'connections' }}</small
+  >
+</button>
+@if (related().length) {
+  <h3>Related memories</h3>
+  @for (l of related(); track $index) {
+    <button
+      class="related"
+      [attr.aria-label]="'Read ' + l.node.label"
+      (click)="picked.emit(l.node.id)"
+    >
+      <small>{{ relationLabel(l.edge, l.outgoing) }} <app-icon name="arrow" /></small>
+      <b>{{ l.node.label }}</b>
+      @if (l.edge.note) {
+        <span>{{ l.edge.note }}</span>
+      }
+    </button>
+  }
+}

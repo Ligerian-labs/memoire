@@ -5,7 +5,7 @@
 // test-results/e2e-runtime/ and is removed afterwards unless the run fails.
 //
 //   pnpm e2e [playwright args…]
-//   pnpm demo [--check]   disposable, synthetic SQL and memory exploration
+//   pnpm demo [--memory] [--check]   disposable, synthetic SQL and memory exploration
 //
 // MEMOIRE_GATEWAY_BIN   prebuilt memoire-gateway (default: cargo build)
 // MEMOIRE_E2E_REUSE_BUILD=1  test the existing dist/ instead of running pnpm build
@@ -186,7 +186,7 @@ try {
 
   if (demo) {
     const { showcase } = await import('./mission.mts');
-    await showcase(origin, process.argv.includes('--check'));
+    await showcase(origin, process.argv.includes('--check'), process.argv.includes('--memory'));
     failed = false;
   } else {
     const result = spawnSync('pnpm', ['exec', 'playwright', 'test', ...process.argv.slice(2)], {

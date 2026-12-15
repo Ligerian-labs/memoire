@@ -12,11 +12,8 @@ h1.mono {
 .facts {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px 32px;
   margin: 0;
-  padding: 14px 18px;
   border: 1px solid var(--rule);
-  border-radius: var(--radius);
   background: var(--surface);
 }
 .facts div {
@@ -265,5 +262,25 @@ h1.mono {
   }
   .tabs .atlas app-icon {
     display: none;
+  }
+}
+
+.manage,
+.page:has(.atlas.on) .mobile button:first-child,
+.page:has(.atlas.on):has(.manage[aria-expanded='false']) .mobile,
+.page:has(.atlas.on) .facts:not(.visible),
+.page:has(.atlas.on):has(.manage[aria-expanded='false']) .page-head :is(.btn:not(.manage), .badge) {
+  display: none;
+}
+.page:has(.atlas.on) .manage {
+  display: inline-flex;
+}
+.page:has(.atlas.on) .spacer {
+  flex-basis: auto;
+}
+@media (max-width: 480px) {
+  .page:has(.atlas.on) .manage {
+    padding: 0 9px;
+    font-size: 12px;
   }
 }

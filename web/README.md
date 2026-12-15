@@ -75,22 +75,36 @@ title in browser local storage, scoped by user, team and database ID.
 Keep sensitive values in the separate parameters field. Anyone with access
 to the browser profile can read local storage.
 
-## Follow agent memory
+## Read your team’s memories
 
-Open **Memory** in a database with an initialized store. Recall searches
-all scopes by default. Filter the first 100 matches by agent, or open
-**Activity** to scrub up to 250 recent events. Inspect a revision alongside
-the current record, evidence, confirmations and disputes. Select a connected
-memory, tag, entity, source or code node to recenter the map. The list
-view shows edge direction, origin, score and notes. The map can cross scopes.
-**Start path** pins one endpoint. Select another node and use **Find path**
-to ask the gateway for the shortest connection within eight hops.
+Open a database and choose **Memory**. Your agents can save a note with
+its sources and look it up again in a later task. The web reader is
+read-only. **How memory works** lets you try both outcomes of a review
+with a fictional bakery, even before your team has saved anything.
 
-From a SQL result, click **Map** to bring the distinct matching memory IDs
-into the explorer in result order. Click an ID to begin there. The list
-comes from the SQL result and the graph and records load live. **Open in
-console** prepares a read draft for the selected node without executing it.
-The explorer never initializes or writes a store.
+Run `pnpm demo --memory` to open the reader with 26 sample memories,
+using the same prerequisites and disposable database as the SQL demo.
+Read **Sync packets before each burn**. The analyst’s objection appears
+under the decision. Follow **Caused by** to see why the team made that
+decision and who checked the clock observation. **Back** retraces your
+steps. On a phone, **Back to list** returns to the search results.
+
+- **Unverified** means the current text still needs a second check.
+  **Confirmed** means at least one check counts for the current text.
+  **Disputed** means someone raised a concern that remains open, even
+  if another check agrees with the note. **Replaced** points to a newer
+  memory. Expand **History and reviews** to compare versions.
+- Search across all scopes or use **Filters** to narrow the results.
+  The agent selector filters the first 100 matches. **Activity** lets
+  you browse up to 250 recent changes and open the affected memory.
+- **Open map** shows connected memories, tags, topics, sources and code.
+  Choose a point to explore it. The map can cross scopes. **Links**
+  shows direction, origin, score and notes. **Start path** pins one end.
+  Choose another point, then **Find path** to search within eight hops.
+- In SQL results, **Map** opens the distinct memory IDs in result order.
+  Click an ID to read the memory. The list comes from the SQL result.
+  The records and connections load live. **Open in console** prepares
+  a read query without running it.
 
 ## Checks
 
@@ -101,6 +115,7 @@ The explorer never initializes or writes a store.
 | `pnpm typecheck` | development build and the end-to-end sources |
 | `pnpm build` | production build in `dist/memoire-web/browser` |
 | `pnpm e2e` | Playwright against a real gateway (below) |
+| `pnpm demo --memory --check` | Try a review in the walkthrough and follow a real link in the sample store |
 | `pnpm demo --check` | Trace a disputed memory in an isolated sample database |
 
 `pnpm e2e` starts everything it needs on loopback and removes it afterwards:
