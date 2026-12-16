@@ -25,10 +25,12 @@ or `[::1]`, bypassing proxies and resolving `localhost` to loopback only.
 
 **Upgrading from remote HTTP**
 
-- If you use a saved key, run `login` again with the HTTPS address and
-  supply the key again. Unset `MEMOIRE_SERVER` or set it to the same HTTPS
-  address before running `whoami`. Changing only the variable leaves the
-  saved key tied to the old URL and can produce `not_logged_in`.
+- If you use a saved key, run `memoire login --server` with the HTTPS URL
+  and supply the key again. Before running `whoami`, unset `MEMOIRE_SERVER`
+  or copy the exact `server` value printed by `login` into it. The CLI can
+  normalize the URL, for example by dropping `:443`. Changing only the
+  variable leaves the saved key tied to the old URL and can produce
+  `not_logged_in`.
 - If you supply both variables, update `MEMOIRE_SERVER` to the HTTPS
   address and keep supplying `MEMOIRE_API_KEY`. You can skip `login`.
 
