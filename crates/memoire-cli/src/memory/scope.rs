@@ -5,13 +5,13 @@
 
 use memoire_memory::scope::from_remote;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// The project scope of the git repository that contains `dir`, from
 /// `git remote get-url origin`; `None` when git is missing, `dir` is not in
 /// a repository, it has no `origin`, or the URL has no project scope.
 pub fn project_scope(dir: &Path) -> Option<String> {
-    let output = Command::new("git")
+    let output = super::helper("git")
         .arg("-C")
         .arg(dir)
         .args(["remote", "get-url", "origin"])
@@ -30,7 +30,7 @@ pub fn project_scope(dir: &Path) -> Option<String> {
 /// checkout's top level, without the `/` it ends with, empty at the top.
 /// `None` when git is missing or `dir` is in no checkout.
 pub fn path_in_checkout(dir: &Path) -> Option<String> {
-    let output = Command::new("git")
+    let output = super::helper("git")
         .arg("-C")
         .arg(dir)
         .args(["rev-parse", "--show-prefix"])

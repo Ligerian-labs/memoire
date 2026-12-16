@@ -117,7 +117,8 @@ memoire memory graph import graphify-out/graph.json
 
 The gateway runs the memory's rules and records who wrote what, and
 `memoire keys create --memory` gives an agent a key that can use the memory
-and nothing else. [docs/memory.md](docs/memory.md) is the reference.
+across the whole team. Use separate teams to control who can read each
+client's data. See [stores and topology](docs/memory.md#stores-and-topology).
 
 ## Documentation
 

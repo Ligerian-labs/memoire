@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
     io::{Read as _, Write},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     path::Path,
     time::Duration,
 };
@@ -33,28 +34,33 @@ pub struct Client {
     headers: Vec<(&'static str, HeaderValue)>,
 }
 
-/// Parses and checks a gateway URL: `http` or `https`, no query or fragment.
+/// Gateway URLs require HTTPS except for local development on loopback.
 /// A path is kept as a prefix, for a gateway served below one.
 pub fn parse_server(server: &str) -> Result<Url> {
     let invalid = |why: &str| {
         Error::local(
             "invalid_server",
             exit::USAGE,
-            format!("--server must be an http(s) URL such as https://memoire.example: {why}"),
+            format!("invalid gateway URL (example https://memoire.example): {why}"),
         )
     };
     let url = Url::parse(server.trim()).map_err(|e| invalid(&e.to_string()))?;
     if !matches!(url.scheme(), "http" | "https") {
         return Err(invalid("the scheme is not http or https"));
     }
-    if url.host().is_none() || url.cannot_be_a_base() {
-        return Err(invalid("no host"));
-    }
+    let host = url.host_str().ok_or_else(|| invalid("no host"))?;
     if url.query().is_some() || url.fragment().is_some() {
         return Err(invalid("a query or fragment is not allowed"));
     }
     if !url.username().is_empty() || url.password().is_some() {
         return Err(invalid("credentials do not belong in the URL"));
+    }
+    // Check the host as parsed by the HTTP client, without a DNS lookup.
+    if url.scheme() == "http"
+        && !matches!(host, "localhost" | "[::1]")
+        && !host.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())
+    {
+        return Err(invalid("use HTTPS outside loopback"));
     }
     Ok(url)
 }
@@ -77,7 +83,18 @@ impl Client {
                 Ok::<_, Error>(value)
             })
             .transpose()?;
-        let http = reqwest::blocking::Client::builder()
+        let mut builder = reqwest::blocking::Client::builder();
+        if base.scheme() == "http" {
+            // Keep the exception local even with a system proxy or custom DNS.
+            builder = builder.no_proxy().resolve_to_addrs(
+                "localhost",
+                &[
+                    SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+                    SocketAddr::from((Ipv6Addr::LOCALHOST, 0)),
+                ],
+            );
+        }
+        let http = builder
             .user_agent(concat!("memoire-cli/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(10))
             .timeout(REQUEST_TIMEOUT)
@@ -157,7 +174,11 @@ impl Client {
             Error::local(
                 "invalid_response",
                 exit::FAILURE,
-                format!("the gateway's answer does not follow the API: {e}"),
+                format!(
+                    "the gateway's answer does not follow the API at line {}, column {}",
+                    e.line(),
+                    e.column()
+                ),
             )
         })
     }
@@ -260,7 +281,7 @@ impl Client {
                     return Err(Error::local(
                         "transport_failed",
                         exit::UNAVAILABLE,
-                        format!("the export stopped: {e}"),
+                        format!("the export stopped: {}", e.kind()),
                     ));
                 }
             };
@@ -642,6 +663,8 @@ pub struct CreatedApiKey {
 }
 
 fn transport(error: reqwest::Error) -> Error {
+    // The URL may include a memory query or a private path.
+    let error = error.without_url();
     if error.is_timeout() {
         Error::local(
             "timeout",
@@ -732,6 +755,32 @@ mod tests {
                 parse_server(bad).unwrap_err().code(),
                 "invalid_server",
                 "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn plain_http_is_only_for_loopback() {
+        for server in [
+            "http://localhost:28950",
+            "http://LOCALHOST/prefix",
+            "http://127.0.0.2",
+            "http://[::1]:28950/",
+        ] {
+            assert!(parse_server(server).is_ok(), "{server}");
+        }
+        for server in [
+            "http://memoire.example",
+            "http://localhost.example",
+            "http://10.0.0.1",
+            "http://0.0.0.0",
+            "http://[::]",
+            "http://[2001:db8::1]",
+        ] {
+            assert_eq!(
+                parse_server(server).unwrap_err().code(),
+                "invalid_server",
+                "{server}"
             );
         }
     }

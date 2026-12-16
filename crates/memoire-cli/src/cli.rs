@@ -28,6 +28,7 @@ pub enum Command {
     /// --key-file, else MEMOIRE_API_KEY, else standard input (a prompt
     /// without echo on a terminal); never from an argument.
     Login {
+        /// HTTPS gateway URL. HTTP is allowed only on loopback.
         #[arg(long, value_name = "URL")]
         server: String,
         /// Read the API key from this file instead.
@@ -176,6 +177,7 @@ pub enum SnapshotsCommand {
 pub enum KeysCommand {
     /// Create a machine (service account) and an API key for it. Signs in
     /// with the member's email and password, read from the terminal.
+    /// Permissions apply across the team, including every store and scope.
     Create {
         #[arg(long, value_name = "MACHINE")]
         name: String,
@@ -189,9 +191,8 @@ pub enum KeysCommand {
         /// `memoire.memory.read`).
         #[arg(long)]
         read_only: bool,
-        /// A key for the memory only: `memoire.memory.read` and
-        /// `memoire.memory.write`, no SQL, schema, rows, export, import,
-        /// snapshots, create or delete.
+        /// Allow memory operations across all team stores, including
+        /// memory export. Exclude SQL and database management.
         #[arg(long)]
         memory: bool,
     },
@@ -426,7 +427,8 @@ pub enum GraphCommand {
     /// List the memories no model has read at their current text, oldest
     /// first, each with candidate memories to relate it to.
     Pending {
-        /// Only this scope; repeatable. Default: every scope.
+        /// Select pending memories by scope (repeatable, defaults to all).
+        /// Candidate titles can come from any scope in the store.
         #[arg(long = "scope", value_name = "SCOPE", value_parser = model::parse_scope)]
         scopes: Vec<String>,
         /// At most this many, 1 to 50.
@@ -490,14 +492,15 @@ pub struct AnnotateArgs {
 
 #[derive(Debug, Args)]
 pub struct ExtractArgs {
-    /// The command that runs the model, through `sh -c`. It gets the
+    /// A trusted command that runs the model through `sh -c`. It gets the
     /// prompt, with the memory, on standard input, never in an argument.
     #[arg(long = "exec", value_name = "CMD", env = "MEMOIRE_EXTRACT_CMD", hide_env_values = true, value_parser = command_line)]
     pub exec: String,
     /// At most this many memories, 1 to 50.
     #[arg(long, value_name = "N", default_value_t = DEFAULT_PENDING_LIMIT, value_parser = clap::value_parser!(i64).range(1..=MAX_PENDING_LIMIT))]
     pub limit: i64,
-    /// Only this scope; repeatable. Default: every scope.
+    /// Select pending memories by scope (repeatable, defaults to all).
+    /// The model also sees candidate titles from across the store.
     #[arg(long = "scope", value_name = "SCOPE", value_parser = model::parse_scope)]
     pub scopes: Vec<String>,
     /// Seconds one run of the command may take, 1 to 3600. Past it the

@@ -18,6 +18,12 @@ install to a signed-in CLI on the hosted service, whose URL is
 
 ## Signing in
 
+Use an HTTPS gateway. The CLI rejects remote HTTP with `invalid_server`
+(exit 2), including URLs from the environment or an earlier login. To
+update a saved URL, run `login` again with the HTTPS address. For local
+development, HTTP connects directly to `localhost`, IPv4 loopback or
+`[::1]`, bypassing proxies and resolving `localhost` to loopback only.
+
 ```sh
 memoire login --server https://memoire.example     # prompts for the API key
 memoire whoami
@@ -117,6 +123,10 @@ memoire shell scratch --write < migrate.sql
 ```
 
 ### Machine keys
+
+Each grant applies to the whole team. Even `--memory --read-only` allows
+reading and exporting every memory store in that team. Use separate teams
+and keys when readers must be kept apart.
 
 `keys create` signs in as a member, because creating a machine needs a
 recent sign-in, which an API key is not. It reads the email and password

@@ -36,6 +36,16 @@ use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use store::Store;
 
+/// Helpers need their own environment (for example the model's settings),
+/// but they don't use the CLI's key or the gateway's database credentials.
+fn helper(program: &str) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    command
+        .env_remove("MEMOIRE_API_KEY")
+        .env_remove("MEMOIRE_DATABASE_URL");
+    command
+}
+
 /// What every verb works with.
 pub struct Context<'a> {
     pub out: &'a Out,
