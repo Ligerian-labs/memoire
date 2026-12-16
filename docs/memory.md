@@ -943,7 +943,7 @@ the body and a link under another relation (see
 ### graph extract
 
 ```sh
-memoire memory graph extract --exec CMD [--limit N] [--scope SCOPE]... \
+memoire memory graph extract [--exec CMD] [--limit N] [--scope SCOPE]... \
   [--timeout SECONDS]
 ```
 
@@ -1006,6 +1006,9 @@ so it leaves the pending list. An error that every other
 memory would meet too stops the run at once: authentication (exit 3),
 permission (exit 4) or an unavailable store (exit 8). When nothing is
 pending the command is not run.
+
+For diagnostics, run the helper separately with synthetic input. Its own
+standard error may include private data. Keep it out of shared logs.
 
 On Unix the CLI tries to end the command's process group on success,
 failure and timeout. A process that leaves the group can outlive it.

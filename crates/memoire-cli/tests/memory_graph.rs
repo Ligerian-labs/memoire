@@ -1841,6 +1841,27 @@ fn notes(run: &Run) -> Vec<Value> {
 }
 
 #[test]
+fn annotate_keeps_invalid_input_out_of_errors() {
+    let (_fake, _dir, cli) = world();
+    let id = remember(&cli, "A synthetic memory to annotate", &[]);
+    for json in [false, true] {
+        let mut args = vec![
+            "memory", "graph", "annotate", &id, "--rev", "1", "--file", "-",
+        ];
+        if json {
+            args.push("--json");
+        }
+        let run = cli.run(&args, r#"{"entities":"private-annotation"}"#);
+        assert_eq!(run.code, 2);
+        if json {
+            assert_eq!(run.error()["error"]["code"], "invalid_argument");
+        }
+        assert!(run.stderr.contains("line 1, column"));
+        assert!(!run.stderr.contains("private-annotation"));
+    }
+}
+
+#[test]
 fn extract_keeps_model_output_out_of_errors() {
     let (_fake, _dir, a) = world();
     remember(&a, "A synthetic memory for the model", &[]);

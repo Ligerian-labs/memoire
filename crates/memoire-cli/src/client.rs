@@ -7,7 +7,7 @@ use memoire_api::{
 };
 use reqwest::{
     Method, StatusCode, Url,
-    blocking::{Body, RequestBuilder, Response},
+    blocking::{Body, ClientBuilder, RequestBuilder, Response},
     header::{self, HeaderValue},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -68,6 +68,14 @@ pub fn parse_server(server: &str) -> Result<Url> {
 impl Client {
     /// A client for `server`, authenticating with `bearer` when given.
     pub fn new(server: &str, bearer: Option<&Secret>) -> Result<Self> {
+        Self::with_builder(server, bearer, reqwest::blocking::Client::builder())
+    }
+
+    fn with_builder(
+        server: &str,
+        bearer: Option<&Secret>,
+        mut builder: ClientBuilder,
+    ) -> Result<Self> {
         let base = parse_server(server)?;
         let bearer = bearer
             .map(|key| {
@@ -83,7 +91,6 @@ impl Client {
                 Ok::<_, Error>(value)
             })
             .transpose()?;
-        let mut builder = reqwest::blocking::Client::builder();
         if base.scheme() == "http" {
             // Keep the exception local even with a system proxy or custom DNS.
             builder = builder.no_proxy().resolve_to_addrs(
@@ -765,6 +772,8 @@ mod tests {
             "http://localhost:28950",
             "http://LOCALHOST/prefix",
             "http://127.0.0.2",
+            "http://127.1",
+            "http://[0:0:0:0:0:0:0:1]",
             "http://[::1]:28950/",
         ] {
             assert!(parse_server(server).is_ok(), "{server}");
@@ -772,6 +781,10 @@ mod tests {
         for server in [
             "http://memoire.example",
             "http://localhost.example",
+            "http://localhost.",
+            "http://sub.localhost",
+            "http://127.0.0.1.example",
+            "http://[::ffff:127.0.0.1]",
             "http://10.0.0.1",
             "http://0.0.0.0",
             "http://[::]",
@@ -783,6 +796,28 @@ mod tests {
                 "{server}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn local_http_overrides_a_resolver_with_no_localhost_addresses() {
+        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let server = format!("http://localhost:{}", listener.local_addr().unwrap().port());
+        let app = axum::Router::new().fallback(|| async { "local" });
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        tokio::task::spawn_blocking(move || {
+            // No host lookup can make this pass if the loopback pin is removed.
+            let builder = reqwest::blocking::Client::builder().resolve_to_addrs("localhost", &[]);
+            let client = Client::with_builder(&server, None, builder).unwrap();
+            let request = client
+                .request(Method::GET, &[])
+                .timeout(Duration::from_secs(5));
+            assert_eq!(client.send(request).unwrap().text().unwrap(), "local");
+        })
+        .await
+        .unwrap();
+        task.abort();
     }
 
     #[test]

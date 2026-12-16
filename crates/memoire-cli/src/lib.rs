@@ -21,9 +21,25 @@ pub mod skill;
 /// Runs a parsed command line; the process exit code.
 pub fn main(cli: cli::Cli, env: &config::Env) -> u8 {
     let out = output::Out { json: cli.json };
+    let login = matches!(cli.command, cli::Command::Login { .. });
     match commands::run(cli, env) {
         Ok(()) => error::exit::OK,
-        Err(e) => {
+        Err(mut e) => {
+            // Point at the setting to fix without displaying a private URL.
+            if let error::Error::Local {
+                code: "invalid_server",
+                message,
+                ..
+            } = &mut e
+            {
+                message.push_str(if login {
+                    ". Check --server."
+                } else if env.server.is_some() {
+                    ". Check MEMOIRE_SERVER."
+                } else {
+                    ". Update the saved URL with `memoire login --server https://…`."
+                });
+            }
             report(&out, &e);
             e.exit_code()
         }

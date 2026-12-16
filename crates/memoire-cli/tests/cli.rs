@@ -99,13 +99,18 @@ fn the_key_also_comes_from_a_file_or_the_environment() {
 fn reject_remote_http_before_reading_credentials() {
     let server = "http://memoire.example";
     let cli = Memoire::new().env("MEMOIRE_SERVER", server);
-    for args in [
-        &["login", "--server", server, "--json"][..],
-        &["keys", "create", "--team", TEAM, "--name", "ci", "--json"],
+    for (args, source) in [
+        (&["login", "--server", server, "--json"][..], "--server"),
+        (
+            &["keys", "create", "--team", TEAM, "--name", "ci", "--json"],
+            "MEMOIRE_SERVER",
+        ),
     ] {
         let run = cli.run(args, "");
         assert_eq!(run.code, 2);
         assert_eq!(run.error()["error"]["code"], "invalid_server");
+        assert!(run.stderr.contains(source));
+        assert!(!run.stderr.contains(server));
         assert!(!cli.credentials().exists());
     }
 }
@@ -128,11 +133,16 @@ fn reject_remote_http_on_saved_and_environment_logins() {
     let env = Memoire::new()
         .env("MEMOIRE_SERVER", server)
         .env("MEMOIRE_API_KEY", key);
-    for cli in [saved, env] {
+    let check = |cli: &Memoire, hint: &str| {
         let run = cli.run(&["whoami", "--json"], "");
         assert_eq!(run.code, 2);
         assert_eq!(run.error()["error"]["code"], "invalid_server");
-    }
+        assert!(run.stderr.contains(hint));
+        assert!(!run.stderr.contains(server));
+    };
+    check(&saved, "memoire login --server");
+    check(&env, "MEMOIRE_SERVER");
+    check(&saved.env("MEMOIRE_SERVER", server), "MEMOIRE_SERVER");
 }
 
 #[test]
