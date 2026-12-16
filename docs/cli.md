@@ -19,10 +19,20 @@ install to a signed-in CLI on the hosted service, whose URL is
 ## Signing in
 
 Use an HTTPS gateway. The CLI rejects remote HTTP with `invalid_server`
-(exit 2), including URLs from the environment or an earlier login. To
-update a saved URL, run `login` again with the HTTPS address. For local
-development, HTTP connects directly to `localhost`, IPv4 loopback or
-`[::1]`, bypassing proxies and resolving `localhost` to loopback only.
+(exit 2), including URLs from the environment or an earlier login.
+For local development, HTTP connects directly to `localhost`, IPv4 loopback
+or `[::1]`, bypassing proxies and resolving `localhost` to loopback only.
+
+**Upgrading from remote HTTP**
+
+- If you use a saved key, run `login` again with the HTTPS address and
+  supply the key again. Unset `MEMOIRE_SERVER` or set it to the same HTTPS
+  address before running `whoami`. Changing only the variable leaves the
+  saved key tied to the old URL and can produce `not_logged_in`.
+- If you supply both variables, update `MEMOIRE_SERVER` to the HTTPS
+  address and keep supplying `MEMOIRE_API_KEY`. You can skip `login`.
+
+To save a login and check it, run the following commands.
 
 ```sh
 memoire login --server https://memoire.example     # prompts for the API key
