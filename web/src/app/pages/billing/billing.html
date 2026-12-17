@@ -1,0 +1,106 @@
+<section class="page">
+  <div class="page-head">
+    <div>
+      <div class="eyebrow">Your account</div>
+      <h1 class="period">Billing</h1>
+    </div>
+    <span class="spacer"></span>
+    @if (account()?.admin) {
+      <a class="btn" routerLink="/admin">Admin dashboard</a>
+    }
+    <button class="btn" type="button" [disabled]="busy()" (click)="load()">Refresh</button>
+  </div>
+  @if (error()) {
+    <p role="alert" class="alert">{{ error() }}</p>
+  }
+  @if (account(); as a) {
+    @if (a.enabled) {
+      @if (returned && !a.status) {
+        <p role="status">Waiting for Stripe to confirm your subscription. Refresh in a moment.</p>
+      }
+      <section class="panel usage">
+        <div>
+          <div class="eyebrow">{{ a.plan }} plan</div>
+          <h2>
+            {{ a.active }}{{ a.max_databases ? ' of ' + a.max_databases : '' }} active
+            {{
+              a.max_databases === 1 || (!a.max_databases && a.active === 1)
+                ? 'database'
+                : 'databases'
+            }}
+          </h2>
+          <p>Shared across the teams you own, including temporary databases and memory stores.</p>
+          @if (a.status) {
+            <p>Stripe subscription · {{ a.status }}</p>
+          }
+          @if (a.complimentary !== 'free') {
+            <p>
+              Complimentary access · {{ a.complimentary }}. Your Stripe subscription stays
+              unchanged.
+            </p>
+          }
+        </div>
+        @if (a.customer && a.checkout) {
+          <button class="btn" [disabled]="busy()" (click)="open()">Manage in Stripe</button>
+        }
+      </section>
+      @if (!a.manages) {
+        <p class="notice">
+          Another account provides the plan for {{ session.team()?.name }}. Changes here apply only
+          to teams billed to you.
+        </p>
+      }
+      @if (a.max_databases && a.active > a.max_databases) {
+        <p class="alert">
+          Your account is over its limit. You can read, export and delete databases. Upgrade or
+          remove extra databases to resume writes.
+        </p>
+      }
+      <div class="plans">
+        @for (p of plans; track p.id) {
+          <article class="panel plan" [class.current]="p.id === a.plan">
+            <div class="page-head">
+              <h2>{{ p.name }}</h2>
+              @if (p.id === a.plan) {
+                <span class="badge">Current plan</span>
+              }
+            </div>
+            <div class="price">
+              <strong>{{ p.price }}</strong> / month
+            </div>
+            <ul>
+              <li>{{ p.count }}</li>
+              <li>{{ p.size }}</li>
+              <li>Manual memory and graph tools</li>
+              @if (p.id === 'ultra') {
+                <li>Automatic context for Claude and Codex</li>
+              }
+            </ul>
+            @if (
+              p.id !== 'free' && !a.status && a.checkout && a.plan !== 'ultra' && p.id !== a.plan
+            ) {
+              <button type="button" class="btn primary" [disabled]="busy()" (click)="open(p.id)">
+                Choose {{ p.name }}
+              </button>
+            }
+          </article>
+        }
+      </div>
+      <p>
+        Prices are monthly in euros, plus VAT where applicable. Infrastructure and request limits
+        still apply.
+      </p>
+      @if (!a.checkout) {
+        <p>Stripe checkout is unavailable on this gateway.</p>
+      } @else if (a.status) {
+        <p>Use Stripe to change plans, update payment details or cancel.</p>
+      } @else {
+        <p>Have a discount code? Enter it in Stripe Checkout.</p>
+      }
+    } @else {
+      <p>This gateway runs without hosted subscriptions.</p>
+    }
+  } @else if (busy()) {
+    <p role="status">Loading your plan…</p>
+  }
+</section>

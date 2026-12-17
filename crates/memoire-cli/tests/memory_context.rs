@@ -333,6 +333,7 @@ fn live_benchmark_matches_a_session_run_through_the_real_hook() {
         let paths = |range: std::ops::Range<usize>| {
             requests[range]
                 .iter()
+                .filter(|r| !r.path.ends_with("/billing/context"))
                 .map(|r| (&r.path, &r.query))
                 .collect::<Vec<_>>()
         };
@@ -442,7 +443,12 @@ fn no_origin_only_queries_global_and_read_errors_are_quiet() {
     let before = fake.requests().len();
     hook(&cli, "codex", start("one"));
     hook(&cli, "codex", prompt("one", "continue"));
-    assert_eq!(fake.requests().len(), before);
+    assert!(
+        fake.requests()[before..]
+            .iter()
+            .all(|r| r.path.ends_with("/billing/context"))
+    );
+    let before = fake.requests().len();
     fake.fail_next(500, "internal_error", "permanent", None);
     assert!(
         hook(&cli, "codex", prompt("one", "inspect widgets"))
@@ -523,7 +529,7 @@ fn a_stalled_gateway_cannot_use_the_normal_cli_timeout() {
         .env("MEMOIRE_API_KEY", MEMBER_KEY);
     let began = Instant::now();
     let response = hook(&cli, "codex", prompt("first", "inspect widgets"));
-    assert!(response.stdout.contains("MEMOIRE_SESSION"));
+    assert!(response.stdout.is_empty(), "no entitlement response");
     assert!(began.elapsed() < Duration::from_secs(9));
     listener.set_nonblocking(true).unwrap();
     assert!(listener.accept().is_ok());
@@ -579,4 +585,23 @@ fn bad_store_selection_never_falls_back_to_the_default_database() {
     assert_eq!(fake.requests().len(), before);
     cli.run(&["memory", "recall", "--db", "memory"], "").ok();
     assert!(fake.requests().len() > before);
+}
+
+#[test]
+fn free_and_pro_hooks_do_not_retrieve_memory() {
+    let (fake, _repo, cli) = setup();
+    for provider in ["codex", "claude"] {
+        let n = fake.requests().len();
+        fake.answer_once(
+            "GET",
+            "/v1/memoire/billing/context",
+            200,
+            json!({"context":false}),
+        );
+        let run = hook(&cli, provider, start("free"));
+        assert!(run.stdout.is_empty(), "{}", run.stdout);
+        let requests = fake.requests();
+        assert_eq!(requests[n..].len(), 1);
+        assert_eq!(requests[n].path, "/v1/memoire/billing/context");
+    }
 }

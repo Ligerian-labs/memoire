@@ -1,5 +1,6 @@
 import { Component, inject, signal } from '@angular/core';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { Api } from '../../api/api';
 import { GameControls } from '../../ui/game-controls';
 import { Icon } from '../../ui/icon';
 import { describe } from '../../messages';
@@ -57,6 +58,9 @@ import { SessionStore } from '../../session';
             ><app-icon name="key" />Machines and API keys</a
           >
         </li>
+        @if (hosted()) {
+          <li><a routerLink="/billing" routerLinkActive="on">Billing</a></li>
+        }
       </ul>
       <app-game-controls />
       <div class="me">
@@ -71,6 +75,13 @@ export class Shell {
   readonly session = inject(SessionStore);
   private readonly router = inject(Router);
   readonly switching = signal(false);
+  readonly hosted = signal(false);
+  constructor() {
+    void inject(Api)
+      .http.request<{ enabled: boolean }>('GET', '/v1/memoire/billing')
+      .then((reply) => this.hosted.set(reply.enabled))
+      .catch(() => this.hosted.set(true));
+  }
   readonly error = signal('');
 
   async switchTeam(picker: HTMLSelectElement): Promise<void> {

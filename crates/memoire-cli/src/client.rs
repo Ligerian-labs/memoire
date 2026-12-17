@@ -22,7 +22,7 @@ use std::{
 /// Every route but export and import answers well within this; the longest
 /// statement deadline is 30 seconds.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
-/// Export and import move up to 1 GiB.
+/// Export and import may transfer large files.
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 const SQLITE_TYPE: &str = "application/vnd.sqlite3";
 
@@ -213,6 +213,12 @@ impl Client {
         let mut segments = vec!["v1", "memoire", "databases", name];
         segments.extend_from_slice(rest);
         self.request(method, &segments)
+    }
+
+    pub fn automatic_context(&self) -> Result<bool> {
+        let grant: memoire_api::billing::ContextAccess =
+            self.json(self.request(Method::GET, &["v1", "memoire", "billing", "context"]))?;
+        Ok(grant.context)
     }
 
     pub fn whoami(&self) -> Result<Whoami> {

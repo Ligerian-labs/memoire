@@ -21,6 +21,10 @@ const fn code(code: &'static str, status: u16) -> ErrorCode {
 
 /// Codes memoire adds to Merezha's kernel and identity codes.
 pub const CODES: &[ErrorCode] = &[
+    code("billing_unavailable", 503),
+    code("invalid_webhook", 400),
+    code("subscription_exists", 409),
+    code("discount_rejected", 422),
     code("statement_denied", 403),
     code("database_not_found", 404),
     code("table_not_found", 404),

@@ -4,6 +4,7 @@
 //! the gateway and the CLI. Every route mounts under [`PREFIX`].
 //! Timestamps are RFC 3339 UTC strings and durations are whole seconds.
 
+pub mod billing;
 pub mod database;
 pub mod error;
 pub mod graph;
@@ -34,9 +35,9 @@ pub const PREFIX: &str = "/v1/memoire";
 /// Contract limits a client can rely on. The gateway may be configured
 /// lower, never higher; the configured values are the ones enforced.
 pub mod limits {
-    /// Largest database file, 1 GiB.
+    /// Default database file limit without hosted billing, 1 GiB.
     pub const MAX_DATABASE_BYTES: u64 = 1 << 30;
-    /// Databases a team may hold in state `active`.
+    /// Active databases per team without hosted billing.
     pub const MAX_DATABASES_PER_TEAM: usize = 50;
     /// Default idle TTL of a burstable database, 24 hours.
     pub const DEFAULT_IDLE_TTL_SECONDS: u64 = 24 * 60 * 60;

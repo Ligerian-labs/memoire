@@ -217,15 +217,23 @@ pub(super) fn hook(out: &Out, provider: Provider, connect: impl FnOnce() -> Resu
         model.as_deref(),
     );
     state.model = (!identity.placeholder).then(|| identity.agent.clone());
-    if matches!(action, Action::Start) && matches!(provider, Provider::Claude) {
-        identity.export();
-    }
+
     let dir = event.cwd.or_else(|| env::current_dir().ok());
     let dir = dir.filter(|dir| !matches!(action, Action::Quiet) && source::public_dir(dir));
     let context = match dir.and_then(|dir| connect().ok().map(|store| (dir, store))) {
-        Some((dir, store)) => read(store, &dir, &mut state, &identity, &action),
+        Some((dir, mut store)) => {
+            let deadline = Instant::now() + Duration::from_secs(4);
+            store.gateway.client.set_deadline(deadline);
+            if !store.gateway.client.automatic_context().unwrap_or(false) {
+                return;
+            }
+            read(store, &dir, &mut state, &identity, &action, deadline)
+        }
         None => state.render(&identity, &action, &[]),
     };
+    if matches!(action, Action::Start) && matches!(provider, Provider::Claude) {
+        identity.export();
+    }
     if let Some(path) = path {
         save(&path, &state, matches!(action, Action::Start));
     }
@@ -242,9 +250,10 @@ fn read(
     state: &mut State,
     identity: &Identity,
     action: &Action,
+    deadline: Instant,
 ) -> Context {
     let project = super::scope::hook_project_scope(dir);
-    let deadline = Instant::now() + Duration::from_secs(4);
+
     let first = if matches!(action, Action::Start | Action::Continue | Action::Resume(_)) {
         deadline - Duration::from_secs(2)
     } else {

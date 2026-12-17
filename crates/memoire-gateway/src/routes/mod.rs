@@ -63,10 +63,11 @@ pub struct Routes {
     pub database: merezha_platform::Database,
     pub policy: Arc<dyn Authorizer>,
     pub settings: Arc<Settings>,
+    pub(crate) stripe: Option<Arc<crate::billing::stripe::Stripe>>,
 }
 
 pub fn router(routes: Routes) -> Router {
-    Router::new()
+    crate::billing::router()
         .route("/whoami", get(whoami))
         .route("/databases", get(list).post(create))
         .route("/databases/{name}", get(detail).delete(remove))
@@ -395,18 +396,28 @@ async fn create(State(routes): State<Routes>, request: Request) -> Response {
     if let Err(failure) = crate::store::add_team(&routes.database, caller.team.as_str()).await {
         return refuse(failure);
     }
-    let receipt = match routes
-        .catalog
-        .command(caller.edge(), "CreateDatabase", payload)
-        .await
-    {
-        Ok(receipt) => receipt,
-        Err(failure) => return refuse(failure),
+    // Finish both admission and file creation even if the client disconnects.
+    let team = caller.team.as_str().to_owned();
+    let task = routes.clone();
+    let result = tokio::spawn(async move {
+        let receipt = if task.settings.billing {
+            crate::billing::store::create(task.database, task.catalog, team.clone(), payload)
+                .await?
+        } else {
+            let system = crate::catalog::System::new(&team)?;
+            task.catalog
+                .command(system, "CreateDatabase", payload)
+                .await?
+        };
+        task.data.create(&team, &id).await?;
+        Ok(receipt)
+    })
+    .await;
+    let receipt = match result {
+        Ok(Ok(receipt)) => receipt,
+        Ok(Err(failure)) => return refuse(failure),
+        Err(_) => return refuse(Failure::transient("internal")),
     };
-    // The catalog accepted it: its empty file follows.
-    if let Err(failure) = routes.data.create(caller.team.as_str(), &id).await {
-        return refuse(failure);
-    }
     respond(&routes, &caller, &name, Some(&receipt), StatusCode::CREATED).await
 }
 

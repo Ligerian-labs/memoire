@@ -56,6 +56,7 @@ pub struct DataPlane {
     root: PathBuf,
     teams: PathBuf,
     max_bytes: u64,
+    billing: Option<merezha_platform::Database>,
     idle_close: Duration,
     epoch: Instant,
     open: Mutex<HashMap<PathBuf, Arc<Handle>>>,
@@ -69,10 +70,44 @@ impl DataPlane {
             teams: root.join("teams"),
             root,
             max_bytes,
+            billing: None,
             idle_close,
             epoch: Instant::now(),
             open: Mutex::new(HashMap::new()),
         }
+    }
+
+    pub(crate) fn with_billing(mut self, db: Option<merezha_platform::Database>) -> Self {
+        self.billing = db;
+        self
+    }
+
+    pub(crate) async fn write_limit(&self, team: &str) -> Result<u64, Refused> {
+        let Some(db) = &self.billing else {
+            return Ok(self.max_bytes);
+        };
+        let a = crate::billing::store::load(db, team, true)
+            .await
+            .map_err(|_| Refused::Code("billing_unavailable"))?;
+        if a.plan().databases().is_some_and(|n| a.active > n) {
+            return Err(Refused::Code("database_limit"));
+        }
+        Ok(a.plan()
+            .max_bytes()
+            .unwrap_or(self.max_bytes)
+            .min(self.max_bytes))
+    }
+
+    /// Recheck the staged file against current entitlements after transfer.
+    pub(crate) async fn check_replacement(&self, team: &str, path: &Path) -> Result<(), Refused> {
+        let limit = self.write_limit(team).await?;
+        let file = tokio::fs::metadata(path)
+            .await
+            .map_err(|_| Refused::Code("data_dir_unavailable"))?;
+        if file.len() > limit {
+            return Err(Refused::Code("database_too_large"));
+        }
+        Ok(())
     }
 
     /// `<teams>/<team>/<db>.sqlite`, for ids of the expected shapes only.
@@ -209,7 +244,7 @@ impl DataPlane {
         let mut writer = tokio::time::timeout(BUSY_TIMEOUT, handle.writer.clone().lock_owned())
             .await
             .map_err(|_| Refused::Code("sqlite_busy"))?;
-        let (path, max_bytes) = (handle.path.clone(), self.max_bytes);
+        let (path, max_bytes) = (handle.path.clone(), self.write_limit(&target.team).await?);
         let result = tokio::task::spawn_blocking(move || {
             if writer.is_none() {
                 *writer = Some(
@@ -220,6 +255,21 @@ impl DataPlane {
             let opened = writer
                 .as_mut()
                 .ok_or(Refused::Code("database_unavailable"))?;
+            // Refresh even a pooled writer after a downgrade or upgrade.
+            let read = |sql| {
+                opened
+                    .connection
+                    .query_row(sql, [], |r| r.get::<_, u64>(0))
+                    .map_err(|_| Refused::Code("database_unavailable"))
+            };
+            let page_size = read("PRAGMA main.page_size")?;
+            let pages = read("PRAGMA main.page_count")?;
+            if pages
+                > connection::set_limit(&opened.connection, max_bytes, page_size)
+                    .map_err(|_| Refused::Code("database_unavailable"))?
+            {
+                return Err(Refused::Code("database_too_large"));
+            }
             work(opened)
         })
         .await
@@ -396,6 +446,7 @@ impl DataPlane {
             .await
             .map_err(|_| Refused::Code("sqlite_busy"))?;
         let readers = readers.map_err(|_| Refused::Code("internal"))?;
+        self.check_replacement(&target.team, &source).await?;
         let (inner, max_bytes) = (handle.clone(), self.max_bytes);
         // The guards move into the blocking work: a cancelled request cannot
         // release them while the swap runs.
@@ -429,6 +480,7 @@ impl DataPlane {
         record: impl FnOnce(u64) -> BoxFuture<'static, Result<(), Failure>> + Send + 'static,
     ) -> Result<(), Refused> {
         let handle = self.handle(target)?;
+        self.check_replacement(&target.team, &source).await?;
         let used = self.now();
         // The task owns the staged file and the safety copy: whatever
         // fails, the staged file goes, and the copy too unless it was

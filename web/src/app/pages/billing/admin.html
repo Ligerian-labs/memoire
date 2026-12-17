@@ -1,0 +1,174 @@
+<section class="page">
+  <div class="page-head">
+    <div>
+      <div class="eyebrow">Administration</div>
+      <h1 class="period">Admin dashboard</h1>
+    </div>
+    <span class="spacer"></span><a class="btn" routerLink="/billing">Billing</a>
+  </div>
+  @if (error()) {
+    <p role="alert" class="alert">{{ error() }}</p>
+  }
+  @if (message()) {
+    <p role="status">{{ message() }}</p>
+  }
+  @if (ready()) {
+    <section class="panel controls">
+      <h2>Accounts</h2>
+      <form class="toolbar" (ngSubmit)="find()">
+        <input
+          type="search"
+          aria-label="Email or account ID"
+          placeholder="Email or account ID"
+          name="query"
+          maxlength="254"
+          [(ngModel)]="query"
+        />
+        <button class="btn" [disabled]="busy()">Search</button>
+      </form>
+      @for (a of accounts(); track a.id) {
+        <div class="row">
+          <div>
+            <strong>{{ a.email }}</strong><small>{{ a.id }}</small>
+          </div>
+          <div>
+            <strong>{{ a.plan }} · {{ a.active }} active</strong>
+            <small>Paid plan · {{ a.paid }} {{ a.status }}</small>
+            @if (a.customer) {
+              <a
+                target="_blank"
+                rel="noopener noreferrer"
+                [href]="
+                  'https://dashboard.stripe.com/' +
+                  (test ? 'test/' : '') +
+                  'customers/' +
+                  a.customer
+                "
+                >Stripe ↗</a
+              >
+            }
+          </div>
+          <label class="field"
+            ><span>Complimentary plan</span>
+            <select #access [ngModel]="a.complimentary" [disabled]="busy()">
+              <option value="free">None</option>
+              <option value="pro">Pro</option>
+              <option value="ultra">Ultra</option>
+            </select>
+          </label>
+          <button class="btn" type="button" [disabled]="busy()" (click)="save(a, access.value)">
+            Save access
+          </button>
+        </div>
+      } @empty {
+        <p>No matching accounts.</p>
+      }
+      @if (more) {
+        <button class="btn" [disabled]="busy()" (click)="find(true)">More accounts</button>
+      }
+    </section>
+    <section class="panel controls">
+      <div class="page-head">
+        <h2>Discount codes</h2>
+        @if (stripe) {
+          <span class="badge">{{ test ? 'Stripe test mode' : 'Stripe live' }}</span>
+          <span class="spacer"></span
+          ><button class="btn small" [disabled]="busy()" (click)="loadCodes()">Refresh</button>
+        }
+      </div>
+      @if (stripe) {
+        <form class="form-grid" (ngSubmit)="create()" ngNativeValidate>
+          <label class="field"
+            ><span>Discount code</span
+            ><input
+              type="text"
+              name="code"
+              required
+              maxlength="64"
+              pattern="[A-Za-z0-9]+"
+              placeholder="ORBIT25"
+              [(ngModel)]="code"
+          /></label>
+          <label class="field"
+            ><span>Discount type</span
+            ><select name="kind" [(ngModel)]="kind">
+              <option value="percent">Percent</option>
+              <option value="fixed">Fixed euros</option>
+            </select></label
+          >
+          <label class="field"
+            ><span>{{ kind === 'percent' ? 'Percentage' : 'Amount in euros' }}</span
+            ><input
+              type="number"
+              required
+              name="amount"
+              [min]="kind === 'percent' ? 1 : 0.01"
+              [max]="kind === 'percent' ? 100 : 999999.99"
+              [step]="kind === 'percent' ? 1 : 0.01"
+              [(ngModel)]="amount"
+          /></label>
+          <label class="field"
+            ><span>Applies to</span
+            ><select name="plan" [(ngModel)]="plan">
+              <option [ngValue]="null">Pro and Ultra</option>
+              <option value="pro">Pro</option>
+              <option value="ultra">Ultra</option>
+            </select></label
+          >
+          <label class="field"
+            ><span>Duration</span
+            ><select name="duration" [(ngModel)]="duration">
+              <option value="once">First invoice</option>
+              <option value="forever">Forever</option>
+            </select></label
+          >
+          <label class="field"
+            ><span>Expires · local time</span
+            ><input name="expires" type="datetime-local" [(ngModel)]="expires"
+          /></label>
+          <label class="field"
+            ><span>Redemption cap</span
+            ><input
+              type="number"
+              min="1"
+              step="1"
+              name="max"
+              placeholder="Unlimited"
+              [(ngModel)]="max"
+          /></label>
+          <button class="btn primary" [disabled]="busy()">Create code</button>
+        </form>
+        @for (p of discounts(); track p.id) {
+          <div class="row">
+            <div>
+              <strong>{{ p.code }}</strong>{{ p.amount }} · {{ p.plan || 'both' }} ·
+              {{ p.duration }}
+            </div>
+            <div>
+              {{ p.used }} / {{ p.max_redemptions ?? '∞' }} used
+              @if (p.expires_at) {
+                <small> · expires {{ p.expires_at * 1000 | date: 'medium' }}</small>
+              }
+            </div>
+            @if (p.active) {
+              <button class="btn danger" [disabled]="busy()" (click)="disable(p)">
+                Disable {{ p.code }}
+              </button>
+            } @else {
+              <span>Inactive</span>
+            }
+          </div>
+        } @empty {
+          <p>No Mémoire codes on this page.</p>
+        }
+        @if (next) {
+          <button class="btn" [disabled]="busy()" (click)="loadCodes(true)">More codes</button>
+        }
+      } @else {
+        <p>Enable Stripe to manage discount codes.</p>
+      }
+    </section>
+  } @else if (busy()) {
+    <p>Loading accounts…</p>
+  }
+</section>

@@ -198,9 +198,13 @@ fn describe(error: &ErrorDetail, sql: Option<&SqlErrorDetail>) -> String {
         "not_burstable" => "only a burstable database can be extended",
         "not_persistent" => "only a persistent database has snapshots",
         "database_expired" => "the database expired; its file is gone",
-        "database_too_large" => "the database would pass its 1 GiB limit",
+        "database_too_large" => {
+            "the database exceeds the size allowed by the current plan or gateway"
+        }
         "body_limit" => "the request body is too large",
-        "database_limit" => "the team already has 50 active databases",
+        "database_limit" => {
+            "database quota reached, delete a database or upgrade the billing account"
+        }
         "read_only" => "the statement writes; run it with --write",
         "statement_timeout" => "the statement ran past its deadline",
         "result_too_large" => "the result passed 10 000 rows or 16 MiB; add a LIMIT",
