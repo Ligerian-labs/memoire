@@ -38,6 +38,7 @@ type Reply<T> = Result<T, Response>;
 pub fn router() -> Router<Routes> {
     Router::new()
         .route("/billing", get(summary))
+        .route("/billing/refresh", post(summary))
         .route("/billing/context", get(context))
         .route("/billing/checkout", post(checkout))
         .route("/billing/portal", post(portal))
@@ -88,6 +89,11 @@ async fn summary(State(r): State<Routes>, req: Request) -> Reply<Json<Value>> {
     let id = user(&req)?;
     if !r.settings.billing {
         return Ok(Json(json!({"enabled":false})));
+    }
+    if req.method() == axum::http::Method::POST
+        && let Some(s) = &r.stripe
+    {
+        s.refresh(&r.database, &id).await.map_err(refuse)?;
     }
     let a = store::load(&r.database, &id, false).await.map_err(refuse)?;
     let plan = a.plan();

@@ -40,7 +40,9 @@ without modifying any SQLite database. The gateway checks current owner
 assignments and committed catalog events in PostgreSQL under the pinned
 Merezha schema. Recheck these read contracts before upgrading Merezha.
 Account admission takes a transaction advisory lock across the catalog append.
-Keep the normal connection pool with room for both transactions.
+Keep the normal connection pool with room for both transactions. Inventory
+over-limit accounts before enabling billing. Announce the change, then review
+the affected accounts and grant any agreed complimentary access at cutover.
 
 1. In a dedicated Stripe test environment create separate products for Pro
    and Ultra with **monthly EUR** recurring prices of 500 and 1999 cents,
@@ -61,6 +63,7 @@ Keep the normal connection pool with room for both transactions.
 | Variable | Value |
 | --- | --- |
 | `MEREZHA_MODULES__MEMOIRE__BILLING` | `true` enables quotas. Defaults to false for self-hosting. |
+| `MEREZHA_MODULES__MEMOIRE__MAX_DATABASE_BYTES` | Shared per-file and import safety ceiling. Defaults to 8 GiB with billing. Size this to the volume, leaving room for backups, concurrent imports and WAL. |
 | `MEREZHA_MODULES__MEMOIRE__BILLING_ADMINS` | Comma-separated `usr_` IDs without spaces. Omit for no administrators. |
 | `MEREZHA_MODULES__MEMOIRE__STRIPE` | `true` enables payments. Requires billing. |
 | `MEMOIRE_BILLING_ORIGIN` | `https://app.memoire.network` without trailing slash. Loopback HTTP only for test keys. |
@@ -85,11 +88,13 @@ Keep the normal connection pool with room for both transactions.
 ## Recovery
 
 Only a verified webhook or a server-side Stripe subscription lookup can change
-paid access. Returning from Checkout does not activate a plan. The gateway
+paid access. Returning from Checkout and pressing **Refresh** both request
+a fresh subscription lookup. The gateway
 refreshes from Stripe for the customer already bound to the account, so retries
 and older event payloads are safe. Active or trialing subscriptions grant their
 known price through the current item period. Other statuses fall back to Free
-unless a complimentary grant applies.
+unless a complimentary grant applies. This includes `past_due` during payment
+retries. Update the payment method in Stripe and refresh once payment succeeds.
 
 If a paid plan is missing, check the selected team's owner, Stripe mode, price IDs,
 webhook deliveries, server clock and `memoire.stripe_failed` logs. Resend the

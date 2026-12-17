@@ -17,6 +17,7 @@ context check. The webhook instead requires the Stripe signature.
 | --- | --- |
 | GET `/billing` | Personal account. Returns `{enabled:false}` for self-hosting or the summary in `memoire_api::billing::Summary`. `manages` says whether the active team uses this account. A null limit means no plan cap. |
 | GET `/billing/context` | Team memory or database read permission. Returns `{context:boolean}` for the team's billing owner. |
+| POST `/billing/refresh` | `{}` refreshes the current user’s bound customer from Stripe when configured and returns the same personal summary. |
 | POST `/billing/checkout` | `{"plan":"pro"}` or `{"plan":"ultra"}`. Returns a Stripe Checkout `{url}` for the current user. |
 | POST `/billing/portal` | `{}`. Returns the user's Stripe portal `{url}`. |
 | POST `/billing/webhook` | Raw Stripe event with `Stripe-Signature`. Returns 204 after reconciliation or ignoring an unrelated event. |

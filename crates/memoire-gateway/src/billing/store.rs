@@ -23,44 +23,53 @@ pub const MIGRATION: Migration=Migration::new(3,"billing",
 
 // Team creator if still an owner, then the earliest current owner assignment.
 // Ownership changes and all historic databases count on the very next read.
-macro_rules! owners {
-    () => {
-        "
-WITH owners AS (
- SELECT DISTINCT ON (o.id) 'org_'||replace(o.id::text,'-','') AS team,
-        'usr_'||replace(m.user_id::text,'-','') AS account
- FROM merezha_identity.organizations o
- JOIN merezha_identity.role_assignments r ON r.organization_id=o.id
- JOIN merezha_identity.memberships m ON m.id=r.membership_id
- WHERE r.builtin_role='owner' AND r.resource_kind IS NULL
- ORDER BY o.id,(m.user_id=o.created_by) DESC NULLS LAST,r.created_at,r.id
-) "
+macro_rules! owner {
+    ($org:literal) => {
+        concat!(
+            "(SELECT m.user_id FROM merezha_identity.organizations o
+            JOIN merezha_identity.role_assignments r ON r.organization_id=o.id
+            JOIN merezha_identity.memberships m ON m.id=r.membership_id
+            WHERE o.id=",
+            $org,
+            " AND r.builtin_role='owner' AND r.resource_kind IS NULL
+            ORDER BY (m.user_id=o.created_by) DESC NULLS LAST,r.created_at,r.id LIMIT 1)"
+        )
     };
 }
-macro_rules! fields {()=>{"
- a.account, b.customer,b.status,
+// Start from the account's indexed memberships. A database may expire
+// and later be deleted, so group its lifecycle events before counting it.
+macro_rules! fields {
+    () => {
+        concat!(" a.account,b.customer,
+ CASE WHEN b.status IN ('active','trialing') AND b.valid_until<=extract(epoch FROM now())
+      THEN NULL ELSE b.status END,
  CASE WHEN b.valid_until>extract(epoch FROM now()) THEN b.paid ELSE 'free' END,
  coalesce(b.complimentary,'free'),
- (SELECT count(*) FROM owners o
-  JOIN merezha_app.events e ON e.stream=o.team||':Catalog/'||o.team
-  WHERE o.account=a.account AND e.tag='DatabaseCreated'
-    AND NOT EXISTS (SELECT FROM merezha_app.events d WHERE d.stream=e.stream
-      AND d.tag IN ('DatabaseExpired','DatabaseDeleted') AND d.payload->>'id'=e.payload->>'id')) "}}
+ (SELECT count(*) FROM (
+    SELECT e.stream FROM merezha_identity.memberships u
+    JOIN merezha_app.events e
+      ON e.stream='org_'||replace(u.organization_id::text,'-','')||':Catalog/org_'||replace(u.organization_id::text,'-','')
+    WHERE u.user_id=substring(a.account FROM 5)::uuid AND u.user_id=",owner!("u.organization_id"),"
+      AND e.tag IN ('DatabaseCreated','DatabaseExpired','DatabaseDeleted')
+    GROUP BY e.stream, e.payload->>'id' HAVING bool_and(e.tag='DatabaseCreated')
+ ) active) ")
+    };
+}
 const TEAM: Statement = Statement::new(
     "memoire.billing.team",
     "SELECT memoire.billing",
     concat!(
-        owners!(),
         "SELECT ",
         fields!(),
-        " FROM owners a LEFT JOIN memoire.billing b USING(account) WHERE a.team=$1"
+        " FROM (SELECT 'usr_'||replace(",
+        owner!("substring($1::text FROM 5)::uuid"),
+        "::text,'-','') AS account) a LEFT JOIN memoire.billing b USING(account) WHERE a.account IS NOT NULL"
     ),
 );
 const ACCOUNT: Statement = Statement::new(
     "memoire.billing.account",
     "SELECT memoire.billing",
     concat!(
-        owners!(),
         "SELECT ",
         fields!(),
         " FROM (SELECT $1::text AS account) a LEFT JOIN memoire.billing b USING(account)"
@@ -70,8 +79,7 @@ const SEARCH: Statement = Statement::new(
     "memoire.billing.search",
     "SELECT memoire.billing",
     concat!(
-        owners!(),
-        ", matches AS (
+        "WITH matches AS (
       SELECT 'usr_'||replace(id::text,'-','') AS account,email FROM merezha_identity.users
       WHERE email_verified_at IS NOT NULL
     ) SELECT ",
@@ -81,6 +89,13 @@ const SEARCH: Statement = Statement::new(
       ORDER BY account LIMIT 26
     ) a LEFT JOIN memoire.billing b USING(account) ORDER BY a.account"
     ),
+);
+const EXISTS: Statement = Statement::new(
+    "memoire.billing.exists",
+    "SELECT memoire.billing",
+    "SELECT tag='DatabaseCreated' FROM merezha_app.events WHERE stream=$1||':Catalog/'||$1
+    AND payload->>'name'=$2 AND tag IN ('DatabaseCreated','DatabaseDeleted','DatabaseExpired')
+    ORDER BY version DESC LIMIT 1",
 );
 const CUSTOMER:Statement=Statement::new("memoire.billing.customer","INSERT memoire.billing",
     "INSERT INTO memoire.billing(account,customer) VALUES($1,$2)
@@ -113,7 +128,7 @@ const LOCK: Statement = Statement::new(
 );
 
 pub const STATEMENTS: &[Statement] = &[
-    TEAM, ACCOUNT, SEARCH, CUSTOMER, FIND, SYNC, KNOWN, GRANT, LOCK,
+    TEAM, ACCOUNT, SEARCH, EXISTS, CUSTOMER, FIND, SYNC, KNOWN, GRANT, LOCK,
 ];
 macro_rules! run {
     ($db:expr, |$tx:ident, $store:ident| $body:expr) => {{
@@ -180,6 +195,17 @@ pub async fn create(
             return Err(Failure::transient("overloaded"));
         }
         if a.plan().databases().is_some_and(|n| a.active >= n) {
+            let name = payload["name"]
+                .as_str()
+                .ok_or_else(|| Failure::permanent("validation_failed"))?;
+            if store
+                .query_opt(tx, &EXISTS, &[&team, &name])
+                .await
+                .map_err(|e| classify(&e))?
+                .is_some_and(|row| row.get::<_, bool>(0))
+            {
+                return Err(Failure::conflict("database_exists"));
+            }
             return Err(Failure::permanent("database_limit"));
         }
         catalog.command(caller, "CreateDatabase", payload).await

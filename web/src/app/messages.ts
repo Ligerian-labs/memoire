@@ -27,7 +27,7 @@ const MESSAGES: Record<string, string> = {
   database_too_large: 'This exceeds the database size limit. Check the plan in Billing.',
   billing_unavailable: 'Stripe or billing is unavailable. Try again shortly.',
   subscription_exists: 'A subscription already exists. Refresh and manage it in Stripe.',
-  discount_rejected: 'Check the code, discount amount, expiry and redemption limit.',
+  discount_rejected: 'Choose a unique code and check the amount, expiry and redemption limit.',
   not_burstable: 'Only burstable databases can be extended.',
   not_persistent: 'Only persistent databases have snapshots.',
   read_only: 'This statement writes. Switch the console to write mode to run it.',

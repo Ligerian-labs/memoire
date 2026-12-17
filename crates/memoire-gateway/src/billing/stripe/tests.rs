@@ -13,11 +13,16 @@ struct Fixture {
     subscriptions: Vec<Value>,
     disabled: bool,
     sessions: usize,
-    promotions: usize,
+    keys: Vec<String>,
+    cleaned: bool,
 }
 type Shared = Arc<Mutex<Fixture>>;
 
-async fn respond(State(state): State<Shared>, req: Request) -> Json<Value> {
+async fn respond(
+    State(state): State<Shared>,
+    req: Request,
+) -> (axum::http::StatusCode, Json<Value>) {
+    use axum::http::StatusCode;
     let (parts, body) = req.into_parts();
     assert_eq!(parts.headers["stripe-version"], "2025-10-29.clover");
     let bytes = axum::body::to_bytes(body, 10000).await.unwrap();
@@ -25,61 +30,76 @@ async fn respond(State(state): State<Shared>, req: Request) -> Json<Value> {
     let mut f = state.lock().unwrap();
     let promo =
         json!({"id":"promo_demo","code":"WINTER","active":!f.disabled,"metadata":{"memoire":"1"}});
-    Json(match (parts.method.as_str(), parts.uri.path()) {
-        ("GET", path) if path.starts_with("/prices/") => {
-            let pro = path.ends_with("pro");
-            json!({"active":true,"product":if pro{"prod_pro"}else{"prod_ultra"},"currency":"eur","tax_behavior":"exclusive","unit_amount":if pro{500}else{1999},"recurring":{"interval":"month","interval_count":1}})
-        }
-        ("POST", "/customers") => {
-            assert!(parts.headers.contains_key("idempotency-key"));
-            json!({"id":"cus_demo"})
-        }
-        ("GET", "/subscriptions") => {
-            assert!(parts.uri.query().unwrap().contains("customer=cus_demo"));
-            json!({"data":f.subscriptions})
-        }
-        ("GET", "/checkout/sessions") => json!({"data":f.session.iter().collect::<Vec<_>>()}),
-        ("POST", "/checkout/sessions") => {
-            for field in [
-                "customer=cus_demo",
-                "mode=subscription",
-                "allow_promotion_codes=true",
-                "automatic_tax%5Benabled%5D=true",
-                "line_items%5B0%5D%5Bprice%5D=price_pro",
-            ] {
-                assert!(form.contains(field), "{field}");
+    (
+        StatusCode::OK,
+        Json(match (parts.method.as_str(), parts.uri.path()) {
+            ("GET", path) if path.starts_with("/prices/") => {
+                let pro = path.ends_with("pro");
+                json!({"active":true,"product":if pro{"prod_pro"}else{"prod_ultra"},"currency":"eur","tax_behavior":"exclusive","unit_amount":if pro{500}else{1999},"recurring":{"interval":"month","interval_count":1}})
             }
-            assert!(parts.headers.contains_key("idempotency-key"));
-            f.sessions += 1;
-            f.session = Some(
-                json!({"id":"cs_test_demo","url":"https://checkout.stripe.com/demo","status":"open","metadata":{"memoire_plan":"pro"}}),
-            );
-            f.session.clone().unwrap()
-        }
-        ("POST", "/billing_portal/sessions") => {
-            assert!(form.contains("customer=cus_demo"));
-            json!({"url":"https://billing.stripe.com/demo"})
-        }
-        ("POST", "/coupons") => {
-            assert!(form.contains("currency=eur") && form.contains("amount_off=250"));
-            assert!(form.contains("prod_pro") && !form.contains("prod_ultra"));
-            json!({"id":"demo"})
-        }
-        ("POST", "/promotion_codes") => {
-            assert!(form.contains("promotion%5Bcoupon%5D=demo") && form.contains("code=WINTER"));
-            assert!(form.contains("max_redemptions=10") && form.contains("expires_at="));
-            f.promotions += 1;
-            promo
-        }
-        ("GET", "/promotion_codes") => json!({"data":[promo]}),
-        ("GET", "/promotion_codes/promo_demo") => promo,
-        ("POST", "/promotion_codes/promo_demo") => {
-            assert_eq!(form, "active=false");
-            f.disabled = true;
-            json!({})
-        }
-        _ => panic!("unexpected {}", parts.uri),
-    })
+            ("POST", "/customers") => {
+                assert!(parts.headers.contains_key("idempotency-key"));
+                json!({"id":"cus_demo"})
+            }
+            ("GET", "/subscriptions") => {
+                assert!(parts.uri.query().unwrap().contains("customer=cus_demo"));
+                json!({"data":f.subscriptions})
+            }
+            ("GET", "/checkout/sessions") => json!({"data":f.session.iter().collect::<Vec<_>>()}),
+            ("POST", "/checkout/sessions") => {
+                for field in [
+                    "customer=cus_demo",
+                    "mode=subscription",
+                    "allow_promotion_codes=true",
+                    "automatic_tax%5Benabled%5D=true",
+                    "line_items%5B0%5D%5Bprice%5D=price_pro",
+                ] {
+                    assert!(form.contains(field), "{field}");
+                }
+                assert!(parts.headers.contains_key("idempotency-key"));
+                f.sessions += 1;
+                f.session = Some(
+                    json!({"id":"cs_test_demo","url":"https://checkout.stripe.com/demo","status":"open","metadata":{"memoire_plan":"pro"}}),
+                );
+                f.session.clone().unwrap()
+            }
+            ("POST", "/billing_portal/sessions") => {
+                assert!(form.contains("customer=cus_demo"));
+                json!({"url":"https://billing.stripe.com/demo"})
+            }
+            ("POST", "/coupons") => {
+                assert!(form.contains("currency=eur") && form.contains("amount_off=250"));
+                assert!(form.contains("prod_pro") && !form.contains("prod_ultra"));
+                json!({"id":"demo"})
+            }
+            ("POST", "/promotion_codes") => {
+                assert!(
+                    form.contains("promotion%5Bcoupon%5D=demo") && form.contains("code=WINTER")
+                );
+                assert!(form.contains("max_redemptions=10") && form.contains("expires_at="));
+                f.keys
+                    .push(parts.headers["idempotency-key"].to_str().unwrap().into());
+                if form.contains("duration%5D=forever") {
+                    return (StatusCode::BAD_REQUEST, Json(json!({})));
+                }
+                f.disabled = false;
+                json!({"code":"WINTER","id":"promo_demo","active":true})
+            }
+            ("DELETE", "/coupons/demo") => {
+                f.cleaned = true;
+                json!({})
+            }
+            ("GET", "/promotion_codes") if f.keys.is_empty() => json!({"data":[]}),
+            ("GET", "/promotion_codes") => json!({"data":[promo]}),
+            ("GET", "/promotion_codes/promo_demo") => promo,
+            ("POST", "/promotion_codes/promo_demo") => {
+                assert_eq!(form, "active=false");
+                f.disabled = true;
+                json!({})
+            }
+            _ => panic!("unexpected {}", parts.uri),
+        }),
+    )
 }
 fn signature(time: i64, body: &[u8]) -> String {
     let mut mac = Hmac::<Sha256>::new_from_slice(b"fixture").unwrap();
@@ -180,12 +200,29 @@ async fn subscriptions_follow_current_stripe_state_and_promotions_reach_checkout
             assert_eq!(checkout().await.unwrap_err().code, "subscription_exists")
         }
     }
-    let input=serde_json::from_value(json!({"code":"winter","cents":250,"duration":"once","expires_at":now()+86400,"max_redemptions":10,"plan":"pro"})).unwrap();
-    assert_eq!(stripe.discount(input).await.unwrap()["code"], "WINTER");
+    let until = now() + 86400;
+    let input = || {
+        serde_json::from_value(json!({"code":"winter","cents":250,"duration":"once","expires_at":until,"max_redemptions":10,"plan":"pro"})).unwrap()
+    };
+    assert_eq!(stripe.discount(input()).await.unwrap()["code"], "WINTER");
+    assert_eq!(
+        stripe.discount(input()).await.unwrap_err().code,
+        "discount_rejected"
+    );
     assert_eq!(stripe.list("").await.unwrap()["items"][0]["active"], true);
     stripe.disable("promo_demo").await.unwrap();
     assert_eq!(stripe.list("").await.unwrap()["items"][0]["active"], false);
-    assert_eq!(shared.lock().unwrap().promotions, 1);
+    stripe.discount(input()).await.unwrap();
+    stripe.disable("promo_demo").await.unwrap();
+    let mut changed = input();
+    changed.duration = "forever".into();
+    assert_eq!(
+        stripe.discount(changed).await.unwrap_err().code,
+        "discount_rejected"
+    );
+    let f = shared.lock().unwrap();
+    assert_ne!(f.keys[0], f.keys[1]);
+    assert!(f.cleaned);
     server.abort();
     driver.abort();
 }

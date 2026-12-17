@@ -48,6 +48,9 @@ fn free_is_pooled_across_teams_and_resists_races() {
     });
     let (first, second, failed) = if x.0 == 201 { (&a, &b, y) } else { (&b, &a, x) };
     assert_eq!(failed.1["error"]["code"], "database_limit", "{failed:?}");
+    let duplicate = create(&g, &user, first, "persistent");
+    assert_eq!(duplicate.0, 409, "{duplicate:?}");
+    assert_eq!(duplicate.1["error"]["code"], "database_exists");
     assert_eq!(
         call(&g, &user, first, "DELETE", "/databases/memory", None).0,
         204
@@ -103,7 +106,8 @@ fn billing_and_admin_are_separate() {
         403
     );
     assert_eq!(
-        call(&g, &u, &t, "POST", "/billing/webhook", Some(json!({}))).0,
+        g.request("POST", "/v1/memoire/billing/webhook", &[], Some(&json!({})))
+            .0,
         400
     );
 }

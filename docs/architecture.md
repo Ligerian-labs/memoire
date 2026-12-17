@@ -184,7 +184,7 @@ its own error member is a later upstream improvement.
 | `data_dir` | required | Root of the SQLite files; relative to the configuration file |
 | `min_idle_ttl_seconds` | 60 | Shortest burstable idle TTL a client may ask for (1 to 604 800); lower it only to watch an expiry in tests |
 | `default_idle_ttl_seconds` | 86 400 | Idle TTL of a burstable database created without one |
-| `max_database_bytes` | 1 GiB without billing, otherwise SQLite capacity | Infrastructure ceiling from 65 536 bytes, through `max_page_count` |
+| `max_database_bytes` | 1 GiB without billing, 8 GiB with billing | Infrastructure ceiling from 65 536 bytes, through `max_page_count` |
 | `billing` | false | Enable account plans and quota enforcement |
 | `stripe` | false | Enable Stripe sessions, webhook and promotions |
 | `billing_admins` | empty | Comma-separated user IDs for the admin dashboard |

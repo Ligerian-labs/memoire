@@ -105,10 +105,12 @@ impl Settings {
         let billing_admins = match section.table.get("billing_admins") {
             None => vec![],
             Some(v) => match v.as_str() {
+                Some("") => vec![],
                 Some(s)
                     if s.split(',').all(|id| {
                         id.strip_prefix("usr_").is_some_and(|hex| {
-                            hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+                            hex.len() == 32
+                                && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
                         })
                     }) =>
                 {
@@ -136,11 +138,8 @@ impl Settings {
         );
         let max_database_bytes = number(
             "max_database_bytes",
-            if billing {
-                i64::MAX as u64
-            } else {
-                MAX_DATABASE_BYTES
-            },
+            // Keep a finite file and import ceiling even for unmetered plans.
+            if billing { 8 << 30 } else { MAX_DATABASE_BYTES },
             65_536..=i64::MAX as u64,
         );
         let idle_close_seconds = number("idle_close_seconds", 300, 1..=86_400);

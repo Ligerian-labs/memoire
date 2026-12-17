@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { seed } from './mission.mjs';
 
-test('compare plans, redeem at checkout and manage complimentary access and coupons', async ({
+test('compare plans, choose Pro and manage complimentary access and coupons', async ({
   page,
   baseURL,
 }) => {
@@ -22,6 +22,10 @@ test('compare plans, redeem at checkout and manage complimentary access and coup
   let promo: Record<string, unknown> | null = null;
   let plan = '';
   await page.route('**/v1/memoire/billing', (route) => route.fulfill({ json: summary }));
+  await page.route('**/v1/memoire/billing/refresh', (route) => {
+    expect(route.request().method()).toBe('POST');
+    return route.fulfill({ json: { ...summary, active: 0 } });
+  });
   await page.route('**/v1/memoire/billing/checkout', (route) => {
     plan = route.request().postDataJSON().plan;
     return route.fulfill({ status: 503, json: { error: { code: 'billing_unavailable' } } });
@@ -49,6 +53,8 @@ test('compare plans, redeem at checkout and manage complimentary access and coup
   await expect(page.getByText('€19.99', { exact: true })).toBeVisible();
   await expect(page.getByText('1 of 1 active database')).toBeVisible();
   await page.screenshot({ path: 'test-results/screenshots/billing.png', animations: 'disabled' });
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(page.getByText('0 of 1 active database')).toBeVisible();
   await page.getByRole('button', { name: 'Choose Pro' }).click();
   await expect(page.getByRole('alert')).toContainText('Stripe');
   expect(plan).toBe('pro');

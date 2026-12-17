@@ -29,9 +29,14 @@
                 : 'databases'
             }}
           </h2>
-          <p>Shared across the teams you own, including temporary databases and memory stores.</p>
+          <p>Shared across teams billed to you, including temporary databases and memory stores.</p>
           @if (a.status) {
             <p>Stripe subscription · {{ a.status }}</p>
+            @if (a.status === 'past_due' || a.status === 'unpaid') {
+              <p class="alert">
+                Paid access is paused. Update your payment in Stripe, then refresh.
+              </p>
+            }
           }
           @if (a.complimentary !== 'free') {
             <p>
@@ -88,7 +93,8 @@
       </div>
       <p>
         Prices are monthly in euros, plus VAT where applicable. Infrastructure and request limits
-        still apply.
+        still apply. Databases over the size limit remain available for reading, export and
+        deletion.
       </p>
       @if (!a.checkout) {
         <p>Stripe checkout is unavailable on this gateway.</p>

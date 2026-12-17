@@ -99,7 +99,7 @@ impl DataPlane {
     }
 
     /// Recheck the staged file against current entitlements after transfer.
-    pub(crate) async fn check_replacement(&self, team: &str, path: &Path) -> Result<(), Refused> {
+    async fn check_replacement(&self, team: &str, path: &Path) -> Result<(), Refused> {
         let limit = self.write_limit(team).await?;
         let file = tokio::fs::metadata(path)
             .await
@@ -473,14 +473,18 @@ impl DataPlane {
     /// replaces the database. It runs to its end even when the request that
     /// asked for it goes away.
     pub async fn restore(
-        &self,
+        self: &Arc<Self>,
         target: &Target,
-        source: PathBuf,
+        snapshot: PathBuf,
         keep: PathBuf,
         record: impl FnOnce(u64) -> BoxFuture<'static, Result<(), Failure>> + Send + 'static,
     ) -> Result<(), Refused> {
         let handle = self.handle(target)?;
-        self.check_replacement(&target.team, &source).await?;
+        self.check_replacement(&target.team, &snapshot).await?;
+        let source = self
+            .scratch()
+            .map_err(|_| Refused::Code("data_dir_unavailable"))?;
+        let (data, team) = (self.clone(), target.team.clone());
         let used = self.now();
         // The task owns the staged file and the safety copy: whatever
         // fails, the staged file goes, and the copy too unless it was
@@ -488,6 +492,9 @@ impl DataPlane {
         let section = tokio::spawn(async move {
             let mut recorded = false;
             let result = async {
+                tokio::fs::copy(&snapshot, &source)
+                    .await
+                    .map_err(|_| Refused::Code("data_dir_unavailable"))?;
                 let (mut writer, readers) = tokio::time::timeout(BUSY_TIMEOUT * 2, drain(&handle))
                     .await
                     .map_err(|_| Refused::Code("sqlite_busy"))?;
@@ -504,6 +511,7 @@ impl DataPlane {
                     .map_err(|_| Refused::Code("internal"))??;
                 record(size).await.map_err(|_| Refused::Code("internal"))?;
                 recorded = true;
+                data.check_replacement(&team, &source).await?;
                 let (inner, staged) = (handle.clone(), source.clone());
                 let swapped = tokio::task::spawn_blocking(move || swap(&inner, &staged))
                     .await

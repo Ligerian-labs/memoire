@@ -95,16 +95,6 @@ pub async fn restore(
     if !known || !source.is_file() {
         return refuse(Failure::permanent("snapshot_not_found"));
     }
-    let scratch = match routes.data.scratch() {
-        Ok(path) => path,
-        Err(failure) => return refuse(failure),
-    };
-    if let Err(e) = routes.data.check_replacement(team, &source).await {
-        return refusal(e);
-    }
-    if tokio::fs::copy(&source, &scratch).await.is_err() {
-        return refuse(Failure::transient("data_dir_unavailable"));
-    }
     // The `pre_restore` copy is taken inside the swap, while no request
     // runs, so no write falls between the two.
     let pre_id = match crate::catalog::random_hex() {
@@ -125,23 +115,17 @@ pub async fn restore(
         (routes.database.clone(), team.to_owned(), entry.id.clone());
     let restored = routes
         .data
-        .restore(
-            &entry.target(team),
-            scratch.clone(),
-            pre_path,
-            move |size| {
-                Box::pin(async move {
-                    let row = store::SnapshotRow {
-                        size_bytes: size,
-                        ..row
-                    };
-                    store::insert_snapshot(&database, &team_id, &database_id, &row).await
-                })
-            },
-        )
+        .restore(&entry.target(team), source, pre_path, move |size| {
+            Box::pin(async move {
+                let row = store::SnapshotRow {
+                    size_bytes: size,
+                    ..row
+                };
+                store::insert_snapshot(&database, &team_id, &database_id, &row).await
+            })
+        })
         .await;
     if let Err(refused) = restored {
-        let _ = std::fs::remove_file(&scratch);
         return refusal(refused);
     }
     respond(&routes, &caller, &name, None, StatusCode::OK).await

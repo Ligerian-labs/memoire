@@ -216,9 +216,15 @@ impl Client {
     }
 
     pub fn automatic_context(&self) -> Result<bool> {
-        let grant: memoire_api::billing::ContextAccess =
-            self.json(self.request(Method::GET, &["v1", "memoire", "billing", "context"]))?;
-        Ok(grant.context)
+        let req = self.request(Method::GET, &["v1", "memoire", "billing", "context"]);
+        match self.json::<memoire_api::billing::ContextAccess>(req) {
+            Ok(grant) => Ok(grant.context),
+            // Gateways predating billing respond with a structured missing-route error.
+            Err(Error::Api {
+                status: 404, error, ..
+            }) if error.code == "not_found" => Ok(true),
+            Err(error) => Err(error),
+        }
     }
 
     pub fn whoami(&self) -> Result<Whoami> {

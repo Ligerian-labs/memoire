@@ -224,10 +224,11 @@ pub(super) fn hook(out: &Out, provider: Provider, connect: impl FnOnce() -> Resu
         Some((dir, mut store)) => {
             let deadline = Instant::now() + Duration::from_secs(4);
             store.gateway.client.set_deadline(deadline);
-            if !store.gateway.client.automatic_context().unwrap_or(false) {
-                return;
+            if store.gateway.client.automatic_context().unwrap_or(false) {
+                read(store, &dir, &mut state, &identity, &action, deadline)
+            } else {
+                state.render(&identity, &action, &[])
             }
-            read(store, &dir, &mut state, &identity, &action, deadline)
         }
         None => state.render(&identity, &action, &[]),
     };

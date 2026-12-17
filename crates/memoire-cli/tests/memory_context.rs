@@ -529,7 +529,7 @@ fn a_stalled_gateway_cannot_use_the_normal_cli_timeout() {
         .env("MEMOIRE_API_KEY", MEMBER_KEY);
     let began = Instant::now();
     let response = hook(&cli, "codex", prompt("first", "inspect widgets"));
-    assert!(response.stdout.is_empty(), "no entitlement response");
+    assert!(response.stdout.contains("MEMOIRE_SESSION"));
     assert!(began.elapsed() < Duration::from_secs(9));
     listener.set_nonblocking(true).unwrap();
     assert!(listener.accept().is_ok());
@@ -589,7 +589,9 @@ fn bad_store_selection_never_falls_back_to_the_default_database() {
 
 #[test]
 fn free_and_pro_hooks_do_not_retrieve_memory() {
-    let (fake, _repo, cli) = setup();
+    let (fake, repo, cli) = setup();
+    let exports = repo.path().join("env");
+    let cli = cli.env("CLAUDE_ENV_FILE", exports.to_str().unwrap());
     for provider in ["codex", "claude"] {
         let n = fake.requests().len();
         fake.answer_once(
@@ -599,7 +601,14 @@ fn free_and_pro_hooks_do_not_retrieve_memory() {
             json!({"context":false}),
         );
         let run = hook(&cli, provider, start("free"));
-        assert!(run.stdout.is_empty(), "{}", run.stdout);
+        assert!(run.stdout.contains("MEMOIRE_SESSION"), "{}", run.stdout);
+        if provider == "claude" {
+            assert!(
+                std::fs::read_to_string(&exports)
+                    .unwrap()
+                    .contains("MEMOIRE_SESSION")
+            );
+        }
         let requests = fake.requests();
         assert_eq!(requests[n..].len(), 1);
         assert_eq!(requests[n].path, "/v1/memoire/billing/context");

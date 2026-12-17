@@ -90,6 +90,12 @@ impl Stripe {
             .await
             .map_err(|_| unavailable())?;
         if !res.status().is_success() {
+            let path = res.url().path();
+            if matches!(res.status().as_u16(), 400 | 404)
+                && (path.contains("/promotion_codes") || path.ends_with("/coupons"))
+            {
+                return Err(rejected());
+            }
             merezha_telemetry::event!(
                 WARN,
                 "memoire.stripe_failed",
@@ -216,6 +222,14 @@ impl Stripe {
         redirect(&result, "billing.stripe.com")
     }
 
+    pub async fn refresh(&self, db: &Database, id: &str) -> Result<(), Failure> {
+        let _lock = self.lock(id).await?;
+        if let Some(customer) = store::customer(db, id.to_owned()).await? {
+            self.reconcile(db, &customer).await?;
+        }
+        Ok(())
+    }
+
     // Events can be duplicated and arrive out of order. Use only their
     // customer reference. Entitlements always come from the current list.
     async fn reconcile(&self, db: &Database, customer: &str) -> Result<bool, Failure> {
@@ -289,8 +303,7 @@ impl Stripe {
             .filter(|s| identifier(s, "cus_"))
             .ok_or_else(bad)?;
         if let Some(id) = store::lookup(db, customer.to_owned()).await? {
-            let _lock = self.lock(&id).await?;
-            self.reconcile(db, customer).await?;
+            self.refresh(db, &id).await?;
         }
         Ok(())
     }
@@ -309,10 +322,25 @@ impl Stripe {
                 coupon.push(("applies_to[products][1]", ultra));
             }
         }
-        let fingerprint: String = Sha256::digest(serde_json::to_vec(&d).map_err(|_| rejected())?)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let _lock = self.lock(&d.code).await?;
+        // Each disabled predecessor starts a new idempotency window for this code.
+        // Reject duplicates before creating their coupons.
+        let prior = self
+            .send(
+                self.get("promotion_codes")
+                    .query(&[("code", d.code.as_str()), ("limit", "1")]),
+            )
+            .await?;
+        let previous = prior["data"].as_array().ok_or_else(unavailable)?.first();
+        if previous.is_some_and(|p| p["active"] != false) {
+            return Err(rejected());
+        }
+        let predecessor = previous.and_then(|p| p["id"].as_str());
+        let fingerprint: String =
+            Sha256::digest(serde_json::to_vec(&(&d, predecessor)).map_err(|_| rejected())?)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
         let result = self
             .send(
                 self.post("coupons")
@@ -320,7 +348,10 @@ impl Stripe {
                     .form(&coupon),
             )
             .await?;
-        let id = result["id"].as_str().ok_or_else(unavailable)?;
+        let id = result["id"]
+            .as_str()
+            .filter(|s| identifier(s, ""))
+            .ok_or_else(unavailable)?;
         let mut fields = vec![
             ("promotion[type]", "coupon".to_owned()),
             ("promotion[coupon]", id.to_owned()),
@@ -351,7 +382,14 @@ impl Stripe {
                     )
                     .form(&fields),
             )
-            .await?;
+            .await;
+        // A timeout may have succeeded. Only undo a definitive rejection.
+        if promo.as_ref().is_err_and(|e| e.code == "discount_rejected") {
+            let _ = self
+                .send(self.client.delete(format!("{}/coupons/{id}", self.base)))
+                .await;
+        }
+        let promo = promo?;
         Ok(json!({"code":promo["code"],"id":promo["id"]}))
     }
     pub async fn list(&self, after: &str) -> Result<Value, Failure> {

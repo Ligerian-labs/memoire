@@ -57,17 +57,17 @@ export class Billing {
   ] as const;
 
   constructor() {
-    void this.load();
+    void this.load(this.returned);
   }
-  async load() {
+  async load(refresh = true) {
     this.busy.set(true);
     this.error.set('');
     try {
       this.account.set(
         await this.http.request<Summary>(
-          'GET',
-          '/v1/memoire/billing',
-          undefined,
+          refresh ? 'POST' : 'GET',
+          '/v1/memoire/billing' + (refresh ? '/refresh' : ''),
+          refresh ? {} : undefined,
           undefined,
           this.session.teamId(),
         ),
@@ -91,6 +91,7 @@ export class Billing {
       location.assign(url);
     } catch (e) {
       this.error.set(describe(e));
+    } finally {
       this.busy.set(false);
     }
   }
