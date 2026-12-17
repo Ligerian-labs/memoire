@@ -14,7 +14,8 @@ struct Fixture {
     disabled: bool,
     sessions: usize,
     keys: Vec<String>,
-    cleaned: bool,
+    coupons: Vec<String>,
+    deleted: Option<String>,
 }
 type Shared = Arc<Mutex<Fixture>>;
 
@@ -70,7 +71,12 @@ async fn respond(
             ("POST", "/coupons") => {
                 assert!(form.contains("currency=eur") && form.contains("amount_off=250"));
                 assert!(form.contains("prod_pro") && !form.contains("prod_ultra"));
-                json!({"id":"demo"})
+                let key = parts.headers["idempotency-key"].to_str().unwrap();
+                // Replaying the same key returns the original ID, even after deletion.
+                if !f.coupons.iter().any(|k| k == key) {
+                    f.coupons.push(key.into());
+                }
+                json!({"id":format!("demo{}",f.coupons.iter().position(|k|k==key).unwrap())})
             }
             ("POST", "/promotion_codes") => {
                 assert!(
@@ -79,14 +85,18 @@ async fn respond(
                 assert!(form.contains("max_redemptions=10") && form.contains("expires_at="));
                 f.keys
                     .push(parts.headers["idempotency-key"].to_str().unwrap().into());
-                if form.contains("duration%5D=forever") {
+                if form.contains("duration%5D=forever")
+                    && f.deleted
+                        .as_ref()
+                        .is_none_or(|id| form.contains(&format!("coupon%5D={id}")))
+                {
                     return (StatusCode::BAD_REQUEST, Json(json!({})));
                 }
                 f.disabled = false;
                 json!({"code":"WINTER","id":"promo_demo","active":true})
             }
-            ("DELETE", "/coupons/demo") => {
-                f.cleaned = true;
+            ("DELETE", path) if path.starts_with("/coupons/") => {
+                f.deleted = Some(path.trim_start_matches("/coupons/").to_owned());
                 json!({})
             }
             ("GET", "/promotion_codes") if f.keys.is_empty() => json!({"data":[]}),
@@ -204,25 +214,32 @@ async fn subscriptions_follow_current_stripe_state_and_promotions_reach_checkout
     let input = || {
         serde_json::from_value(json!({"code":"winter","cents":250,"duration":"once","expires_at":until,"max_redemptions":10,"plan":"pro"})).unwrap()
     };
-    assert_eq!(stripe.discount(input()).await.unwrap()["code"], "WINTER");
     assert_eq!(
-        stripe.discount(input()).await.unwrap_err().code,
+        stripe.discount(&db, input()).await.unwrap()["code"],
+        "WINTER"
+    );
+    assert_eq!(
+        stripe.discount(&db, input()).await.unwrap_err().code,
         "discount_rejected"
     );
     assert_eq!(stripe.list("").await.unwrap()["items"][0]["active"], true);
     stripe.disable("promo_demo").await.unwrap();
     assert_eq!(stripe.list("").await.unwrap()["items"][0]["active"], false);
-    stripe.discount(input()).await.unwrap();
+    stripe.discount(&db, input()).await.unwrap();
     stripe.disable("promo_demo").await.unwrap();
     let mut changed = input();
     changed.duration = "forever".into();
     assert_eq!(
-        stripe.discount(changed).await.unwrap_err().code,
+        stripe.discount(&db, changed).await.unwrap_err().code,
         "discount_rejected"
     );
+    let mut retry = input();
+    retry.duration = "forever".into();
+    assert_eq!(stripe.discount(&db, retry).await.unwrap()["code"], "WINTER");
     let f = shared.lock().unwrap();
     assert_ne!(f.keys[0], f.keys[1]);
-    assert!(f.cleaned);
+    assert!(f.deleted.is_some());
+    assert_ne!(f.keys[2], f.keys[3]);
     server.abort();
     driver.abort();
 }

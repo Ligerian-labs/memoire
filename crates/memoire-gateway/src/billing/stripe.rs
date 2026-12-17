@@ -307,7 +307,7 @@ impl Stripe {
         }
         Ok(())
     }
-    pub async fn discount(&self, mut d: Discount) -> Result<Value, Failure> {
+    pub async fn discount(&self, db: &Database, mut d: Discount) -> Result<Value, Failure> {
         d.code.make_ascii_uppercase();
         let mut coupon = discount_fields(&d, now())?;
         let (pro, ultra) = tokio::try_join!(self.product(Plan::Pro), self.product(Plan::Ultra))?;
@@ -341,10 +341,14 @@ impl Stripe {
                 .iter()
                 .map(|b| format!("{b:02x}"))
                 .collect();
+        let generation = store::discount_generation(db, &fingerprint, false).await?;
         let result = self
             .send(
                 self.post("coupons")
-                    .header("Idempotency-Key", format!("memoire-coupon-{fingerprint}"))
+                    .header(
+                        "Idempotency-Key",
+                        format!("memoire-coupon-{fingerprint}-{generation}"),
+                    )
                     .form(&coupon),
             )
             .await?;
@@ -385,6 +389,8 @@ impl Stripe {
             .await;
         // A timeout may have succeeded. Only undo a definitive rejection.
         if promo.as_ref().is_err_and(|e| e.code == "discount_rejected") {
+            // Advance before cleanup so no retry replays a deleted coupon ID.
+            store::discount_generation(db, &fingerprint, true).await?;
             let _ = self
                 .send(self.client.delete(format!("{}/coupons/{id}", self.base)))
                 .await;

@@ -35,7 +35,7 @@ budgets and configured storage ceilings still apply.
 ## Enable on the gateway
 
 Keep a single gateway writer for the SQLite volume. Deploy the new gateway
-and matching catalog guest together. Migration 3 adds billing and grant history
+and matching catalog guest together. Migration 3 adds billing, discount retry counters and grant history
 without modifying any SQLite database. The gateway checks current owner
 assignments and committed catalog events in PostgreSQL under the pinned
 Merezha schema. Recheck these read contracts before upgrading Merezha.

@@ -73,6 +73,8 @@ export class Billing {
         ),
       );
     } catch (e) {
+      // A failed Stripe lookup on return need not hide the stored plan.
+      if (refresh && !this.account()) await this.load(false);
       this.error.set(describe(e));
     } finally {
       this.busy.set(false);

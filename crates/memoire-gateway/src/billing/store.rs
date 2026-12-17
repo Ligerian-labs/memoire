@@ -16,6 +16,9 @@ pub const MIGRATION: Migration=Migration::new(3,"billing",
         status text, paid text NOT NULL DEFAULT 'free' CHECK (paid IN ('free','pro','ultra')),
         valid_until bigint, complimentary text NOT NULL DEFAULT 'free' CHECK (complimentary IN ('free','pro','ultra'))
     );
+    CREATE TABLE memoire.discount_attempts (
+        fingerprint text PRIMARY KEY, generation bigint NOT NULL
+    );
     CREATE TABLE memoire.billing_grants (
         account text NOT NULL, actor text NOT NULL, plan text NOT NULL,
         changed_at timestamptz NOT NULL DEFAULT now()
@@ -121,6 +124,10 @@ const GRANT:Statement=Statement::new("memoire.billing.grant","INSERT memoire.bil
        SELECT $1,$2 FROM merezha_identity.users WHERE 'usr_'||replace(id::text,'-','')=$1 AND email_verified_at IS NOT NULL
        ON CONFLICT(account) DO UPDATE SET complimentary=excluded.complimentary RETURNING account)
      INSERT INTO memoire.billing_grants(account,actor,plan) SELECT account,$3,$2 FROM changed");
+const ATTEMPT: Statement = Statement::new("memoire.billing.attempt","INSERT memoire.discount_attempts",
+    "INSERT INTO memoire.discount_attempts AS d (fingerprint,generation) VALUES ($1,$2)
+     ON CONFLICT(fingerprint) DO UPDATE SET generation=d.generation+excluded.generation RETURNING generation");
+
 const LOCK: Statement = Statement::new(
     "memoire.billing.lock",
     "SELECT memoire.billing",
@@ -128,7 +135,7 @@ const LOCK: Statement = Statement::new(
 );
 
 pub const STATEMENTS: &[Statement] = &[
-    TEAM, ACCOUNT, SEARCH, EXISTS, CUSTOMER, FIND, SYNC, KNOWN, GRANT, LOCK,
+    TEAM, ACCOUNT, SEARCH, EXISTS, CUSTOMER, FIND, SYNC, KNOWN, GRANT, ATTEMPT, LOCK,
 ];
 macro_rules! run {
     ($db:expr, |$tx:ident, $store:ident| $body:expr) => {{
@@ -267,6 +274,23 @@ pub async fn sync(
             .await
             .map_err(|e| classify(&e))?;
         Ok(())
+    })
+}
+
+/// Only advance when Stripe definitively refused a promotion. Unknown
+/// results keep the same keys across retries and gateway restarts.
+pub async fn discount_generation(
+    db: &Database,
+    fingerprint: &str,
+    advance: bool,
+) -> Result<i64, Failure> {
+    let key = fingerprint.to_owned();
+    run!(db, |tx, store| {
+        let row = store
+            .query_one(tx, &ATTEMPT, &[&key, &i64::from(advance)])
+            .await
+            .map_err(|e| classify(&e))?;
+        Ok(row.get(0))
     })
 }
 

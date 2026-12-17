@@ -210,7 +210,11 @@ async fn discounts(
 async fn discount(State(r): State<Routes>, req: Request) -> Reply<Json<Value>> {
     admin(&r, &req)?;
     let input: Discount = parse(req).await?;
-    stripe(&r)?.discount(input).await.map(Json).map_err(refuse)
+    stripe(&r)?
+        .discount(&r.database, input)
+        .await
+        .map(Json)
+        .map_err(refuse)
 }
 async fn disable(State(r): State<Routes>, Path(id): Path<String>, req: Request) -> Reply<Response> {
     admin(&r, &req)?;
