@@ -95,13 +95,6 @@ pub async fn restore(
     if !known || !source.is_file() {
         return refuse(Failure::permanent("snapshot_not_found"));
     }
-    let scratch = match routes.data.scratch() {
-        Ok(path) => path,
-        Err(failure) => return refuse(failure),
-    };
-    if std::fs::copy(&source, &scratch).is_err() {
-        return refuse(Failure::transient("data_dir_unavailable"));
-    }
     // The `pre_restore` copy is taken inside the swap, while no request
     // runs, so no write falls between the two.
     let pre_id = match crate::catalog::random_hex() {
@@ -122,23 +115,17 @@ pub async fn restore(
         (routes.database.clone(), team.to_owned(), entry.id.clone());
     let restored = routes
         .data
-        .restore(
-            &entry.target(team),
-            scratch.clone(),
-            pre_path,
-            move |size| {
-                Box::pin(async move {
-                    let row = store::SnapshotRow {
-                        size_bytes: size,
-                        ..row
-                    };
-                    store::insert_snapshot(&database, &team_id, &database_id, &row).await
-                })
-            },
-        )
+        .restore(&entry.target(team), source, pre_path, move |size| {
+            Box::pin(async move {
+                let row = store::SnapshotRow {
+                    size_bytes: size,
+                    ..row
+                };
+                store::insert_snapshot(&database, &team_id, &database_id, &row).await
+            })
+        })
         .await;
     if let Err(refused) = restored {
-        let _ = std::fs::remove_file(&scratch);
         return refusal(refused);
     }
     respond(&routes, &caller, &name, None, StatusCode::OK).await
@@ -209,7 +196,10 @@ pub async fn import(
     if !sqlite {
         return refuse(Failure::permanent("unsupported_media_type"));
     }
-    let limit = routes.settings.max_database_bytes;
+    let limit = match routes.data.write_limit(caller.team.as_str()).await {
+        Ok(n) => n,
+        Err(e) => return refusal(e),
+    };
     let declared = request
         .headers()
         .get(header::CONTENT_LENGTH)
@@ -224,7 +214,7 @@ pub async fn import(
     };
     let team = caller.team.as_str();
     let target = entry.target(team);
-    // Before reading up to 1 GiB: the target must be empty (checked again
+    // Before reading the body: the target must be empty (checked again
     // when the file is swapped in).
     match routes.data.is_empty(&target).await {
         Ok(true) => {}

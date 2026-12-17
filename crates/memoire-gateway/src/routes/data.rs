@@ -177,7 +177,9 @@ pub(crate) fn refusal(refused: Refused) -> Response {
     match refused {
         Refused::Invalid { path, code } => invalid(vec![(path, code)]),
         Refused::Code(code) => refuse(match code {
-            "sqlite_busy" | "database_unavailable" | "internal" => Failure::transient(code),
+            "billing_unavailable" | "sqlite_busy" | "database_unavailable" | "internal" => {
+                Failure::transient(code)
+            }
             _ => Failure::permanent(code),
         }),
         Refused::Sql {

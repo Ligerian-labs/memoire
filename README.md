@@ -21,6 +21,9 @@ data plane, and a WASM guest for the database lifecycle rules.
 > today. A hosted service runs at <https://app.memoire.network>, by invitation
 > only for now. The CLI has no release binaries yet.
 
+Hosted plans and operator setup are in [Billing](docs/billing.md).
+Self-hosted gateways keep their existing limits unless billing is enabled.
+
 ## Get started
 
 From nothing to a signed-in CLI. The hosted service at

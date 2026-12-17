@@ -1,0 +1,131 @@
+.page {
+  max-width: 1220px;
+  margin: auto;
+}
+.usage,
+.plan,
+.controls {
+  padding: clamp(18px, 2.4vw, 36px);
+}
+.usage {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 20px;
+  background: radial-gradient(ellipse at 12% 0%, #c2ff4912, transparent 70%), var(--surface);
+}
+.usage h2 {
+  margin: 8px 0;
+}
+.plans {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 16px;
+}
+.plan {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.current {
+  border-color: var(--accent);
+}
+.badge {
+  color: var(--accent);
+  border: 1px solid #c2ff4940;
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: 20px;
+}
+.price {
+  color: var(--ink-3);
+}
+.price strong {
+  font-size: clamp(32px, 3vw, 46px);
+  letter-spacing: -0.05em;
+  color: var(--ink);
+}
+ul {
+  padding: 0;
+  list-style: none;
+  flex: 1;
+  margin: 0;
+}
+li {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+li::before {
+  content: '✓';
+  color: var(--accent);
+}
+p,
+li {
+  color: var(--ink-2);
+  line-height: 1.55;
+}
+p {
+  margin: 0;
+}
+.notice {
+  border-left: 2px solid var(--accent);
+  padding-left: 12px;
+}
+input[type='search'],
+input[type='datetime-local'] {
+  height: 42px;
+  padding: 0 12px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+input[type='search'] {
+  width: min(360px, 100%);
+}
+.controls {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.form-grid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  align-items: end;
+}
+.row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--rule);
+  padding: 16px 0 0;
+}
+.row > div {
+  flex: 1 1 270px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.field,
+input,
+select {
+  min-width: 0;
+  max-width: 100%;
+}
+.row strong {
+  display: block;
+  font-weight: 600;
+}
+.row small {
+  color: var(--ink-3);
+}
+.row .field {
+  flex: 0 1 170px;
+}
+a {
+  color: var(--accent);
+}

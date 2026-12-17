@@ -47,9 +47,9 @@ PostgreSQL, migrations, jobs, health and telemetry.
 ## Bounded contexts
 
 1. **Catalog** (core, WASM guest `guests/catalog`). Decides which databases
-   exist. Its aggregate is `Catalog/{team}`: one stream per team holding at
-   most 50 active and 50 expired entries, so name uniqueness and the quota are
-   one transaction.
+   exist. One stream per team enforces name uniqueness and retains at most
+   50 expired entries. Creation requires the gateway system principal after
+   checking the caller's create permission and the [account quota](billing.md).
    Commands `CreateDatabase`, `ExtendDatabase`, `DeleteDatabase` and
    `ExpireDatabase` (system only: the host supplies `now` and `last_used_at`
    in the payload because guests are deterministic, and the guest checks the
@@ -63,7 +63,7 @@ PostgreSQL, migrations, jobs, health and telemetry.
    runs the projection in the background and serves `/v1/application/…`
    under the same permissions. The memoire module opens a second
    application instance on the same store and runs the commands and
-   queries in process, as the caller the edge authenticated, so its routes
+   queries in process, with the authenticated caller except for system commands, so its routes
    keep memoire's own JSON shapes. A command whose team stream moved under
    it (`concurrency_conflict`) is decided again, up to five times; its reads
    wait for the projection to reach the command (`min_position`). The
@@ -107,7 +107,7 @@ PostgreSQL, migrations, jobs, health and telemetry.
   open database has one writer connection and a small reader pool. A
   burstable database's connections close after 5 minutes idle and reopen on
   the next request.
-- Limits: `max_page_count` for 1 GiB, a per-statement deadline through the
+- Limits: `max_page_count` for the current per-file limit, a per-statement deadline through the
   progress handler (default 5 s, max 30 s), maximum result rows and bytes, a
   request body limit and `sqlite3_limit` settings. An authorizer denies
   `ATTACH`, `DETACH`, `load_extension`, `VACUUM INTO` and file-touching
@@ -169,8 +169,8 @@ its own error member is a later upstream improvement.
 
 | Limit | Value |
 | --- | --- |
-| Database size | 1 GiB |
-| Active databases per team | 50 |
+| Database size | 1 GiB by default without billing, otherwise based on plan |
+| Active databases | 50 per team without billing, otherwise based on billing account |
 | Burstable idle TTL | default 24 hours, 1 minute to 7 days |
 | Burstable lifetime | 7 days from creation |
 | Snapshots | every 6 hours, kept 7 days |
@@ -184,7 +184,10 @@ its own error member is a later upstream improvement.
 | `data_dir` | required | Root of the SQLite files; relative to the configuration file |
 | `min_idle_ttl_seconds` | 60 | Shortest burstable idle TTL a client may ask for (1 to 604 800); lower it only to watch an expiry in tests |
 | `default_idle_ttl_seconds` | 86 400 | Idle TTL of a burstable database created without one |
-| `max_database_bytes` | 1 073 741 824 | Largest file (65 536 to 1 GiB), through `max_page_count` |
+| `max_database_bytes` | 1 GiB without billing, 8 GiB with billing | Infrastructure ceiling from 65 536 bytes, through `max_page_count` |
+| `billing` | false | Enable account plans and quota enforcement |
+| `stripe` | false | Enable Stripe sessions, webhook and promotions |
+| `billing_admins` | empty | Comma-separated user IDs for the admin dashboard |
 | `idle_close_seconds` | 300 | A burstable database's connections close after this long without a request |
 | `last_used_flush_seconds` | 60 | How often last use reaches PostgreSQL |
 | `sweep_interval_seconds` | 60 | How often the sweeper runs |

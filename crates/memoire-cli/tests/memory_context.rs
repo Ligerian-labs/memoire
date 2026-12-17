@@ -333,6 +333,7 @@ fn live_benchmark_matches_a_session_run_through_the_real_hook() {
         let paths = |range: std::ops::Range<usize>| {
             requests[range]
                 .iter()
+                .filter(|r| !r.path.ends_with("/billing/context"))
                 .map(|r| (&r.path, &r.query))
                 .collect::<Vec<_>>()
         };
@@ -442,7 +443,12 @@ fn no_origin_only_queries_global_and_read_errors_are_quiet() {
     let before = fake.requests().len();
     hook(&cli, "codex", start("one"));
     hook(&cli, "codex", prompt("one", "continue"));
-    assert_eq!(fake.requests().len(), before);
+    assert!(
+        fake.requests()[before..]
+            .iter()
+            .all(|r| r.path.ends_with("/billing/context"))
+    );
+    let before = fake.requests().len();
     fake.fail_next(500, "internal_error", "permanent", None);
     assert!(
         hook(&cli, "codex", prompt("one", "inspect widgets"))
@@ -579,4 +585,32 @@ fn bad_store_selection_never_falls_back_to_the_default_database() {
     assert_eq!(fake.requests().len(), before);
     cli.run(&["memory", "recall", "--db", "memory"], "").ok();
     assert!(fake.requests().len() > before);
+}
+
+#[test]
+fn free_and_pro_hooks_do_not_retrieve_memory() {
+    let (fake, repo, cli) = setup();
+    let exports = repo.path().join("env");
+    let cli = cli.env("CLAUDE_ENV_FILE", exports.to_str().unwrap());
+    for provider in ["codex", "claude"] {
+        let n = fake.requests().len();
+        fake.answer_once(
+            "GET",
+            "/v1/memoire/billing/context",
+            200,
+            json!({"context":false}),
+        );
+        let run = hook(&cli, provider, start("free"));
+        assert!(run.stdout.contains("MEMOIRE_SESSION"), "{}", run.stdout);
+        if provider == "claude" {
+            assert!(
+                std::fs::read_to_string(&exports)
+                    .unwrap()
+                    .contains("MEMOIRE_SESSION")
+            );
+        }
+        let requests = fake.requests();
+        assert_eq!(requests[n..].len(), 1);
+        assert_eq!(requests[n].path, "/v1/memoire/billing/context");
+    }
 }

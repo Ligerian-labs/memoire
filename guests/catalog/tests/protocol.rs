@@ -189,7 +189,7 @@ fn create_records_a_new_entry_on_the_team_stream_only() {
     let empty = Stream::default();
     let events = empty
         .decide(
-            &member(),
+            &system(),
             "CreateDatabase",
             json!({"id": id(1), "name": "scratch", "kind": "burstable", "idle_ttl_seconds": 3600}),
         )
@@ -206,7 +206,7 @@ fn create_records_a_new_entry_on_the_team_stream_only() {
     let other = format!("{TEAM}:Catalog/second");
     let payload = json!({"id": id(1), "name": "scratch", "kind": "persistent"});
     assert_eq!(
-        decide_on(&other, &[], &member(), "CreateDatabase", payload.clone()).unwrap_err(),
+        decide_on(&other, &[], &system(), "CreateDatabase", payload.clone()).unwrap_err(),
         "unauthorized"
     );
     let no_team = json!({"subject": "usr_0192bbbb", "kind": "user"});
@@ -222,7 +222,7 @@ fn names_are_unique_among_active_databases_and_ids_never_return() {
     s.created(1, "scratch", "burstable", Some(60), T0);
     let again = |s: &Stream, n| {
         s.decide(
-            &member(),
+            &system(),
             "CreateDatabase",
             json!({"id": id(n), "name": "scratch", "kind": "persistent"}),
         )
@@ -231,7 +231,7 @@ fn names_are_unique_among_active_databases_and_ids_never_return() {
     let response = call(json!({"version": 2, "body": {
         "op": "decide", "tag": "CreateDatabase", "stream": stream(),
         "payload": {"id": id(2), "name": "scratch", "kind": "persistent"},
-        "history": s.0, "metadata": metadata(&member()),
+        "history": s.0, "metadata": metadata(&system()),
     }}));
     assert_eq!(response["outcome"]["error"]["classification"], "conflict");
 
@@ -256,7 +256,7 @@ fn the_quota_counts_active_databases_only() {
     }
     let create = |s: &Stream, n: u64, name: &str| {
         s.decide(
-            &member(),
+            &system(),
             "CreateDatabase",
             json!({"id": id(n), "name": name, "kind": "burstable"}),
         )
@@ -265,7 +265,7 @@ fn the_quota_counts_active_databases_only() {
     let response = call(json!({"version": 2, "body": {
         "op": "decide", "tag": "CreateDatabase", "stream": stream(),
         "payload": {"id": id(100), "name": "one-more", "kind": "burstable"},
-        "history": s.0, "metadata": metadata(&member()),
+        "history": s.0, "metadata": metadata(&system()),
     }}));
     assert_eq!(response["outcome"]["error"]["classification"], "permanent");
     // The name check comes first: a held name is database_exists.
@@ -464,5 +464,14 @@ fn foreign_history_is_refused() {
     assert_eq!(
         code_of(s.decide(&member(), "DeleteDatabase", json!({"name": "ok"}))),
         "invalid_history"
+    );
+}
+
+#[test]
+fn direct_create_cannot_skip_account_admission() {
+    let payload = json!({"id":id(9),"name":"demo","kind":"persistent"});
+    assert_eq!(
+        code_of(Stream::default().decide(&member(), "CreateDatabase", payload)),
+        "unauthorized"
     );
 }

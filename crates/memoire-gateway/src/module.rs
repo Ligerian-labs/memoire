@@ -1,5 +1,6 @@
 //! The `memoire` Merezha module.
 use crate::{
+    billing::{self, stripe::Stripe},
     catalog::{Catalog, Wiring},
     config::Settings,
     data::DataPlane,
@@ -30,10 +31,18 @@ const INTERNAL: &[ErrorCode] = &[
 ];
 
 /// The statement lists the module runs.
-const STATEMENTS: &[&[merezha_postgres::Statement]] = &[last_used::STATEMENTS, store::STATEMENTS];
+const STATEMENTS: &[&[merezha_postgres::Statement]] = &[
+    last_used::STATEMENTS,
+    store::STATEMENTS,
+    billing::store::STATEMENTS,
+];
 
 /// The module's schema, `memoire`, in order.
-const MIGRATIONS: &[Migration] = &[last_used::MIGRATION, store::MIGRATION];
+const MIGRATIONS: &[Migration] = &[
+    last_used::MIGRATION,
+    store::MIGRATION,
+    billing::store::MIGRATION,
+];
 
 /// memoire's error codes (docs/api.md, "Errors") in Merezha's registry
 /// form, and the internal ones.
@@ -54,6 +63,7 @@ const START_TIMEOUT: Duration = Duration::from_secs(60);
 pub struct MemoireModule {
     settings: Option<Arc<Settings>>,
     wiring: Option<Wiring>,
+    stripe: OnceLock<Arc<Stripe>>,
     catalog: OnceLock<Catalog>,
     data: OnceLock<Arc<DataPlane>>,
     last_used: Arc<LastUse>,
@@ -108,10 +118,18 @@ impl Module for MemoireModule {
         vec![merezha_platform::module::RouteBodyLimit {
             method: axum::http::Method::PUT,
             path: "/databases/{name}/import",
-            limit: usize::try_from(memoire_api::limits::MAX_DATABASE_BYTES).unwrap_or(usize::MAX),
+            limit: self.settings().map_or(1 << 30, |s| {
+                usize::try_from(s.max_database_bytes).unwrap_or(usize::MAX)
+            }),
         }]
     }
 
+    fn credential_free_routes(&self) -> Vec<merezha_platform::module::CredentialFreeRoute> {
+        vec![merezha_platform::module::CredentialFreeRoute {
+            method: axum::http::Method::POST,
+            path: "/billing/webhook",
+        }]
+    }
     fn statements(&self) -> &[&'static [merezha_postgres::Statement]] {
         STATEMENTS
     }
@@ -122,6 +140,9 @@ impl Module for MemoireModule {
 
     fn start(&self, ctx: AppContext) -> BoxFuture<'_, Result<(), Failure>> {
         Box::pin(async move {
+            if self.settings()?.stripe {
+                let _ = self.stripe.set(Arc::new(Stripe::load()?));
+            }
             let teams = self.settings()?.teams_dir();
             create_private_dir(&teams)
                 .await
@@ -133,11 +154,14 @@ impl Module for MemoireModule {
             let catalog = Catalog::open(&ctx, wiring).await?;
             let _ = self.catalog.set(catalog);
             let settings = self.settings()?;
-            let data = Arc::new(DataPlane::new(
-                settings.data_dir.clone(),
-                settings.max_database_bytes,
-                Duration::from_secs(settings.idle_close_seconds),
-            ));
+            let data = Arc::new(
+                DataPlane::new(
+                    settings.data_dir.clone(),
+                    settings.max_database_bytes,
+                    Duration::from_secs(settings.idle_close_seconds),
+                )
+                .with_billing(settings.billing.then(|| ctx.database().clone())),
+            );
             let _ = self.data.set(data.clone());
             let _ = self.database.set(ctx.database().clone());
             let lifecycle = Arc::new(Lifecycle::new(
@@ -261,6 +285,7 @@ impl Module for MemoireModule {
                 last_used: self.last_used.clone(),
                 database: ctx.database().clone(),
                 policy: ctx.authorizer().clone(),
+                stripe: self.stripe.get().cloned(),
                 settings: settings.clone(),
             }),
             _ => Router::new(),

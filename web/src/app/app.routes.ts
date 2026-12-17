@@ -81,6 +81,16 @@ export const routes: Routes = [
         ],
       },
       {
+        path: 'billing',
+        title: 'Billing · memoire',
+        loadComponent: () => import('./pages/billing/billing').then((m) => m.Billing),
+      },
+      {
+        path: 'admin',
+        title: 'Admin dashboard · memoire',
+        loadComponent: () => import('./pages/billing/admin').then((m) => m.Admin),
+      },
+      {
         path: 'machines',
         canActivate: [hasTeam],
         title: 'Machines and API keys · memoire',

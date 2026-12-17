@@ -260,6 +260,13 @@ memory: a revision, a confirmation, a dispute or a resolution.
 
 ### context
 
+Automatic context retrieval requires Ultra on hosted gateways with billing enabled.
+The CLI checks the active team's access before fetching memories and skips
+retrieval on denial or failure. A structured missing-route response from a
+pre-billing gateway keeps its previous behavior. Update the CLI alongside
+the gateway. The session identity for manual memory and graph commands
+remains available on all plans.
+
 `memoire memory context --provider codex` and
 `memoire memory context --provider claude` are command hooks. Each invocation
 reads one host event from standard input. It prints a JSON

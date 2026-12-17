@@ -526,6 +526,9 @@ fn memoire(inner: &mut Inner, method: &Method, rest: &[&str], seen: &Seen) -> Re
     if let ("GET", ["whoami"]) = (method.as_str(), rest) {
         return ok(json!({"subject": key.subject, "kind": "api_key", "team_id": key.team}));
     }
+    if let ("GET", ["billing", "context"]) = (method.as_str(), rest) {
+        return ok(json!({"context":true}));
+    }
     if key.team.is_none() {
         return Err(fail(403, "tenant_required"));
     }

@@ -1,13 +1,13 @@
 //! `memoire-catalog`: decides which databases a team has.
 //!
 //! One stream per team, `{team}:Catalog/{team}`, holds every entry, so name
-//! uniqueness and the 50-database quota are one transaction. The guest
+//! uniqueness and the self-hosted quota are one transaction. The guest
 //! speaks application protocol 2 (the host supplies the principal and
 //! tenant) and imports nothing: no file, network or database handle.
 //!
 //! | Command | Emits | Refusals |
 //! | --- | --- | --- |
-//! | `CreateDatabase` `{id, name, kind, idle_ttl_seconds?}` | `DatabaseCreated` | `database_exists`, `database_limit` |
+//! | `CreateDatabase` `{id, name, kind, idle_ttl_seconds?, hosted?}`, system only | `DatabaseCreated` | `database_exists`, `database_limit` |
 //! | `ExtendDatabase` `{name, idle_ttl_seconds?}` | `DatabaseExtended` | `database_not_found`, `not_burstable`, `database_expired` |
 //! | `DeleteDatabase` `{name, id?}` | `DatabaseDeleted` | `database_not_found` |
 //! | `ExpireDatabase` `{name, id, now_unix_ms, last_used_unix_ms?}`, system only | `DatabaseExpired`, or nothing when already expired | `unauthorized`, `database_not_found`, `not_burstable`, `not_expired` |

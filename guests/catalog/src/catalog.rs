@@ -95,6 +95,9 @@ impl Entry {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateDatabase {
+    /// Hosted creates have already checked the account-wide limit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hosted: bool,
     pub id: String,
     pub name: String,
     pub kind: Kind,
@@ -474,6 +477,10 @@ impl History {
         let databases = &self.catalog.databases;
         match command {
             Command::Create(c) => {
+                // The public application command cannot attest to account admission.
+                if !principal.is_some_and(|p| p.kind == PrincipalKind::System) {
+                    return Err(Failure::permanent("unauthorized"));
+                }
                 if databases
                     .get(&c.name)
                     .is_some_and(|e| e.state == State::Active)
@@ -481,7 +488,7 @@ impl History {
                 {
                     return Err(Failure::conflict("database_exists"));
                 }
-                if self.catalog.active() >= MAX_ACTIVE {
+                if !c.hosted && self.catalog.active() >= MAX_ACTIVE {
                     return Err(Failure::permanent("database_limit"));
                 }
                 Ok(vec![Event::Created(DatabaseCreated {

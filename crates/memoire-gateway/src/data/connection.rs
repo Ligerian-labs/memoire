@@ -189,13 +189,22 @@ fn configure(connection: &Connection, write: bool, max_bytes: u64) -> rusqlite::
     }
     if write {
         let page_size: u64 = connection.query_row("PRAGMA page_size", [], |row| row.get(0))?;
-        let pages = (max_bytes / page_size.max(512)).max(1);
-        connection.pragma_update(None, "max_page_count", pages)?;
+        set_limit(connection, max_bytes, page_size)?;
         connection.pragma_update(None, "synchronous", "normal")?;
     } else {
         connection.pragma_update(None, "query_only", true)?;
     }
     Ok(())
+}
+
+pub(super) fn set_limit(
+    connection: &Connection,
+    max_bytes: u64,
+    page_size: u64,
+) -> rusqlite::Result<u64> {
+    let pages = (max_bytes / page_size.max(512)).clamp(1, 4_294_967_294);
+    connection.pragma_update(None, "max_page_count", pages)?;
+    Ok(pages)
 }
 
 /// The authorizer for client statements.

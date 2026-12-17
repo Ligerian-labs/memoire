@@ -6,6 +6,30 @@ the web debugger and agents. Version 1. The Rust types in
 disagree, fix the code. Changing the contract needs agreement from the
 gateway, CLI and web owners.
 
+## Hosted billing
+
+See [billing](billing.md) for the plan matrix, ownership, downgrade and setup rules.
+All paths here start at `/v1/memoire`. Use a signed-in user session, with the
+usual Origin and CSRF headers for cookie writes. API keys may only use the
+context check. The webhook instead requires the Stripe signature.
+
+| Method and path | Request and result |
+| --- | --- |
+| GET `/billing` | Personal account. Returns `{enabled:false}` for self-hosting or the summary in `memoire_api::billing::Summary`. `manages` says whether the active team uses this account. A null limit means no plan cap. |
+| GET `/billing/context` | Team memory or database read permission. Returns `{context:boolean}` for the team's billing owner. |
+| POST `/billing/refresh` | `{}` refreshes the current user’s bound customer from Stripe when configured and returns the same personal summary. |
+| POST `/billing/checkout` | `{"plan":"pro"}` or `{"plan":"ultra"}`. Returns a Stripe Checkout `{url}` for the current user. |
+| POST `/billing/portal` | `{}`. Returns the user's Stripe portal `{url}`. |
+| POST `/billing/webhook` | Raw Stripe event with `Stripe-Signature`. Returns 204 after reconciliation or ignoring an unrelated event. |
+| GET `/admin/accounts?q=&after=` | Admin only. Search verified accounts by email fragment or exact ID. Returns up to 25 items with ID, email, effective and paid plans, complimentary level, active count, customer and status. If `more`, pass the last ID as `after`. |
+| POST `/admin/accounts/{id}/grant` | Admin only. `{"plan":"pro"}`, `ultra` or `free` to revoke. Returns 204. |
+| GET `/admin/discounts?after=` | Admin only. Returns this app's codes on one Stripe page with redemptions, expiry, amount, duration, eligible plans and active state. Follow `next` as `after` until null. |
+| POST `/admin/discounts` | Admin only. Example `{"code":"WELCOME","percent":20,"duration":"once","plan":"pro","max_redemptions":100}`. Supply one of `percent` (1–100) or `cents` (positive EUR cents). Optional `expires_at` is Unix seconds, `max_redemptions` is positive, omitted plan covers both. Duration is `once` or `forever`. Returns `{code,id}`. |
+| POST `/admin/discounts/{id}/disable` | Admin only. `{}` disables a Mémoire promotion for future redemptions. Returns 204. |
+
+Billing errors include `400 invalid_webhook`, `403 unauthorized`,
+`409 subscription_exists`, `422 discount_rejected` and `503 billing_unavailable`.
+
 ## Conventions
 
 - memoire routes mount under `/v1/memoire/`. The gateway also serves
@@ -14,7 +38,7 @@ gateway, CLI and web owners.
   otherwise `415 unsupported_media_type`), except export and import, which
   carry a raw SQLite file (`application/vnd.sqlite3`).
 - Request bodies are capped at 1 MiB (`413 body_limit`), except import
-  (1 GiB).
+  (the effective database size limit).
 - Timestamps are RFC 3339 UTC strings (`2026-11-19T10:00:00Z`). Durations are
   whole seconds in fields named `*_seconds`.
 - Ids are opaque prefixed strings: databases `db_…`, snapshots `snap_…`,
@@ -149,8 +173,8 @@ memoire's codes:
 | `memory_graph_conflict` | 409 | A part of a graph import whose import another `reset` replaced, or that already finished with `done` |
 | `memory_graph_owned` | 409 | A `reset` of a graph name that the store holds under another scope, without `replace` |
 | `database_expired` | 410 | Query, schema, rows, export, import, extend, snapshots or a memory route on an expired database |
-| `database_too_large` | 413 | A write or import would pass the 1 GiB file limit |
-| `database_limit` | 422 | Create when the team already has 50 active databases |
+| `database_too_large` | 413 | A write, import or restore exceeds the effective per-file limit |
+| `database_limit` | 422 | Create at the active database limit, or write while above it |
 | `read_only` | 422 | A statement in `read` mode tried to write |
 | `sql_error` | 422 | SQLite refused a statement (syntax, constraint, missing table…); `details` names it, the `Memoire-Sql-Message` header carries SQLite's message |
 | `statement_timeout` | 422 | A statement ran past its deadline and was interrupted |
@@ -241,7 +265,7 @@ A burstable database expires at `expires_at`; the sweeper runs every minute,
 so it can still answer for up to a minute past that. Expiry removes the file
 and leaves the entry listed with `state: "expired"` until it is deleted, a
 new database takes its name, or it is among more than 50 expired entries of
-the team, when the oldest expired entries are dropped. The 50-database quota
+the team, when the oldest expired entries are dropped. The database quota
 counts active databases only. A database created again under a used name is
 a new database with a new id.
 
@@ -462,7 +486,7 @@ the state at one instant.
 ### `PUT {name}/import`
 
 `memoire.databases.write`. The body is a SQLite database file
-(`Content-Type: application/vnd.sqlite3`), at most 1 GiB. The target must
+(`Content-Type: application/vnd.sqlite3`), up to the current file limit. The target must
 be active and empty (no user table, view, index or trigger). The gateway
 checks the file with `PRAGMA integrity_check`, then replaces the empty
 database with it in one step. Answers `200` with the database. Errors:

@@ -8,7 +8,8 @@
 //!                                   # may ask for (1 to 604800)
 //! default_idle_ttl_seconds = 86400  # a burstable database's TTL when the
 //!                                   # client names none (min to 604800)
-//! max_database_bytes = 1073741824   # file size limit (65536 to 1 GiB)
+//! max_database_bytes = 1073741824   # optional infrastructure ceiling, minimum 65536
+//! billing = false                  # see docs/billing.md for hosted plans and Stripe
 //! idle_close_seconds = 300          # a burstable database's connections
 //!                                   # close after this long idle (1 to 86400)
 //! last_used_flush_seconds = 60      # last use reaches PostgreSQL this
@@ -30,6 +31,9 @@ use std::path::PathBuf;
 
 const KNOWN: &[&str] = &[
     "data_dir",
+    "billing",
+    "billing_admins",
+    "stripe",
     "min_idle_ttl_seconds",
     "default_idle_ttl_seconds",
     "max_database_bytes",
@@ -45,6 +49,9 @@ const KNOWN: &[&str] = &[
 pub struct Settings {
     /// Root of the SQLite files: `<data_dir>/teams/<team>/<db>.sqlite`.
     pub data_dir: PathBuf,
+    pub billing: bool,
+    pub stripe: bool,
+    pub billing_admins: Vec<String>,
     /// The shortest idle TTL a create or extend may ask for.
     pub min_idle_ttl_seconds: u64,
     /// The idle TTL of a burstable database created without one.
@@ -86,6 +93,38 @@ impl Settings {
                 }
             },
         };
+        let mut flag = |key| match section.table.get(key) {
+            None => false,
+            Some(v) => v.as_bool().unwrap_or_else(|| {
+                issues.push(issue(section, key, "expected_boolean"));
+                false
+            }),
+        };
+        let billing = flag("billing");
+        let stripe = flag("stripe");
+        let billing_admins = match section.table.get("billing_admins") {
+            None => vec![],
+            Some(v) => match v.as_str() {
+                Some("") => vec![],
+                Some(s)
+                    if s.split(',').all(|id| {
+                        id.strip_prefix("usr_").is_some_and(|hex| {
+                            hex.len() == 32
+                                && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                        })
+                    }) =>
+                {
+                    s.split(',').map(str::to_owned).collect()
+                }
+                _ => {
+                    issues.push(issue(section, "billing_admins", "invalid"));
+                    vec![]
+                }
+            },
+        };
+        if !billing && (stripe || !billing_admins.is_empty()) {
+            issues.push(issue(section, "billing", "required"));
+        }
         let mut number = |key, default, range| integer(section, key, default, range, &mut issues);
         let min_idle_ttl_seconds = number(
             "min_idle_ttl_seconds",
@@ -99,8 +138,9 @@ impl Settings {
         );
         let max_database_bytes = number(
             "max_database_bytes",
-            MAX_DATABASE_BYTES,
-            65_536..=MAX_DATABASE_BYTES,
+            // Keep a finite file and import ceiling even for unmetered plans.
+            if billing { 8 << 30 } else { MAX_DATABASE_BYTES },
+            65_536..=i64::MAX as u64,
         );
         let idle_close_seconds = number("idle_close_seconds", 300, 1..=86_400);
         let last_used_flush_seconds = number("last_used_flush_seconds", 60, 1..=3_600);
@@ -118,6 +158,9 @@ impl Settings {
         match data_dir {
             Some(data_dir) if issues.is_empty() => Ok(Self {
                 data_dir,
+                billing,
+                stripe,
+                billing_admins,
                 min_idle_ttl_seconds,
                 default_idle_ttl_seconds,
                 max_database_bytes,

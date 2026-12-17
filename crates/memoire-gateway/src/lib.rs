@@ -4,6 +4,7 @@
 //! `/v1/memoire` (`memoire_api::PREFIX`) behind identity's authenticator,
 //! registers its error codes and asks it for readiness. The binary starts
 //! the host with Merezha's blocks (identity included) and this module.
+mod billing;
 pub mod catalog;
 pub mod config;
 pub mod data;

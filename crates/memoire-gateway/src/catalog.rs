@@ -168,10 +168,8 @@ impl Catalog {
     }
 }
 
-/// The gateway itself acting in one team: the sweeper, the snapshots and
-/// the reconciler. A `system` principal (`sys_memoire`) on the team, which
-/// may read the catalog and run the routes that need only a principal
-/// (`ExpireDatabase`, whose guest accepts system principals only).
+/// The gateway acting in a team. Only this principal may create after
+/// gateway admission, or expire a database from the sweeper.
 pub struct System(merezha_domain::Principal);
 
 impl System {
@@ -199,7 +197,10 @@ impl Caller for System {
     /// route that checks no permission and a guest that wants a system
     /// principal.
     fn check(&self, permission: &Identity, _: &merezha_application::Scope) -> Result<(), Failure> {
-        if permission.as_str() == crate::routes::permission::READ {
+        if matches!(
+            permission.as_str(),
+            crate::routes::permission::READ | crate::routes::permission::CREATE
+        ) {
             Ok(())
         } else {
             Err(Failure::permanent("unauthorized"))
