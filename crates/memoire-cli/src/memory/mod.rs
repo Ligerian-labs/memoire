@@ -60,7 +60,29 @@ pub struct Context<'a> {
     pub labels: Labels,
 }
 
-fn connect(env: &Env, db: String) -> Result<Store> {
+// Resolve inherited settings only after we know the verb. The hook supplies
+// its own identity and a bad store setting must disable reads, never redirect
+// them or print the inherited value in a host error.
+fn setting(
+    flag: Option<String>,
+    name: &'static str,
+    parse: fn(&str) -> std::result::Result<String, String>,
+    default: &str,
+) -> Result<String> {
+    if let Some(value) = flag {
+        return Ok(value);
+    }
+    let Some(value) = std::env::var_os(name) else {
+        return Ok(default.to_owned());
+    };
+    value
+        .to_str()
+        .and_then(|v| parse(v).ok())
+        .ok_or_else(|| Error::local("invalid_usage", exit::USAGE, format!("invalid {name}")))
+}
+
+fn connect(env: &Env, db: Option<String>) -> Result<Store> {
+    let db = setting(db, "MEMOIRE_MEMORY_DB", crate::cli::database_name, "memory")?;
     let (server, key) = env.login()?;
     Ok(Store::new(
         Gateway {
@@ -84,14 +106,15 @@ pub fn run(out: &Out, env: &Env, args: MemoryArgs) -> Result<()> {
         context::hook(out, provider, || connect(env, args.db));
         return Ok(());
     }
+    let labels = Labels {
+        agent: setting(args.agent, "MEMOIRE_AGENT", model::parse_agent, "")?,
+        session: setting(args.session, "MEMOIRE_SESSION", model::parse_session, "")?,
+    };
     let ctx = Context {
         out,
         env,
         store: connect(env, args.db)?,
-        labels: Labels {
-            agent: args.agent.unwrap_or_default(),
-            session: args.session.unwrap_or_default(),
-        },
+        labels,
     };
     let (store, labels) = (&ctx.store, &ctx.labels);
     match args.command {

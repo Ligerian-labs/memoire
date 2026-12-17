@@ -528,3 +528,55 @@ fn a_stalled_gateway_cannot_use_the_normal_cli_timeout() {
     listener.set_nonblocking(true).unwrap();
     assert!(listener.accept().is_ok());
 }
+
+#[test]
+fn inherited_writer_settings_cannot_block_a_hook_or_change_its_identity() {
+    let (fake, _repo, cli) = setup();
+    cli.run(
+        &[
+            "memory",
+            "remember",
+            "--kind",
+            "handoff",
+            "--title",
+            "Real handoff",
+        ],
+        "",
+    )
+    .ok();
+    let cli = cli
+        .env("MEMOIRE_AGENT", &"a".repeat(90))
+        .env("MEMOIRE_SESSION", &"b".repeat(180));
+    let text = context(hook(&cli, "codex", start("benchmark-v1")), "SessionStart");
+    assert!(text.contains("Real handoff"));
+    assert!(text.contains("MEMOIRE_SESSION=codex-945a3e6776a685ec"));
+    // Other verbs still validate the same settings.
+    assert_eq!(cli.run(&["memory", "recall"], "").code, 2);
+    let count = fake.requests().len();
+    let cli = cli.env("MEMOIRE_MEMORY_DB", "invalid_db");
+    let text = context(hook(&cli, "codex", start("other")), "SessionStart");
+    assert!(text.contains("MEMOIRE_SESSION="));
+    assert!(!text.contains("invalid_db"));
+    assert_eq!(fake.requests().len(), count);
+    assert!(
+        hook(&cli.env("MEMOIRE_HOOK_DISABLE", "1"), "codex", start("one"))
+            .stdout
+            .is_empty()
+    );
+}
+
+#[test]
+fn bad_store_selection_never_falls_back_to_the_default_database() {
+    let (fake, _repo, cli) = setup();
+    let before = fake.requests().len();
+    let cli = cli.env("MEMOIRE_MEMORY_DB", "invalid_db");
+    assert_eq!(cli.run(&["memory", "recall"], "").code, 2);
+    assert!(
+        hook(&cli, "claude", start("test"))
+            .stdout
+            .contains("MEMOIRE_SESSION=")
+    );
+    assert_eq!(fake.requests().len(), before);
+    cli.run(&["memory", "recall", "--db", "memory"], "").ok();
+    assert!(fake.requests().len() > before);
+}

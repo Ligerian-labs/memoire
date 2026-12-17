@@ -275,6 +275,11 @@ these events to avoid duplicate injections. Use the installed executable's
 absolute path if the host cannot find it. Review and trust the commands
 in the host when requested. A memory read key is sufficient.
 
+The hook derives its own identity and ignores inherited `MEMOIRE_AGENT`
+and `MEMOIRE_SESSION` values. If `MEMOIRE_MEMORY_DB` is invalid, the hook
+skips all reads and can still supply the session identity. It never falls
+back to another database.
+
 ```sh
 printf '%s\n' '{"hook_event_name":"SessionStart","session_id":"demo"}' | memoire memory context --provider codex
 printf '%s\n' '{"hook_event_name":"UserPromptSubmit","session_id":"demo","prompt":"resume task-rollout"}' | memoire memory context --provider codex

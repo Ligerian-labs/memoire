@@ -200,15 +200,15 @@ pub enum KeysCommand {
 
 #[derive(Debug, Args)]
 pub struct MemoryArgs {
-    /// The database holding the memory store.
-    #[arg(long, global = true, value_name = "NAME", env = "MEMOIRE_MEMORY_DB", default_value = "memory", value_parser = database_name)]
-    pub db: String,
-    /// Who is writing, such as the agent's model; recorded with each write.
-    #[arg(long, global = true, value_name = "NAME", env = "MEMOIRE_AGENT", value_parser = model::parse_agent)]
+    /// The memory database. Defaults to MEMOIRE_MEMORY_DB, then memory.
+    #[arg(long, global = true, value_name = "NAME", value_parser = database_name)]
+    pub db: Option<String>,
+    /// Who is writing, such as the model. Defaults to MEMOIRE_AGENT.
+    #[arg(long, global = true, value_name = "NAME", value_parser = model::parse_agent)]
     pub agent: Option<String>,
     /// The agent's session or run; a confirmation counts only from another
-    /// principal or session than the text's author.
-    #[arg(long, global = true, value_name = "ID", env = "MEMOIRE_SESSION", value_parser = model::parse_session)]
+    /// principal or session than the text's author. Defaults to MEMOIRE_SESSION.
+    #[arg(long, global = true, value_name = "ID", value_parser = model::parse_session)]
     pub session: Option<String>,
     #[command(subcommand)]
     pub command: MemoryCommand,
@@ -804,7 +804,7 @@ fn status() -> impl clap::builder::TypedValueParser<Value = model::Status> {
     })
 }
 
-fn database_name(text: &str) -> Result<String, String> {
+pub(crate) fn database_name(text: &str) -> Result<String, String> {
     if memoire_api::valid_name(text) {
         Ok(text.to_owned())
     } else {
@@ -912,7 +912,7 @@ mod tests {
     #[test]
     fn memory_options_default_and_go_anywhere() {
         let args = memory(&["recall"]).unwrap();
-        assert_eq!(args.db, "memory");
+        assert_eq!(args.db, None); // The store resolves the environment and default.
         assert_eq!((args.agent, args.session), (None, None));
         let MemoryCommand::Recall(recall) = args.command else {
             panic!("recall");
@@ -930,7 +930,7 @@ mod tests {
             "s1",
         ])
         .unwrap();
-        assert_eq!(args.db, "notes");
+        assert_eq!(args.db.as_deref(), Some("notes"));
         assert_eq!(args.agent.as_deref(), Some("a1"));
         assert_eq!(args.session.as_deref(), Some("s1"));
         assert!(memory(&["--db", "Bad_Name", "recall"]).is_err());
