@@ -1841,6 +1841,66 @@ fn notes(run: &Run) -> Vec<Value> {
 }
 
 #[test]
+fn annotate_keeps_invalid_input_out_of_errors() {
+    let (_fake, _dir, cli) = world();
+    let id = remember(&cli, "A synthetic memory to annotate", &[]);
+    for json in [false, true] {
+        let mut args = vec![
+            "memory", "graph", "annotate", &id, "--rev", "1", "--file", "-",
+        ];
+        if json {
+            args.push("--json");
+        }
+        let run = cli.run(&args, r#"{"entities":"private-annotation"}"#);
+        assert_eq!(run.code, 2);
+        if json {
+            assert_eq!(run.error()["error"]["code"], "invalid_argument");
+        }
+        assert!(run.stderr.contains("line 1, column"));
+        assert!(!run.stderr.contains("private-annotation"));
+    }
+}
+
+#[test]
+fn extract_keeps_model_output_out_of_errors() {
+    let (_fake, _dir, a) = world();
+    remember(&a, "A synthetic memory for the model", &[]);
+    for (script, code) in [
+        (
+            "echo private-diagnostic >&2; exit 3",
+            "extract_command_failed",
+        ),
+        (
+            r#"echo '{"entities":"private-diagnostic"}'"#,
+            "extract_invalid_answer",
+        ),
+    ] {
+        let run = a.run(
+            &["memory", "graph", "extract", "--exec", script, "--json"],
+            "",
+        );
+        assert_eq!(run.code, 1);
+        assert_eq!(errors(&run)[0]["code"], code);
+        assert!(!run.stderr.contains("private-diagnostic"));
+    }
+}
+
+#[test]
+fn extract_keeps_the_key_in_the_cli() {
+    let (_fake, _dir, a) = world();
+    let a = a
+        .env("MEMOIRE_API_KEY", MEMBER_KEY)
+        .env("MEMOIRE_DATABASE_URL", "synthetic")
+        .env("MODEL_NAME", "test");
+    remember(&a, "A synthetic memory for the model", &[]);
+    let script = r#"test -z "$MEMOIRE_API_KEY" && test -z "$MEMOIRE_DATABASE_URL" && test "$MODEL_NAME" = test && echo '{}'"#;
+    assert_eq!(
+        ok(&a, &["memory", "graph", "extract", "--exec", script]),
+        json!({"annotated": 1, "failed": 0})
+    );
+}
+
+#[test]
 fn extract_runs_a_command_on_each_pending_memory() {
     let (fake, dir, a) = world();
     let first = remember(
@@ -1871,7 +1931,8 @@ fn extract_runs_a_command_on_each_pending_memory() {
     assert_eq!(said.len(), 2, "{}", run.stderr);
     assert!(
         said[0].starts_with(&format!("memoire: {first}: the command failed"))
-            && said[0].ends_with("no model here"),
+            && said[0].contains("exit status: 3")
+            && !said[0].contains("no model here"),
         "{}",
         run.stderr
     );

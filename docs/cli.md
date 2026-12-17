@@ -18,6 +18,24 @@ install to a signed-in CLI on the hosted service, whose URL is
 
 ## Signing in
 
+Use an HTTPS gateway. The CLI rejects remote HTTP with `invalid_server`
+(exit 2), including URLs from the environment or an earlier login.
+For local development, HTTP connects directly to `localhost`, IPv4 loopback
+or `[::1]`, bypassing proxies and resolving `localhost` to loopback only.
+
+**Upgrading from remote HTTP**
+
+- If you use a saved key, run `memoire login --server` with the HTTPS URL
+  and supply the key again. Before running `whoami`, unset `MEMOIRE_SERVER`
+  or copy the exact `server` value printed by `login` into it. The CLI can
+  normalize the URL, for example by dropping `:443`. Changing only the
+  variable leaves the saved key tied to the old URL and can produce
+  `not_logged_in`.
+- If you supply both variables, update `MEMOIRE_SERVER` to the HTTPS
+  address and keep supplying `MEMOIRE_API_KEY`. You can skip `login`.
+
+To save a login and check it, run the following commands.
+
 ```sh
 memoire login --server https://memoire.example     # prompts for the API key
 memoire whoami
@@ -83,7 +101,7 @@ as well.
 | `memory graph rebuild` | Compute again the edges that every memory's own fields give |
 | `memory graph pending [--scope SCOPE]... [--limit 10]` | List the memories no model has read at their current text |
 | `memory graph annotate ID --rev N [--entity NAME]... [--link RELATION=MEM_ID[@SCORE]]... [--file FILE]` | Record what a model read in a memory, in place of any earlier reading |
-| `memory graph extract --exec CMD [--limit 10] [--scope SCOPE]... [--timeout 120]` | Run a command on each pending memory and record the JSON it prints |
+| `memory graph extract [--exec CMD] [--limit 10] [--scope SCOPE]... [--timeout 120]` | Run a command on each pending memory and record the JSON it prints |
 | `skill install --claude \| --codex \| --dir PATH [--force]` | Install the memoire skill for coding agents |
 
 Durations are a whole number and a unit: `90s`, `30m`, `24h`, `7d`.
@@ -117,6 +135,10 @@ memoire shell scratch --write < migrate.sql
 ```
 
 ### Machine keys
+
+Each grant applies to the whole team. Even `--memory --read-only` allows
+reading and exporting every memory store in that team. Use separate teams
+and keys when readers must be kept apart.
 
 `keys create` signs in as a member, because creating a machine needs a
 recent sign-in, which an API key is not. It reads the email and password
@@ -184,14 +206,27 @@ memoire memory link mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8 mem_01JD0RB2C3D4E5F6G7H8J9K0M
 memoire memory graph import graphify-out/graph.json
 ```
 
-`memory graph extract` runs `CMD` through `sh -c`, once per pending memory,
-with a prompt on standard input, and stores the JSON object the command
-prints. `MEMOIRE_EXTRACT_CMD` gives the command when `--exec` is absent.
-memoire calls no model and holds no model key. A command that has not
-answered after `--timeout` seconds, 120 by default, is ended with its
-whole process group. A memory
-that fails is reported and the run goes on; the command then exits 1 with
-`extract_failed`.
+[`memory graph extract`](memory.md#graph-extract) runs a trusted command
+through `sh -c` once per pending memory. It sends a prompt on standard
+input and stores the JSON annotation the command prints. The command runs
+as your user and can read local files. Disable model tools and use a model
+approved for the selected memories and candidate titles from every scope
+in the store. By default all scopes are selected. `--scope` limits the
+pending memories, but candidate titles can still come from other scopes.
+
+With the trusted helper configured in `MEMOIRE_EXTRACT_CMD`, this example
+selects pending memories in the global scope.
+
+```sh
+memoire memory graph extract --scope global --limit 20
+```
+
+`--exec CMD` overrides the configured command. After `--timeout` seconds
+(120 by default) the CLI stops the command. On Unix it also tries to stop
+the process group. A process may outlive the command. A helper failure
+leaves the memory pending. The CLI continues and reports `extract_failed`
+(exit 1) at the end. Authentication, permission or availability errors
+from the store stop the run immediately.
 
 `memory graph import` sends a graph in parts under one generation. When
 another import of the same name starts meanwhile, it exits 6 with
@@ -200,10 +235,6 @@ graph of that name for another scope, it exits 6 with `memory_graph_owned`:
 pass `--as NAME`, or `--replace` to take the name over. `--replace` also
 deletes the links that memories declared to the nodes of the graph it
 replaces.
-
-```sh
-memoire memory graph extract --exec "claude -p --model haiku" --limit 20
-```
 
 `skill install` writes the skill that teaches an agent these commands. It
 needs no login.

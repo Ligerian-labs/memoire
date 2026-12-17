@@ -69,11 +69,15 @@ snapshotted every 6 hours, with snapshots kept 7 days. A burstable store
 expires after its idle TTL (24 hours by default, `--ttl` to change it) and at
 most 7 days after creation, and has no backups.
 
-The CLI does not prescribe a layout. Some that work:
+**Use separate teams and keys for clients who must not share data.**
+Permissions apply across a team. A key with memory read access can read
+and export memories in every store in that team. Scopes filter searches
+and database names select stores. Neither limits the key's access.
+
+Within one team, choose a layout for the data everyone may share:
 
 - One company store, `memory`, with scopes for each project and client.
-- One store per client (`--db acme-memory`), so a key's access to a database
-  decides who reads that client's memory.
+- One store per project (`--db widgets-memory`) for separate snapshots.
 - One burstable store per run (`--db run-42 init --burstable`) for a
   multi-agent workload, beside a persistent store for what should outlive it.
 
@@ -897,7 +901,7 @@ first, every scope unless `--scope` (see
 The object holds what a model reads of a memory, its kind, title and body.
 `scope` only says where the memory lives, and tags are not part of it.
 `rev` is the revision to pass to `graph annotate`. `candidates` are up to 6
-other memories that match the words of the title best, for the model to
+other memories from any scope that match the title best, for the model to
 relate this one to.
 
 ### graph annotate
@@ -939,7 +943,7 @@ the body and a link under another relation (see
 ### graph extract
 
 ```sh
-memoire memory graph extract --exec CMD [--limit N] [--scope SCOPE]... \
+memoire memory graph extract [--exec CMD] [--limit N] [--scope SCOPE]... \
   [--timeout SECONDS]
 ```
 
@@ -950,6 +954,14 @@ input: the instructions, then the memory's id, kind, title and body, then
 its candidates. The memory's text never goes in an argument,
 where other processes could read it. `MEMOIRE_EXTRACT_CMD` gives the
 command when `--exec` is absent.
+
+Choose a trusted command and a model approved to read the selected memories
+and candidate titles from across the store. Even with `--scope`, the prompt
+can include candidate IDs and titles from other scopes.
+The command runs as your user. The CLI removes `MEMOIRE_API_KEY` and
+`MEMOIRE_DATABASE_URL` from its environment, but the command can still
+read local files (including saved credentials) and other environment
+variables. Use a model without tools and treat memory text as untrusted.
 
 The prompt asks for one JSON object, the one `graph annotate --file` takes,
 with at most 8 entities and links to the candidates only, under one of
@@ -970,7 +982,8 @@ revision the pending list gave.
 A memory that fails is reported on standard error, with `--json` as one
 error object per line that carries its `memory_id`, and the run goes on to
 the next. The code is `extract_command_failed` when the command exits with
-a failure (the message ends with the last line it wrote on standard error),
+a failure (the message includes the exit status and omits the command's
+standard error, which may contain private data),
 `extract_command_timeout` when it has not answered after `--timeout`
 seconds (1 to 3600, default 120) and the CLI ended it,
 `extract_invalid_answer` when its
@@ -994,14 +1007,13 @@ memory would meet too stops the run at once: authentication (exit 3),
 permission (exit 4) or an unavailable store (exit 8). When nothing is
 pending the command is not run.
 
-The CLI ends the command's whole process group, and not only the shell,
-on every way out of a run of the command: when it has answered, when it
-failed and at the timeout. So nothing the command started outlives it.
+For diagnostics, run the helper separately with synthetic input. Its own
+standard error may include private data. Keep it out of shared logs.
 
-Any command line that reads a prompt and prints the answer works, such as
-`claude -p --model haiku` or `codex exec`. memoire calls no model itself
-and holds no model key: the command runs on the machine that runs the CLI,
-with that machine's own access to the model.
+On Unix the CLI tries to end the command's process group on success,
+failure and timeout. A process that leaves the group can outlive it.
+The command supplies its own model access and must read a prompt from
+standard input and print the answer on standard output.
 
 ### Text output of the graph verbs
 
@@ -2026,10 +2038,11 @@ too large) is refused the same way on both paths, before any request.
 `memoire.memory.read` and `memoire.memory.write` (`--read-only` too: only
 `memoire.memory.read`). Such a key runs every verb through the memory API,
 the graph's included: its routes are memory routes, under the same two
-permissions.
-It cannot run `query` or the shell, read the schema or the rows, export,
-import, list or restore snapshots, or create, list or delete databases, so
-it cannot use the SQL path either (`MEMOIRE_MEMORY_SQL=1` exits 4). `init`
+permissions. These grants cover every store in the team, including
+memory and graph exports. The key cannot run `query` or the shell, read
+the schema or rows, export or import a database file, list or restore
+snapshots, or create, list or delete databases. It cannot use the SQL path
+(`MEMOIRE_MEMORY_SQL=1` exits 4). `init`
 creates the store in a database that exists, through the memory API, and
 prints `"database": null` because the key may not read the catalog; kind
 flags are ignored then. It cannot create the database: on a missing one it

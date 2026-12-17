@@ -7,13 +7,14 @@ use memoire_api::{
 };
 use reqwest::{
     Method, StatusCode, Url,
-    blocking::{Body, RequestBuilder, Response},
+    blocking::{Body, ClientBuilder, RequestBuilder, Response},
     header::{self, HeaderValue},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
     io::{Read as _, Write},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     path::Path,
     time::Duration,
 };
@@ -33,28 +34,33 @@ pub struct Client {
     headers: Vec<(&'static str, HeaderValue)>,
 }
 
-/// Parses and checks a gateway URL: `http` or `https`, no query or fragment.
+/// Gateway URLs require HTTPS except for local development on loopback.
 /// A path is kept as a prefix, for a gateway served below one.
 pub fn parse_server(server: &str) -> Result<Url> {
     let invalid = |why: &str| {
         Error::local(
             "invalid_server",
             exit::USAGE,
-            format!("--server must be an http(s) URL such as https://memoire.example: {why}"),
+            format!("invalid gateway URL (example https://memoire.example): {why}"),
         )
     };
     let url = Url::parse(server.trim()).map_err(|e| invalid(&e.to_string()))?;
     if !matches!(url.scheme(), "http" | "https") {
         return Err(invalid("the scheme is not http or https"));
     }
-    if url.host().is_none() || url.cannot_be_a_base() {
-        return Err(invalid("no host"));
-    }
+    let host = url.host_str().ok_or_else(|| invalid("no host"))?;
     if url.query().is_some() || url.fragment().is_some() {
         return Err(invalid("a query or fragment is not allowed"));
     }
     if !url.username().is_empty() || url.password().is_some() {
         return Err(invalid("credentials do not belong in the URL"));
+    }
+    // Check the host as parsed by the HTTP client, without a DNS lookup.
+    if url.scheme() == "http"
+        && !matches!(host, "localhost" | "[::1]")
+        && !host.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())
+    {
+        return Err(invalid("use HTTPS outside loopback"));
     }
     Ok(url)
 }
@@ -62,6 +68,14 @@ pub fn parse_server(server: &str) -> Result<Url> {
 impl Client {
     /// A client for `server`, authenticating with `bearer` when given.
     pub fn new(server: &str, bearer: Option<&Secret>) -> Result<Self> {
+        Self::with_builder(server, bearer, reqwest::blocking::Client::builder())
+    }
+
+    fn with_builder(
+        server: &str,
+        bearer: Option<&Secret>,
+        mut builder: ClientBuilder,
+    ) -> Result<Self> {
         let base = parse_server(server)?;
         let bearer = bearer
             .map(|key| {
@@ -77,7 +91,17 @@ impl Client {
                 Ok::<_, Error>(value)
             })
             .transpose()?;
-        let http = reqwest::blocking::Client::builder()
+        if base.scheme() == "http" {
+            // Keep the exception local even with a system proxy or custom DNS.
+            builder = builder.no_proxy().resolve_to_addrs(
+                "localhost",
+                &[
+                    SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+                    SocketAddr::from((Ipv6Addr::LOCALHOST, 0)),
+                ],
+            );
+        }
+        let http = builder
             .user_agent(concat!("memoire-cli/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(10))
             .timeout(REQUEST_TIMEOUT)
@@ -157,7 +181,11 @@ impl Client {
             Error::local(
                 "invalid_response",
                 exit::FAILURE,
-                format!("the gateway's answer does not follow the API: {e}"),
+                format!(
+                    "the gateway's answer does not follow the API at line {}, column {}",
+                    e.line(),
+                    e.column()
+                ),
             )
         })
     }
@@ -260,7 +288,7 @@ impl Client {
                     return Err(Error::local(
                         "transport_failed",
                         exit::UNAVAILABLE,
-                        format!("the export stopped: {e}"),
+                        format!("the export stopped: {}", e.kind()),
                     ));
                 }
             };
@@ -642,6 +670,8 @@ pub struct CreatedApiKey {
 }
 
 fn transport(error: reqwest::Error) -> Error {
+    // The URL may include a memory query or a private path.
+    let error = error.without_url();
     if error.is_timeout() {
         Error::local(
             "timeout",
@@ -734,6 +764,60 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn plain_http_is_only_for_loopback() {
+        for server in [
+            "http://localhost:28950",
+            "http://LOCALHOST/prefix",
+            "http://127.0.0.2",
+            "http://127.1",
+            "http://[0:0:0:0:0:0:0:1]",
+            "http://[::1]:28950/",
+        ] {
+            assert!(parse_server(server).is_ok(), "{server}");
+        }
+        for server in [
+            "http://memoire.example",
+            "http://localhost.example",
+            "http://localhost.",
+            "http://sub.localhost",
+            "http://127.0.0.1.example",
+            "http://[::ffff:127.0.0.1]",
+            "http://10.0.0.1",
+            "http://0.0.0.0",
+            "http://[::]",
+            "http://[2001:db8::1]",
+        ] {
+            assert_eq!(
+                parse_server(server).unwrap_err().code(),
+                "invalid_server",
+                "{server}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn local_http_overrides_a_resolver_with_no_localhost_addresses() {
+        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let server = format!("http://localhost:{}", listener.local_addr().unwrap().port());
+        let app = axum::Router::new().fallback(|| async { "local" });
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        tokio::task::spawn_blocking(move || {
+            // No host lookup can make this pass if the loopback pin is removed.
+            let builder = reqwest::blocking::Client::builder().resolve_to_addrs("localhost", &[]);
+            let client = Client::with_builder(&server, None, builder).unwrap();
+            let request = client
+                .request(Method::GET, &[])
+                .timeout(Duration::from_secs(5));
+            assert_eq!(client.send(request).unwrap().text().unwrap(), "local");
+        })
+        .await
+        .unwrap();
+        task.abort();
     }
 
     #[test]

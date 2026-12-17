@@ -96,6 +96,66 @@ fn the_key_also_comes_from_a_file_or_the_environment() {
 }
 
 #[test]
+fn reject_remote_http_before_reading_credentials() {
+    let server = "http://memoire.example";
+    let cli = Memoire::new().env("MEMOIRE_SERVER", server);
+    for (args, source) in [
+        (&["login", "--server", server, "--json"][..], "--server"),
+        (
+            &["keys", "create", "--team", TEAM, "--name", "ci", "--json"],
+            "MEMOIRE_SERVER",
+        ),
+    ] {
+        let run = cli.run(args, "");
+        assert_eq!(run.code, 2);
+        assert_eq!(run.error()["error"]["code"], "invalid_server");
+        assert!(run.stderr.contains(source));
+        assert!(!run.stderr.contains(server));
+        assert!(!cli.credentials().exists());
+    }
+}
+
+#[test]
+fn reject_remote_http_on_saved_and_environment_logins() {
+    // An invalid header also prevents any network I/O if URL validation regresses.
+    let server = "http://memoire.example";
+    let key = "invalid\nheader";
+    let saved = Memoire::new();
+    memoire_cli::config::Env {
+        config_dir: Some(saved.credentials().parent().unwrap().into()),
+        ..Default::default()
+    }
+    .store(&memoire_cli::config::Credentials {
+        server: server.into(),
+        api_key: memoire_cli::config::Secret::new(key),
+    })
+    .unwrap();
+    let env = Memoire::new()
+        .env("MEMOIRE_SERVER", server)
+        .env("MEMOIRE_API_KEY", key);
+    let check = |cli: &Memoire, hint: &str| {
+        let run = cli.run(&["whoami", "--json"], "");
+        assert_eq!(run.code, 2);
+        assert_eq!(run.error()["error"]["code"], "invalid_server");
+        assert!(run.stderr.contains(hint));
+        assert!(!run.stderr.contains(server));
+    };
+    check(&saved, "memoire login --server");
+    check(&env, "MEMOIRE_SERVER");
+    check(&saved.env("MEMOIRE_SERVER", server), "MEMOIRE_SERVER");
+}
+
+#[test]
+fn loopback_login_is_direct_even_with_a_proxy() {
+    let fake = Fake::start();
+    let cli = Memoire::new().env("http_proxy", "http://127.0.0.1:9");
+    for url in [&fake.url, &fake.url.replace("127.0.0.1", "localhost")] {
+        cli.run(&["login", "--server", url], MEMBER_KEY).ok();
+    }
+    assert_eq!(fake.requests().len(), 2);
+}
+
+#[test]
 fn commands_without_a_login_say_so() {
     let run = Memoire::new().run(&["db", "ls", "--json"], "");
     assert_eq!(run.code, 3);
@@ -646,6 +706,16 @@ fn keys_create_memory_mints_a_key_for_the_memory_only() {
 }
 
 #[test]
+fn malformed_gateway_answers_stay_out_of_diagnostics() {
+    let (fake, cli) = logged_in();
+    fake.answer_once("GET", "/v1/memoire/whoami", 200, json!("private-response"));
+    let run = cli.run(&["whoami", "--json"], "");
+    assert_eq!(run.code, 1);
+    assert_eq!(run.error()["error"]["code"], "invalid_response");
+    assert!(!run.stderr.contains("private-response"));
+}
+
+#[test]
 fn failures_map_to_stable_exit_codes() {
     let (fake, memoire) = logged_in();
     fake.fail_next(503, "sqlite_busy", "transient", Some(2));
@@ -667,12 +737,13 @@ fn failures_map_to_stable_exit_codes() {
 
     // Nothing listens on port 9 of loopback.
     let down = Memoire::new()
-        .env("MEMOIRE_SERVER", "http://127.0.0.1:9")
+        .env("MEMOIRE_SERVER", "http://127.0.0.1:9/private-prefix")
         .env("MEMOIRE_API_KEY", MEMBER_KEY);
     let run = down.run(&["whoami", "--json"], "");
     assert_eq!(run.code, 8);
     assert_eq!(run.error()["error"]["code"], "connection_failed");
     assert!(!run.stderr.contains(MEMBER_KEY));
+    assert!(!run.stderr.contains("private-prefix"));
 
     let run = memoire.run(&["db", "create", "Bad_Name"], "");
     assert_eq!(run.code, 2);

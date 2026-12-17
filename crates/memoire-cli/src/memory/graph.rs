@@ -379,8 +379,8 @@ fn annotate(ctx: &Context<'_>, args: AnnotateArgs) -> Result<()> {
                 "invalid_argument",
                 exit::USAGE,
                 format!(
-                    "{}: not an annotation ({e}); it is one JSON object with `entities` and `links`",
-                    path.display()
+                    "{}: invalid annotation at line {}, column {}. Expected a JSON object with `entities` and `links`.",
+                    path.display(), e.line(), e.column()
                 ),
             )
         })?,
