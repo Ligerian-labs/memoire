@@ -78,6 +78,8 @@ as well.
 | `snapshots restore DB SNAPSHOT_ID` | Restore one, after a `pre_restore` snapshot of the current contents |
 | `keys create --name MACHINE [--team org_…] [--expires 90d] [--read-only] [--memory]` | Create a machine and an API key for it |
 | `memory init [--burstable [--ttl 24h] \| --persistent]` | Create a memory store's database and tables; persistent is the default |
+| `memory context --provider codex\|claude` | [Return bounded context](memory.md#context) for a host hook event on standard input |
+| `memory benchmark [--provider codex\|claude] [--tokens] [--live]` | [Compare context use and recovery](memory.md#benchmark) over a scripted session, offline by default |
 | `memory remember --title TITLE [--body BODY \| --body-file FILE] [--kind KIND] [--scope SCOPE] [--tag TAG]... [--evidence TEXT]... [--force] [--supersedes OLD_ID --reason REASON] [--link RELATION=TO]...` | Record a memory; with `--supersedes`, it replaces `OLD_ID` in the same write; each `--link` declares a link from it |
 | `memory recall [QUERY] [--scope SCOPE... \| --all-scopes] [--kind KIND]... [--tag TAG]... [--status STATUS]... [--limit 10]` | Search memories, best first; without QUERY, the newest |
 | `memory show ID [--history]` | Show a memory, its confirmations and disputes |

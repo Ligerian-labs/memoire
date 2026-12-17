@@ -1,5 +1,10 @@
 # Benchmarks
 
+For context use across an agent session, run `memoire memory benchmark --tokens`.
+See [the memory benchmark](memory.md#benchmark) for the method and results.
+
+## Database latency and throughput
+
 One client timed the hosted service at `https://app.memoire.network` on
 21 November 2026 with [`scripts/bench.py`](../scripts/bench.py). This page
 gives the method, the results, the limits that were in force and what the

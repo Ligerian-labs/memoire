@@ -5,20 +5,45 @@
 
 use memoire_memory::scope::from_remote;
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+fn origin(dir: &Path) -> Command {
+    let mut git = super::helper("git");
+    git.arg("-C")
+        .arg(dir)
+        .args(["remote", "get-url", "origin"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    git
+}
+
+/// Host hooks have a short deadline. Kill and reap a stalled Git process
+/// before it can consume the time reserved for the memory reads.
+pub(super) fn hook_project_scope(dir: &Path) -> Option<String> {
+    let mut child = origin(dir).stdout(Stdio::piped()).spawn().ok()?;
+    let end = Instant::now() + Duration::from_secs(2);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => return None,
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let bytes = child.wait_with_output().ok()?.stdout;
+    from_remote(std::str::from_utf8(&bytes).ok()?.lines().next()?)
+}
 
 /// The project scope of the git repository that contains `dir`, from
 /// `git remote get-url origin`; `None` when git is missing, `dir` is not in
 /// a repository, it has no `origin`, or the URL has no project scope.
 pub fn project_scope(dir: &Path) -> Option<String> {
-    let output = super::helper("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["remote", "get-url", "origin"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+    let output = origin(dir).output().ok()?;
     if !output.status.success() {
         return None;
     }

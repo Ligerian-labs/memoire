@@ -120,6 +120,16 @@ The gateway runs the memory's rules and records who wrote what, and
 across the whole team. Use separate teams to control who can read each
 client's data. See [stores and topology](docs/memory.md#stores-and-topology).
 
+To recall relevant leads automatically, connect the
+[native context hook](docs/memory.md#context) to Codex or Claude Code.
+It suppresses unchanged results and restores project handoffs on
+`resume` or a new context window.
+
+Run `memoire memory benchmark --tokens` offline to see how much context
+memory adds across a session, how many repeated leads it suppresses and what
+survives compaction. The [benchmark guide](docs/memory.md#benchmark)
+explains the comparison and the optional read-only `--live` run.
+
 ## Documentation
 
 - [docs/api.md](docs/api.md): the HTTP API contract.

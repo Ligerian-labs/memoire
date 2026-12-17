@@ -11,6 +11,8 @@
 //! verbs return. The graph over the memories is [`graph`]'s.
 pub mod api;
 pub mod backend;
+mod benchmark;
+mod context;
 pub mod cursor;
 pub mod extract;
 pub mod graph;
@@ -58,25 +60,66 @@ pub struct Context<'a> {
     pub labels: Labels,
 }
 
-pub fn run(out: &Out, env: &Env, args: MemoryArgs) -> Result<()> {
+// Resolve inherited settings only after we know the verb. The hook supplies
+// its own identity and a bad store setting must disable reads, never redirect
+// them or print the inherited value in a host error.
+fn setting(
+    flag: Option<String>,
+    name: &'static str,
+    parse: fn(&str) -> std::result::Result<String, String>,
+    default: &str,
+) -> Result<String> {
+    if let Some(value) = flag {
+        return Ok(value);
+    }
+    let Some(value) = std::env::var_os(name) else {
+        return Ok(default.to_owned());
+    };
+    value
+        .to_str()
+        .and_then(|v| parse(v).ok())
+        .ok_or_else(|| Error::local("invalid_usage", exit::USAGE, format!("invalid {name}")))
+}
+
+fn connect(env: &Env, db: Option<String>) -> Result<Store> {
+    let db = setting(db, "MEMOIRE_MEMORY_DB", crate::cli::database_name, "memory")?;
     let (server, key) = env.login()?;
+    Ok(Store::new(
+        Gateway {
+            client: crate::client::Client::new(&server, Some(&key))?,
+            db,
+        },
+        env.memory_sql,
+    ))
+}
+
+pub fn run(out: &Out, env: &Env, args: MemoryArgs) -> Result<()> {
+    // The fixture runs without even opening the credentials file.
+    if let MemoryCommand::Benchmark(options) = &args.command
+        && !options.live
+    {
+        return benchmark::fixture(out, options);
+    }
+    if let MemoryCommand::Context { provider } = args.command {
+        // The hook can provide identity even without a login. Delay opening
+        // credentials until a public, eligible event actually needs a read.
+        context::hook(out, provider, || connect(env, args.db));
+        return Ok(());
+    }
+    let labels = Labels {
+        agent: setting(args.agent, "MEMOIRE_AGENT", model::parse_agent, "")?,
+        session: setting(args.session, "MEMOIRE_SESSION", model::parse_session, "")?,
+    };
     let ctx = Context {
         out,
         env,
-        store: Store::new(
-            Gateway {
-                client: crate::client::Client::new(&server, Some(&key))?,
-                db: args.db,
-            },
-            env.memory_sql,
-        ),
-        labels: Labels {
-            agent: args.agent.unwrap_or_default(),
-            session: args.session.unwrap_or_default(),
-        },
+        store: connect(env, args.db)?,
+        labels,
     };
     let (store, labels) = (&ctx.store, &ctx.labels);
     match args.command {
+        MemoryCommand::Context { .. } => unreachable!("handled before login"),
+        MemoryCommand::Benchmark(options) => benchmark::live(out, &options, store),
         MemoryCommand::Init(args) => init(&ctx, &args),
         MemoryCommand::Remember(args) => {
             // Checked before the body is read, so a bad title is reported

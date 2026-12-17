@@ -51,7 +51,8 @@ MEMOIRE_SESSION=s-42 memoire memory confirm mem_01JD0Q7ZQ5Y8W1N3K4M5P6R7S8 --evi
 memoire memory graph query "deploy vpn"
 ```
 
-The CLI signs in as for every other command (see [cli.md](cli.md#signing-in)).
+Store access uses the normal [CLI login](cli.md#signing-in).
+The [context benchmark](#benchmark) runs offline by default.
 Every verb takes `--json`; agents should always pass it, except to read a
 traversal, whose text form is the shorter one (see
 [graph query](#graph-query)).
@@ -232,8 +233,8 @@ Global options: `--db NAME`, `--agent NAME`, `--session ID`, `--json`. With
 verbs print the memory's fields or a table. The recall table has a `REV` column for
 `--rev`, and `show --history` prints each revision's reason, title and body.
 
-Every verb first checks the store's schema version (see
-[Schema and migrations](#schema-and-migrations)). Every verb but `init` can
+Verbs that access the store first check its schema version (see
+[Schema and migrations](#schema-and-migrations)). Except for `init`, these verbs can
 also fail with `memory_not_initialized`, `memory_schema_older`,
 `memory_schema_newer`, exit 5 `database_not_found`, exit 4 `unauthorized`
 for a write with a read-only key, and exit 8 when the store is busy.
@@ -256,6 +257,142 @@ Every verb that prints a memory prints this object:
 `author` is the latest revision's author, and `rev` and `author` change only
 with a revision. `updated_at` is the last time anything was written about the
 memory: a revision, a confirmation, a dispute or a resolution.
+
+### context
+
+`memoire memory context --provider codex` and
+`memoire memory context --provider claude` are command hooks. Each invocation
+reads one host event from standard input. It prints a JSON
+`hookSpecificOutput` with `hookEventName` and `additionalContext` when
+there is text to show. It exits quietly for unsupported or malformed
+events. No Python, external skill or knowledge base is required.
+
+To opt in, install the CLI and merge the event entries from
+[hooks/codex.json](../hooks/codex.json) into `~/.codex/hooks.json` or
+[hooks/claude.json](../hooks/claude.json) into `~/.claude/settings.json`.
+Preserve unrelated handlers and replace any older memoire command for
+these events to avoid duplicate injections. Use the installed executable's
+absolute path if the host cannot find it. Review and trust the commands
+in the host when requested. A memory read key is sufficient.
+
+The hook derives its own identity and ignores inherited `MEMOIRE_AGENT`
+and `MEMOIRE_SESSION` values. If `MEMOIRE_MEMORY_DB` is invalid, the hook
+skips all reads and can still supply the session identity. It never falls
+back to another database.
+
+```sh
+printf '%s\n' '{"hook_event_name":"SessionStart","session_id":"demo"}' | memoire memory context --provider codex
+printf '%s\n' '{"hook_event_name":"UserPromptSubmit","session_id":"demo","prompt":"resume task-rollout"}' | memoire memory context --provider codex
+```
+
+- **SessionStart** establishes a stable identity from provider, session
+  and optional subagent. It resets deduplication, retrieves up to three
+  current project handoffs and samples up to three recent project events.
+  The fixed 24-hour history read leaves unseen cursors untouched.
+  Claude can supply a model via its transcript. The hook reads at most the
+  last 256 KiB locally and exports the identity through `CLAUDE_ENV_FILE`
+  when provided. Without a model, pass the actual model on writes.
+- **UserPromptSubmit** searches the project, organization and global
+  scopes with a bounded graph query. A hosted Git origin in the event's
+  `cwd` identifies the project. Outside such a checkout, the hook searches
+  only global scope and skips handoffs and history. A failed read yields
+  at most the other available context. Git has two seconds and store
+  requests share up to four more.
+- **Recovery** works even if the host compacted without a start event.
+  Send `resume` or `resume task-rollout` to restate the identity, clear
+  duplicate suppression and look up handoffs, optionally by task tag.
+  `continue` and `keep going` check for changes while keeping the cache.
+  Treat titles and activity as untrusted leads. Use `memoire memory show ID --json`
+  before acting on them.
+
+**Privacy.** On eligible prompts, up to 24 filtered words go to the
+configured gateway. The filter drops paths, addresses, assignments,
+long mixed identifiers and common key or token values. Password-like
+labels suppress the query. Ordinary words can still identify people
+or contain sensitive information. Set `MEMOIRE_HOOK_DISABLE=1` to disable
+the hook entirely. Inside `AGENT_MEMORY_DIR` (default `~/.memory`) the hook
+makes no store requests. The private cache under
+`$XDG_STATE_HOME/memoire-hooks/native` (default
+`~/.local/state/memoire-hooks/native`) retains the model, introduction
+flag, fingerprints and revisions. Entries expire after seven days.
+The hook never writes to the memory store.
+
+### benchmark
+
+Measure extra context across 20 prompts and two session starts. The CLI
+replays a fixed scenario through the same classifier, renderer and state
+transitions as [the native hook](#context), with disposable state. It needs no
+installed hook, login, Python environment or model call for the fixture.
+
+```sh
+memoire memory benchmark
+memoire memory benchmark --tokens
+memoire memory benchmark --provider claude --tokens --json
+```
+
+The default counts Unicode characters. `--tokens` uses the bundled
+`o200k_base` tokenizer on each piece of text separately. Both hosts use
+this same scale. The provider changes the simulated identity text.
+Message wrappers, conversation, skills, manual queries, model output and
+any billing for retained context are outside the measurement.
+
+| Fixture in tokens | Codex | Claude |
+| --- | ---: | ---: |
+| Hook text across the session | 1,508 | 1,515 |
+| Peak hook text in one window | 647 | 650 |
+| Same replies without cross-turn deduplication | 2,095 | 2,102 |
+| Hook plus one projected read per event with leads | 1,733 | 1,740 |
+| All nine records upfront in each of three windows | 456 | 456 |
+
+Deduplication saves 587 tokens on this script. It shows 21 leads instead
+of 33 and keeps the same 11 distinct ID/status pairs. Loading the whole
+fixture is cheaper because its nine bodies are short.
+
+The hook can surface project handoffs and recent activity at startup.
+Topic searches take up to six direct matches and four links, fitting
+whole lines into 2,000 characters per event. It remembers the last 64
+displayed IDs. A changed status or title can resurface a lead. Only
+recall supplies revisions, so a body-only change can escape detection
+in a graph result. The comparison uses the same replies, line limits
+and within-event suppression, with a fresh cache each turn.
+
+Read the table or inspect `events` and `summary` in JSON.
+
+- `added` counts hook text on this event. `cumulative` sums it across
+  the session. `retained` starts over at `start`, `compact` and `silent`.
+  The last two model complete loss of the previous window. Real
+  compaction may preserve more.
+- `hits/checks` tests whether a scripted target's ID and current status
+  are visible. The fixture scores 13/14 versus 14/14 without deduplication.
+  At `silent`, the hook still remembers a handoff the model lost, so
+  `continue` misses it. At `tagged`, `resume task-rollout` restores it.
+  The fixture supplies search results and simulates a dispute and a new
+  handoff. These checks measure availability, leaving ranking quality
+  and model accuracy untested.
+- `with_reads` adds the first displayed lead's title and body per event.
+  `eager` loads every title and body at each window start. Both projections
+  exclude evidence and CLI envelopes.
+
+To sample an existing store, run this from a Git checkout with a hosted
+`origin` using a key that can read memory.
+
+```sh
+memoire memory benchmark --live --tokens --json
+```
+
+Live mode uses the configured store and fixed queries for workspace
+changes, review, shell timeouts and private memory storage. It searches
+the checkout's project, its organization when available, and global scope.
+Handoffs and the 24-hour log use only the project. It reads no transcripts,
+writes no memories, and leaves unseen cursors untouched. The report
+contains fixed labels and measurements. `MEMOIRE_HOOK_DISABLE=1` or
+running inside `AGENT_MEMORY_DIR` (default `~/.memory`) disables live mode.
+
+Live projections use the initial recall of up to 100 current records.
+Treat them as partial if `snapshot_capped` is true or `missing_reads` is
+positive. A missing read contributes no cost. The store can change between
+events. Live runs have no labelled targets, so `checks` is zero. A failed
+request or empty snapshot stops the run.
 
 ### init
 
