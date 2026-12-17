@@ -50,8 +50,8 @@ fn offline_replay_tracks_each_window_and_the_silent_loss() {
     let stats = &report["summary"];
     assert_eq!(stats["hook"], total);
     assert_eq!(stats["peak"], peak);
-    assert_eq!(stats["hook"], 6581);
-    assert_eq!(stats["no_dedup"], 9023);
+    assert_eq!(stats["hook"], 6009);
+    assert_eq!(stats["no_dedup"], 8451);
     assert_eq!(stats["eager"], 2642);
     assert_eq!(stats["hits"], 13);
     assert_eq!(stats["checks"], 14);
@@ -61,10 +61,10 @@ fn offline_replay_tracks_each_window_and_the_silent_loss() {
 }
 
 #[test]
-fn token_counts_match_the_reference_hook_for_both_hosts() {
+fn native_context_cost_regression_for_both_hosts() {
     for (provider, hook, peak, repeated, with_reads) in [
-        ("codex", 1633, 692, 2220, 1858),
-        ("claude", 1640, 695, 2227, 1865),
+        ("codex", 1508, 647, 2095, 1733),
+        ("claude", 1515, 650, 2102, 1740),
     ] {
         let report = Memoire::new()
             .env("PATH", "")

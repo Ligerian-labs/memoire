@@ -1,81 +1,47 @@
 //! Measure marginal context for a scripted session. Only the numeric
 //! report can be serialized. Live data stays in memory for one replay.
-mod context;
-mod live;
 mod report;
 
-use super::Store;
+use super::{
+    Store,
+    context::{Action, Identity, Lead, Record, Source, State},
+};
 use crate::cli::BenchmarkArgs;
 use crate::error::{Error, Result, exit};
 use crate::output::Out;
-use context::Cache;
 use memoire_memory::model::Status;
 use report::Report;
 
-#[derive(Clone, Copy)]
-enum Topic {
-    Workspace,
-    Review,
-    Timeout,
-    Privacy,
-}
-
-#[derive(Clone, Copy)]
-enum Action {
-    Start,
-    Search(Topic),
-    Continue,
-    Resume,
-    Quiet,
-}
-
-// Two host starts and twenty prompts. Silent loss clears the model's
-// window without informing the hook. A tagged resume resets both.
-const SESSION: &[(&str, Action)] = {
-    use Action::*;
-    use Topic::*;
-    &[
-        ("start", Start),
-        ("workspace", Search(Workspace)),
-        ("repeat", Search(Workspace)),
-        ("review", Search(Review)),
-        ("review-again", Search(Review)),
-        ("continue", Continue),
-        ("timeout", Search(Timeout)),
-        ("dispute", Search(Timeout)),
-        ("noise", Quiet),
-        ("handoff", Continue),
-        ("compact", Start),
-        ("rediscover", Search(Workspace)),
-        ("repeat", Search(Workspace)),
-        ("privacy", Search(Privacy)),
-        ("review", Search(Review)),
-        ("continue", Continue),
-        ("silent", Continue),
-        ("tagged", Resume),
-        ("timeout", Search(Timeout)),
-        ("repeat", Search(Timeout)),
-        ("privacy", Search(Privacy)),
-        ("finish", Quiet),
-    ]
-};
-
-#[derive(Clone)]
-struct Lead {
-    id: String,
-    title: String,
-    kind: String,
-    scope: String,
-    status: Status,
-    rev: Option<i64>,
-    tag: Option<String>,
-    linked: bool,
-}
-
-struct Record {
-    lead: Lead,
-    body: String,
-}
+// None is a host start. "silent" clears only the simulated model window.
+// Feed raw fixture prompts to the production classifier.
+const WORKSPACE: &str = "Inspect git workspace changes";
+const REVIEW: &str = "Plan council review";
+const TIMEOUT: &str = "Debug shell timeout";
+const PRIVACY: &str = "Inspect private memory storage";
+const SESSION: &[(&str, Option<&str>)] = &[
+    ("start", None),
+    ("workspace", Some(WORKSPACE)),
+    ("repeat", Some(WORKSPACE)),
+    ("review", Some(REVIEW)),
+    ("review-again", Some(REVIEW)),
+    ("continue", Some("continue")),
+    ("timeout", Some(TIMEOUT)),
+    ("dispute", Some(TIMEOUT)),
+    ("noise", Some("ok")),
+    ("handoff", Some("keep going")),
+    ("compact", None),
+    ("rediscover", Some(WORKSPACE)),
+    ("repeat", Some(WORKSPACE)),
+    ("privacy", Some(PRIVACY)),
+    ("review", Some(REVIEW)),
+    ("continue", Some("continue")),
+    ("silent", Some("continue")),
+    ("tagged", Some("resume task-rollout")),
+    ("timeout", Some(TIMEOUT)),
+    ("repeat", Some(TIMEOUT)),
+    ("privacy", Some(PRIVACY)),
+    ("finish", Some("ok")),
+];
 
 struct Reply {
     leads: Vec<Lead>,
@@ -114,7 +80,7 @@ pub(super) fn fixture(out: &Out, args: &BenchmarkArgs) -> Result<()> {
     replay(out, args, records, None)
 }
 
-fn fixture_reply(records: &mut [Record], event: &str, action: Action) -> Reply {
+fn fixture_reply(records: &mut [Record], event: &str, action: &Action) -> Reply {
     match event {
         "dispute" => records[5].lead.status = Status::Disputed,
         "handoff" => {
@@ -124,11 +90,12 @@ fn fixture_reply(records: &mut [Record], event: &str, action: Action) -> Reply {
         _ => {}
     }
     let candidates = match action {
-        Action::Search(Topic::Workspace) => &records[1..3],
-        Action::Search(Topic::Review) => &records[3..5],
-        Action::Search(Topic::Timeout) => &records[5..7],
-        Action::Search(Topic::Privacy) => &records[7..9],
-        Action::Quiet => &[],
+        Action::Search(q) if q.contains("workspace") => &records[1..3],
+        Action::Search(q) if q.contains("council") => &records[3..5],
+        Action::Search(q) if q.contains("timeout") => &records[5..7],
+        Action::Search(q) if q.contains("private") => &records[7..9],
+        Action::Quiet | Action::Search(_) => &[],
+        Action::Resume(Some(tag)) if tag != "task-rollout" => &[],
         _ => &records[..1],
     };
     // Expected availability is independent of which leads actually fit.
@@ -148,7 +115,7 @@ fn fixture_reply(records: &mut [Record], event: &str, action: Action) -> Reply {
 }
 
 pub(super) fn live(out: &Out, args: &BenchmarkArgs, store: &Store) -> Result<()> {
-    let source = live::Source::new(store)?;
+    let source = Source::live(store)?;
     let records = source.snapshot()?;
     if records.is_empty() {
         return Err(Error::local(
@@ -164,7 +131,7 @@ fn replay(
     out: &Out,
     args: &BenchmarkArgs,
     mut records: Vec<Record>,
-    source: Option<live::Source<'_>>,
+    source: Option<Source<'_>>,
 ) -> Result<()> {
     let tokenizer = args
         .tokens
@@ -182,23 +149,29 @@ fn replay(
         None => text.chars().count(),
     };
     let mut report = Report::new(args, records.len());
-    let mut cache = Cache::default();
-    for &(event, action) in SESSION {
+    let identity = Identity::new(args.provider, "benchmark-v1", "", None);
+    let mut state = State::default();
+    let mut comparison = State::default();
+    for &(event, prompt) in SESSION {
+        let action = prompt.map_or(Action::Start, Action::prompt);
         let reply = match &source {
-            Some(live) => live.reply(action)?,
-            None => fixture_reply(&mut records, event, action),
+            Some(live) => Reply {
+                leads: live.leads(&action)?,
+                target: None,
+            },
+            None => fixture_reply(&mut records, event, &action),
         };
-        // One response per event. The comparison keeps within-event
-        // suppression and the same budgets, but forgets earlier events.
-        let mut current = cache.render(args.provider, action, &reply);
-        let mut repeated = Cache::default().render(args.provider, action, &reply);
+        // One response per event. Only cross-turn lead suppression differs.
+        comparison.forget_leads();
+        let mut current = state.render(&identity, &action, &reply.leads);
+        let mut repeated = comparison.render(&identity, &action, &reply.leads);
         if matches!(action, Action::Start)
             && let Some(live) = &source
+            && let Some(project) = live.project()
         {
-            // Both caches have just reset and shown the same handoffs.
             let lines = live.activity(&current.emitted)?;
-            current.add_activity(live.project(), &lines);
-            repeated.add_activity(live.project(), &lines);
+            current.add_activity(project, &lines);
+            repeated.add_activity(project, &lines);
         }
         report.record(event, current, repeated, reply.target, &records, count);
     }

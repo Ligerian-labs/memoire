@@ -12,6 +12,7 @@
 pub mod api;
 pub mod backend;
 mod benchmark;
+mod context;
 pub mod cursor;
 pub mod extract;
 pub mod graph;
@@ -59,6 +60,17 @@ pub struct Context<'a> {
     pub labels: Labels,
 }
 
+fn connect(env: &Env, db: String) -> Result<Store> {
+    let (server, key) = env.login()?;
+    Ok(Store::new(
+        Gateway {
+            client: crate::client::Client::new(&server, Some(&key))?,
+            db,
+        },
+        env.memory_sql,
+    ))
+}
+
 pub fn run(out: &Out, env: &Env, args: MemoryArgs) -> Result<()> {
     // The fixture runs without even opening the credentials file.
     if let MemoryCommand::Benchmark(options) = &args.command
@@ -66,17 +78,16 @@ pub fn run(out: &Out, env: &Env, args: MemoryArgs) -> Result<()> {
     {
         return benchmark::fixture(out, options);
     }
-    let (server, key) = env.login()?;
+    if let MemoryCommand::Context { provider } = args.command {
+        // The hook can provide identity even without a login. Delay opening
+        // credentials until a public, eligible event actually needs a read.
+        context::hook(out, provider, || connect(env, args.db));
+        return Ok(());
+    }
     let ctx = Context {
         out,
         env,
-        store: Store::new(
-            Gateway {
-                client: crate::client::Client::new(&server, Some(&key))?,
-                db: args.db,
-            },
-            env.memory_sql,
-        ),
+        store: connect(env, args.db)?,
         labels: Labels {
             agent: args.agent.unwrap_or_default(),
             session: args.session.unwrap_or_default(),
@@ -84,6 +95,7 @@ pub fn run(out: &Out, env: &Env, args: MemoryArgs) -> Result<()> {
     };
     let (store, labels) = (&ctx.store, &ctx.labels);
     match args.command {
+        MemoryCommand::Context { .. } => unreachable!("handled before login"),
         MemoryCommand::Benchmark(options) => benchmark::live(out, &options, store),
         MemoryCommand::Init(args) => init(&ctx, &args),
         MemoryCommand::Remember(args) => {

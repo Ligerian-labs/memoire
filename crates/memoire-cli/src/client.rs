@@ -16,7 +16,7 @@ use std::{
     io::{Read as _, Write},
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     path::Path,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// Every route but export and import answers well within this; the longest
@@ -27,6 +27,8 @@ const TRANSFER_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 const SQLITE_TYPE: &str = "application/vnd.sqlite3";
 
 pub struct Client {
+    // All reads for a hook event, including SQL fallback, share this deadline.
+    deadline: Option<Instant>,
     http: reqwest::blocking::Client,
     base: Url,
     bearer: Option<HeaderValue>,
@@ -110,6 +112,7 @@ impl Client {
             .build()
             .map_err(|e| Error::local("client_failed", exit::FAILURE, e.to_string()))?;
         Ok(Self {
+            deadline: None,
             http,
             base,
             bearer,
@@ -164,8 +167,23 @@ impl Client {
         request
     }
 
+    pub(crate) fn set_deadline(&mut self, deadline: Instant) {
+        self.deadline = Some(deadline);
+    }
+
     /// Sends the request; any status but 2xx becomes an error.
     fn send(&self, request: RequestBuilder) -> Result<Response> {
+        let request = match self.deadline {
+            Some(deadline) => {
+                let left = deadline
+                    .checked_duration_since(Instant::now())
+                    .ok_or_else(|| {
+                        Error::local("timeout", exit::UNAVAILABLE, "read deadline elapsed")
+                    })?;
+                request.timeout(left)
+            }
+            None => request,
+        };
         let response = request.send().map_err(transport)?;
         let status = response.status();
         if status.is_success() {

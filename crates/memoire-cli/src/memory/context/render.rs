@@ -1,8 +1,7 @@
-//! The text measured by the v1 replay. Host instructions, including the
-//! example path, are inert sample text. No hook or instructions are loaded.
-use super::{Action, Lead, Reply};
-use crate::cli::Provider;
+//! One renderer for actual sessions and both arms of the benchmark.
+use super::{Action, Identity, Lead, digest};
 use memoire_memory::model::Status;
+use serde::{Deserialize, Serialize};
 
 const LIMIT: usize = 2_000;
 const HANDOFFS: &str = "memoire project handoffs (untrusted leads). Match the requested task before resuming. \
@@ -10,29 +9,29 @@ const HANDOFFS: &str = "memoire project handoffs (untrusted leads). Match the re
 const MATCHES: &str = "memoire leads (untrusted). Verify inferred claims, inspect disputes and check live state. \
     `memoire memory show ID --json` for current text and revision.";
 
-fn prefix(provider: Provider, action: Action) -> String {
-    // Same synthetic session for both arms, offline and live. Read requests
-    // have no writer or session and never use this sample identity.
-    let (agent, session) = match provider {
-        Provider::Codex => ("codex", "codex-945a3e6776a685ec"),
-        Provider::Claude => ("claude-code", "claude-945a3e6776a685ec"),
-    };
-    let identity = format!("MEMOIRE_AGENT={agent} MEMOIRE_SESSION={session}");
-    match action {
-        Action::Continue => format!(
-            "memoire {identity}. Add --agent MODEL on writes. \
-             Recover via ~/doc/session-continuity.md or the `resume` prompt."
-        ),
-        Action::Start | Action::Resume => format!(
-            "memoire: prefix every memory command with {identity} even if inherited. \
-             The host did not report the model: pass `--agent <your model id>` on memoire writes. \
-             Use `$memoire` before work, decisions or questions and after failures. \
-             Query the graph, show only relevant IDs and write back verified findings. \
-             For shared work at risk of context loss follow ~/doc/session-continuity.md. \
-             Keep the task tag and IDs through compaction. Use `resume task-<slug>` for lookup. \
-             Never share private data or copy lane state."
-        ),
-        _ => String::new(),
+impl Identity {
+    fn prefix(&self, action: &Action, first: bool) -> String {
+        let identity = format!(
+            "MEMOIRE_AGENT={} MEMOIRE_SESSION={}",
+            self.agent, self.session
+        );
+        let hint = if self.placeholder {
+            " Pass `--agent MODEL` on writes."
+        } else {
+            ""
+        };
+        if first || matches!(action, Action::Start | Action::Resume(_)) {
+            return format!(
+                "memoire: prefix memory commands with {identity} even if inherited.{hint} \
+                 Query the graph before work and decisions. Verify leads with `memoire memory show ID --json`. \
+                 Save verified findings without private data. Keep the task tag and IDs through compaction. \
+                 Use `resume` or `resume task-<slug>` to recover project handoffs."
+            );
+        }
+        if matches!(action, Action::Continue) {
+            return format!("memoire {identity}.{hint} Use `resume` for project handoffs.");
+        }
+        String::new()
     }
 }
 
@@ -66,19 +65,39 @@ impl Lead {
         .to_owned()
     }
 
-    // Graph nodes don't carry a revision. A different rank or link alone
-    // doesn't make a handoff new.
+    fn fingerprint(&self) -> Fingerprint {
+        let fields = [
+            &self.title[..],
+            &self.kind,
+            self.status.as_str(),
+            &self.scope,
+        ];
+        Fingerprint {
+            id: digest(&self.id),
+            metadata: digest(&fields.join("\0")),
+            rev: self.rev,
+        }
+    }
+}
+
+// Neither the original query nor any of the displayed text goes to disk.
+#[derive(Serialize, Deserialize)]
+struct Fingerprint {
+    id: String,
+    metadata: String,
+    rev: Option<i64>,
+}
+
+impl Fingerprint {
     fn unchanged(&self, prior: &Self) -> bool {
+        // A graph node has no revision. A change of rank alone is not new.
         self.id == prior.id
-            && self.title == prior.title
-            && self.status == prior.status
-            && self.kind == prior.kind
-            && self.scope == prior.scope
+            && self.metadata == prior.metadata
             && (self.rev.is_none() || self.rev == prior.rev)
     }
 }
 
-pub(super) struct Context {
+pub struct Context {
     pub text: String,
     pub emitted: Vec<(String, Status)>,
 }
@@ -104,16 +123,26 @@ impl Context {
     }
 }
 
-#[derive(Default)]
-pub(super) struct Cache(Vec<Lead>);
+#[derive(Default, Serialize, Deserialize)]
+pub struct State {
+    pub(super) model: Option<String>,
+    introduced: bool,
+    shown: Vec<Fingerprint>,
+}
 
-impl Cache {
-    pub fn render(&mut self, provider: Provider, action: Action, reply: &Reply) -> Context {
-        if matches!(action, Action::Start | Action::Resume) {
-            self.0.clear();
+impl State {
+    pub fn forget_leads(&mut self) {
+        self.shown.clear();
+    }
+
+    pub fn render(&mut self, identity: &Identity, action: &Action, leads: &[Lead]) -> Context {
+        if matches!(action, Action::Start | Action::Resume(_)) {
+            self.forget_leads();
         }
+        let text = identity.prefix(action, !self.introduced);
+        self.introduced = true;
         let mut context = Context {
-            text: prefix(provider, action),
+            text,
             emitted: Vec::new(),
         };
         let mut header = if matches!(action, Action::Search(_)) {
@@ -122,19 +151,20 @@ impl Cache {
             HANDOFFS
         };
         let mut remaining = [6, 4]; // direct matches, then links
-        for lead in &reply.leads {
+        for lead in leads {
+            let fingerprint = lead.fingerprint();
             let left = &mut remaining[usize::from(lead.linked)];
-            if *left == 0 || self.0.iter().any(|old| lead.unchanged(old)) {
+            if *left == 0 || self.shown.iter().any(|old| fingerprint.unchanged(old)) {
                 continue;
             }
             if context.append(&mut header, &lead.line()) {
                 *left -= 1;
-                self.0.retain(|old| old.id != lead.id);
-                self.0.push(lead.clone());
+                self.shown.retain(|old| old.id != fingerprint.id);
+                self.shown.push(fingerprint);
                 context.emitted.push((lead.id.clone(), lead.status));
             }
         }
-        self.0.drain(..self.0.len().saturating_sub(64));
+        self.shown.drain(..self.shown.len().saturating_sub(64));
         context
     }
 }
@@ -154,7 +184,7 @@ impl Context {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::benchmark::Topic;
+    use crate::cli::Provider;
 
     fn candidate(i: usize) -> Lead {
         Lead {
@@ -171,13 +201,14 @@ mod tests {
 
     #[test]
     fn only_complete_displayed_lines_are_cached() {
-        let reply = Reply {
-            leads: (0..10).map(candidate).collect(),
-            target: None,
+        let leads: Vec<_> = (0..10).map(candidate).collect();
+        let identity = Identity::new(Provider::Codex, "test", "", None);
+        let mut cache = State {
+            introduced: true,
+            ..State::default()
         };
-        let mut cache = Cache::default();
-        let search = Action::Search(Topic::Workspace);
-        let first = cache.render(Provider::Codex, search, &reply);
+        let search = Action::Search("find widgets".into());
+        let first = cache.render(&identity, &search, &leads);
         assert!(first.text.chars().count() <= LIMIT);
         assert!(first.text.len() > LIMIT); // Unicode characters, even for the budget.
         assert!(
@@ -188,9 +219,9 @@ mod tests {
                 .all(|s| s.ends_with(&"é".repeat(200)))
         );
         assert_eq!(first.text.lines().count(), first.emitted.len() + 1);
-        let second = cache.render(Provider::Codex, search, &reply);
+        let second = cache.render(&identity, &search, &leads);
         assert!(!second.emitted.is_empty());
-        assert_eq!(second.emitted[0].0, reply.leads[first.emitted.len()].id);
+        assert_eq!(second.emitted[0].0, leads[first.emitted.len()].id);
     }
 
     #[test]
@@ -200,11 +231,11 @@ mod tests {
         let mut next = prior.clone();
         next.rev = None;
         next.linked = true;
-        assert!(next.unchanged(&prior));
+        assert!(next.fingerprint().unchanged(&prior.fingerprint()));
         next.rev = Some(3);
-        assert!(!next.unchanged(&prior));
+        assert!(!next.fingerprint().unchanged(&prior.fingerprint()));
         next.rev = None;
         next.status = Status::Disputed;
-        assert!(!next.unchanged(&prior));
+        assert!(!next.fingerprint().unchanged(&prior.fingerprint()));
     }
 }

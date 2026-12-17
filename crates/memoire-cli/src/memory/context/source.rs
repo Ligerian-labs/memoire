@@ -1,66 +1,46 @@
-//! Fixed, scoped reads against the same store as the other memory commands.
-use super::{Action, Lead, Record, Reply, Store, Topic, context::one_line};
+//! The runtime and live replay issue the same scoped, read-only requests.
+use super::{Action, Lead, Record, Store, prompt::task_tag, render::one_line};
 use crate::error::{Error, Result, exit};
 use memoire_api::graph::Sort;
 use memoire_api::memory::MAX_RECALL_LIMIT;
 use memoire_memory::graph::walk::Query;
 use memoire_memory::model::{Memory, Status};
 use memoire_memory::verbs::Recall;
-use std::{env, path::PathBuf};
+use std::{
+    env,
+    path::{Path, PathBuf},
+};
 
-pub(super) struct Source<'a> {
+pub struct Source<'a> {
     store: &'a Store,
     scopes: Vec<String>,
 }
 
-fn disabled() -> Error {
-    Error::local(
-        "benchmark_disabled",
-        exit::USAGE,
-        "live benchmark disabled here",
-    )
+pub fn disabled() -> bool {
+    env::var_os("MEMOIRE_HOOK_DISABLE").is_some_and(|v| v == "1")
 }
 
-fn project() -> Result<String> {
-    if env::var_os("MEMOIRE_HOOK_DISABLE").is_some_and(|v| v == "1") {
-        return Err(disabled());
-    }
-    let dir = env::current_dir()
-        .and_then(|d| d.canonicalize())
-        .map_err(|_| disabled())?;
+pub fn public_dir(dir: &Path) -> bool {
+    let Ok(dir) = dir.canonicalize() else {
+        return false;
+    };
+    let Some(home) = env::home_dir() else {
+        return false;
+    };
     let private = match env::var_os("AGENT_MEMORY_DIR")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
     {
         Some(path) => match path.strip_prefix("~") {
-            Ok(rest) => env::home_dir().ok_or_else(disabled).map(|p| p.join(rest))?,
+            Ok(rest) => home.join(rest),
             Err(_) => path,
         },
-        None => env::home_dir().ok_or_else(disabled)?.join(".memory"),
+        None => home.join(".memory"),
     };
     match private.canonicalize() {
-        Ok(root) if dir.starts_with(&root) => return Err(disabled()),
-        Ok(_) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return Err(disabled()),
+        Ok(root) => !dir.starts_with(root),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
     }
-    super::super::scope::project_scope(&dir).ok_or_else(|| {
-        Error::local(
-            "project_required",
-            exit::USAGE,
-            "--live needs a Git checkout with a hosted origin",
-        )
-    })
-}
-
-fn task_tag(tag: &str) -> bool {
-    tag.strip_prefix("task-").is_some_and(|slug| {
-        !slug.is_empty()
-            && slug.len() <= 28
-            && !slug.starts_with('-')
-            && !slug.ends_with('-')
-            && slug.bytes().all(|c| c.is_ascii_lowercase() || c == b'-')
-    })
 }
 
 impl From<Memory> for Record {
@@ -82,21 +62,44 @@ impl From<Memory> for Record {
 }
 
 impl<'a> Source<'a> {
-    pub fn new(store: &'a Store) -> Result<Self> {
-        let project = project()?;
-        let mut scopes = vec![project];
-        if let Some((_, path)) = scopes[0].split_once('/')
-            && let Some((owner, _)) = path.split_once('/')
-            && !owner.is_empty()
-        {
-            scopes.push(format!("org:{owner}"));
+    pub fn live(store: &'a Store) -> Result<Self> {
+        if disabled() || !public_dir(Path::new(".")) {
+            return Err(Error::local(
+                "benchmark_disabled",
+                exit::USAGE,
+                "live benchmark disabled here",
+            ));
         }
-        scopes.push("global".into());
-        Ok(Self { store, scopes })
+        let project = super::super::project_scope().ok_or_else(|| {
+            Error::local(
+                "project_required",
+                exit::USAGE,
+                "--live needs a Git checkout with a hosted origin",
+            )
+        })?;
+        Ok(Self::new(store, Some(project)))
     }
 
-    pub fn project(&self) -> &str {
-        &self.scopes[0]
+    pub fn new(store: &'a Store, project: Option<String>) -> Self {
+        let mut scopes = Vec::new();
+        if let Some(project) = project {
+            scopes.push(project);
+            if let Some((_, path)) = scopes[0].split_once('/')
+                && let Some((owner, _)) = path.split_once('/')
+                && !owner.is_empty()
+            {
+                scopes.push(format!("org:{owner}"));
+            }
+        }
+        scopes.push("global".into());
+        Self { store, scopes }
+    }
+
+    pub fn project(&self) -> Option<&str> {
+        self.scopes
+            .first()
+            .map(String::as_str)
+            .filter(|s| s.starts_with("project:"))
     }
 
     pub fn snapshot(&self) -> Result<Vec<Record>> {
@@ -111,49 +114,41 @@ impl<'a> Source<'a> {
         Ok(rows.into_iter().map(|(m, _)| Record::from(m)).collect())
     }
 
-    pub fn reply(&self, action: Action) -> Result<Reply> {
-        let leads = match action {
-            Action::Search(topic) => self.matches(topic)?,
-            Action::Quiet => Vec::new(),
-            _ => self.handoffs(matches!(action, Action::Resume))?,
-        };
-        Ok(Reply {
-            leads,
-            target: None,
-        })
+    pub fn leads(&self, action: &Action) -> Result<Vec<Lead>> {
+        match action {
+            Action::Search(query) => self.matches(query),
+            Action::Quiet => Ok(Vec::new()),
+            _ if self.project().is_none() => Ok(Vec::new()),
+            Action::Resume(Some(tag)) => self.handoffs(std::slice::from_ref(tag)),
+            _ => self.handoffs(&[]),
+        }
     }
 
-    fn handoffs(&self, tagged: bool) -> Result<Vec<Lead>> {
-        let tags = ["task-rollout".to_string()];
+    fn handoffs(&self, tags: &[String]) -> Result<Vec<Lead>> {
         let rows = self.store.recall(Recall {
             query: None,
             scopes: Some(&self.scopes[..1]),
             statuses: &[],
             kinds: &["handoff".into()],
-            tags: if tagged { &tags } else { &[] },
+            tags,
             limit: 3,
         })?;
         Ok(rows
             .into_iter()
             .filter(|(m, _)| {
-                m.scope == self.project()
+                Some(m.scope.as_str()) == self.project()
                     && m.kind == "handoff"
                     && Status::RECALLED.contains(&m.status)
-                    && (!tagged || m.tags.contains(&tags[0]))
+                    && tags.iter().all(|tag| m.tags.contains(tag))
             })
             .take(3)
             .map(|(m, _)| Record::from(m).lead)
             .collect())
     }
 
-    fn matches(&self, topic: Topic) -> Result<Vec<Lead>> {
+    fn matches(&self, query: &str) -> Result<Vec<Lead>> {
         let graph = self.store.graph_query(Query {
-            query: match topic {
-                Topic::Workspace => "inspect git workspace changes",
-                Topic::Review => "plan council review",
-                Topic::Timeout => "debug shell timeout",
-                Topic::Privacy => "inspect private memory storage",
-            },
+            query,
             scopes: Some(&self.scopes),
             seeds: 6,
             depth: 1,
@@ -168,7 +163,7 @@ impl<'a> Source<'a> {
                 if node.sort != Sort::Memory
                     || !Status::RECALLED.contains(&status)
                     || !self.scopes.contains(&scope)
-                    || (kind == "handoff" && scope != self.project())
+                    || (kind == "handoff" && Some(scope.as_str()) != self.project())
                 {
                     return None;
                 }
@@ -198,7 +193,7 @@ impl<'a> Source<'a> {
         Ok(events
             .into_iter()
             .filter(|e| {
-                e.scope.as_deref() == Some(self.project())
+                e.scope.as_deref() == self.project()
                     && !(e.verb == "remember" && shown.iter().any(|(id, _)| *id == e.memory_id))
             })
             .take(3)

@@ -1,6 +1,7 @@
-use super::{Record, context::Context};
+use super::Record;
 use crate::cli::{BenchmarkArgs, Provider};
 use crate::error::Result;
+use crate::memory::context::Context;
 use crate::output::Out;
 use memoire_api::memory::MAX_RECALL_LIMIT;
 use memoire_memory::model::Status;

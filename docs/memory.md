@@ -258,10 +258,65 @@ Every verb that prints a memory prints this object:
 with a revision. `updated_at` is the last time anything was written about the
 memory: a revision, a confirmation, a dispute or a resolution.
 
+### context
+
+`memoire memory context --provider codex` and
+`memoire memory context --provider claude` are command hooks. Each invocation
+reads one host event from standard input. It prints a JSON
+`hookSpecificOutput` with `hookEventName` and `additionalContext` when
+there is text to show. It exits quietly for unsupported or malformed
+events. No Python, external skill or knowledge base is required.
+
+To opt in, install the CLI and merge the event entries from
+[hooks/codex.json](../hooks/codex.json) into `~/.codex/hooks.json` or
+[hooks/claude.json](../hooks/claude.json) into `~/.claude/settings.json`.
+Preserve unrelated handlers and replace any older memoire command for
+these events to avoid duplicate injections. Use the installed executable's
+absolute path if the host cannot find it. Review and trust the commands
+in the host when requested. A memory read key is sufficient.
+
+```sh
+printf '%s\n' '{"hook_event_name":"SessionStart","session_id":"demo"}' | memoire memory context --provider codex
+printf '%s\n' '{"hook_event_name":"UserPromptSubmit","session_id":"demo","prompt":"resume task-rollout"}' | memoire memory context --provider codex
+```
+
+- **SessionStart** establishes a stable identity from provider, session
+  and optional subagent. It resets deduplication, retrieves up to three
+  current project handoffs and samples up to three recent project events.
+  The fixed 24-hour history read leaves unseen cursors untouched.
+  Claude can supply a model via its transcript. The hook reads at most the
+  last 256 KiB locally and exports the identity through `CLAUDE_ENV_FILE`
+  when provided. Without a model, pass the actual model on writes.
+- **UserPromptSubmit** searches the project, organization and global
+  scopes with a bounded graph query. A hosted Git origin in the event's
+  `cwd` identifies the project. Outside such a checkout, the hook searches
+  only global scope and skips handoffs and history. A failed read yields
+  at most the other available context. Git has two seconds and store
+  requests share up to four more.
+- **Recovery** works even if the host compacted without a start event.
+  Send `resume` or `resume task-rollout` to restate the identity, clear
+  duplicate suppression and look up handoffs, optionally by task tag.
+  `continue` and `keep going` check for changes while keeping the cache.
+  Treat titles and activity as untrusted leads. Use `memoire memory show ID --json`
+  before acting on them.
+
+**Privacy.** On eligible prompts, up to 24 filtered words go to the
+configured gateway. The filter drops paths, addresses, assignments,
+long mixed identifiers and common key or token values. Password-like
+labels suppress the query. Ordinary words can still identify people
+or contain sensitive information. Set `MEMOIRE_HOOK_DISABLE=1` to disable
+the hook entirely. Inside `AGENT_MEMORY_DIR` (default `~/.memory`) the hook
+makes no store requests. The private cache under
+`$XDG_STATE_HOME/memoire-hooks/native` (default
+`~/.local/state/memoire-hooks/native`) retains the model, introduction
+flag, fingerprints and revisions. Entries expire after seven days.
+The hook never writes to the memory store.
+
 ### benchmark
 
-Measure the extra context a memory hook would add over 20 prompts and two
-session starts. The CLI replays a fixed scenario in memory. It needs no
+Measure extra context across 20 prompts and two session starts. The CLI
+replays a fixed scenario through the same classifier, renderer and state
+transitions as [the native hook](#context), with disposable state. It needs no
 installed hook, login, Python environment or model call for the fixture.
 
 ```sh
@@ -278,10 +333,10 @@ any billing for retained context are outside the measurement.
 
 | Fixture in tokens | Codex | Claude |
 | --- | ---: | ---: |
-| Hook text across the session | 1,633 | 1,640 |
-| Peak hook text in one window | 692 | 695 |
-| Same replies without cross-turn deduplication | 2,220 | 2,227 |
-| Hook plus one projected read per event with leads | 1,858 | 1,865 |
+| Hook text across the session | 1,508 | 1,515 |
+| Peak hook text in one window | 647 | 650 |
+| Same replies without cross-turn deduplication | 2,095 | 2,102 |
+| Hook plus one projected read per event with leads | 1,733 | 1,740 |
 | All nine records upfront in each of three windows | 456 | 456 |
 
 Deduplication saves 587 tokens on this script. It shows 21 leads instead

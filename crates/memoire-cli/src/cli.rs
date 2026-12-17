@@ -236,6 +236,12 @@ pub struct BenchmarkArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum MemoryCommand {
+    /// Read one host hook event from standard input and print additional context, if any.
+    Context {
+        /// Host sending the event.
+        #[arg(long, value_enum)]
+        provider: Provider,
+    },
     /// Replay a session and compare context costs and coverage. Offline by default.
     Benchmark(BenchmarkArgs),
     /// Create the database (persistent by default) and the store's tables,

@@ -27,6 +27,8 @@ time = { version = "0.3.55", default-features = false, features = ["std", "forma
 rpassword = "7.5.5"
 # The context benchmark counts o200k_base tokens locally, even offline.
 tiktoken-rs = { version = "0.12.1", default-features = false }
+# Keep prompt text and memory metadata out of the hook cache.
+sha2 = { version = "0.11.1", default-features = false }
 
 [dev-dependencies]
 axum.workspace = true
