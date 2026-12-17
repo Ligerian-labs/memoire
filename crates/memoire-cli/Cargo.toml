@@ -25,6 +25,8 @@ reqwest = { version = "0.13.5", default-features = false, features = ["blocking"
 time = { version = "0.3.55", default-features = false, features = ["std", "formatting"] }
 # Reads passwords and API keys from the terminal without echo.
 rpassword = "7.5.5"
+# The context benchmark counts o200k_base tokens locally, even offline.
+tiktoken-rs = { version = "0.12.1", default-features = false }
 
 [dev-dependencies]
 axum.workspace = true

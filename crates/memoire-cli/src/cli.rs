@@ -214,8 +214,30 @@ pub struct MemoryArgs {
     pub command: MemoryCommand,
 }
 
+#[derive(Debug, Clone, Copy, clap::ValueEnum, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Provider {
+    Codex,
+    Claude,
+}
+
+#[derive(Debug, Args)]
+pub struct BenchmarkArgs {
+    /// Simulated host identity.
+    #[arg(long, value_enum, default_value = "codex")]
+    pub provider: Provider,
+    /// Count o200k_base tokens locally instead of Unicode characters.
+    #[arg(long)]
+    pub tokens: bool,
+    /// Read the configured store with fixed queries from this Git checkout.
+    #[arg(long)]
+    pub live: bool,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum MemoryCommand {
+    /// Replay a session and compare context costs and coverage. Offline by default.
+    Benchmark(BenchmarkArgs),
     /// Create the database (persistent by default) and the store's tables,
     /// or bring an existing store to this version. Safe to repeat.
     Init(MemoryInitArgs),

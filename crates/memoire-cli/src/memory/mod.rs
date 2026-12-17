@@ -11,6 +11,7 @@
 //! verbs return. The graph over the memories is [`graph`]'s.
 pub mod api;
 pub mod backend;
+mod benchmark;
 pub mod cursor;
 pub mod extract;
 pub mod graph;
@@ -59,6 +60,12 @@ pub struct Context<'a> {
 }
 
 pub fn run(out: &Out, env: &Env, args: MemoryArgs) -> Result<()> {
+    // The fixture runs without even opening the credentials file.
+    if let MemoryCommand::Benchmark(options) = &args.command
+        && !options.live
+    {
+        return benchmark::fixture(out, options);
+    }
     let (server, key) = env.login()?;
     let ctx = Context {
         out,
@@ -77,6 +84,7 @@ pub fn run(out: &Out, env: &Env, args: MemoryArgs) -> Result<()> {
     };
     let (store, labels) = (&ctx.store, &ctx.labels);
     match args.command {
+        MemoryCommand::Benchmark(options) => benchmark::live(out, &options, store),
         MemoryCommand::Init(args) => init(&ctx, &args),
         MemoryCommand::Remember(args) => {
             // Checked before the body is read, so a bad title is reported
