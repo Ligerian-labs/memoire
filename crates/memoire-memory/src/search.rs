@@ -4,7 +4,7 @@
 //! User text never reaches FTS5's query syntax: it is cut into terms, and
 //! each term goes in double quotes.
 use crate::model::Status;
-use crate::store::{Batch, MEMORY_COLUMNS, int, text};
+use crate::store::{Batch, CONFIRMERS_SQL, MEMORY_COLUMNS, int, text};
 use memoire_api::SqlValue;
 use std::collections::BTreeSet;
 
@@ -193,23 +193,42 @@ fn conditions(filter: &Filter<'_>, first: usize) -> (String, Vec<SqlValue>) {
 ///
 /// bm25() is only defined in the query holding the MATCH, so it is read
 /// there and the score is computed around it.
+///
+/// The statement runs in two phases. The inner query ranks the candidates
+/// on narrow columns alone — the seq, the score and what it is computed
+/// from, the `updated_at` and the id — and keeps the best `limit`; the outer query then reads the
+/// memory columns of those winners alone, in the same order. Read as one
+/// flat query, SQLite would evaluate the full row of every candidate,
+/// body and evidence included, and push them all through the sorter
+/// before the LIMIT cuts it down: on a store of thousands of memories a
+/// recall would sort megabytes to answer with a hundred rows. The inner
+/// query's LIMIT also keeps SQLite from flattening it into the outer
+/// query, which would undo the split. The result columns and their order
+/// are the same either way. The relevance itself is computed for the
+/// score but not output: no caller reads it, and carrying it through the
+/// sorter and the outer read would cost a column of every candidate row.
 pub fn ranked(batch: &mut Batch, terms: &[String], filter: &Filter<'_>) -> usize {
     let (conditions, mut params) = conditions(filter, 2);
     let span = 1.0 - RECENCY_FLOOR;
     let sql = format!(
-        "SELECT x.*, x.relevance \
-           * (CASE x.status \
-                WHEN 'confirmed' THEN 1.0 + {CONFIRMER_BOOST:?} * min(x.confirmers, {CONFIRMERS_COUNTED}) \
-                WHEN 'disputed' THEN {DISPUTED_TRUST:?} ELSE 1.0 END) \
-           * ({RECENCY_FLOOR:?} + {span:?} / (1.0 + max(julianday('now') - julianday(x.updated_at), 0.0) \
-                                                / {RECENCY_HALF_LIFE_DAYS:?})) AS score \
-         FROM (SELECT {MEMORY_COLUMNS}, h.relevance \
-               FROM (SELECT rowid AS seq, \
-                       -bm25(memoire_memory_fts, {TITLE_WEIGHT:?}, {BODY_WEIGHT:?}, {TAGS_WEIGHT:?}, {SCOPE_WEIGHT:?}) AS relevance \
-                     FROM memoire_memory_fts WHERE memoire_memory_fts MATCH ?1) h \
-               JOIN memoire_memory_memories m ON m.seq = h.seq \
-               WHERE {conditions}) x \
-         ORDER BY score DESC, x.updated_at DESC, x.id ASC LIMIT ?6"
+        "SELECT {MEMORY_COLUMNS}, top.score FROM ( \
+           SELECT m.seq AS seq, \
+             h.relevance \
+               * (CASE m.status \
+                    WHEN 'confirmed' THEN 1.0 + {CONFIRMER_BOOST:?} * min({CONFIRMERS_SQL}, {CONFIRMERS_COUNTED}) \
+                    WHEN 'disputed' THEN {DISPUTED_TRUST:?} ELSE 1.0 END) \
+               * ({RECENCY_FLOOR:?} + {span:?} / (1.0 + max(julianday('now') - julianday(m.updated_at), 0.0) \
+                                                    / {RECENCY_HALF_LIFE_DAYS:?})) AS score, \
+             m.updated_at AS updated_at, m.id AS id \
+           FROM (SELECT rowid AS seq, \
+                   -bm25(memoire_memory_fts, {TITLE_WEIGHT:?}, {BODY_WEIGHT:?}, {TAGS_WEIGHT:?}, {SCOPE_WEIGHT:?}) AS relevance \
+                 FROM memoire_memory_fts WHERE memoire_memory_fts MATCH ?1) h \
+           JOIN memoire_memory_memories m ON m.seq = h.seq \
+           WHERE {conditions} \
+           ORDER BY score DESC, m.updated_at DESC, m.id ASC LIMIT ?6 \
+         ) top \
+         JOIN memoire_memory_memories m ON m.seq = top.seq \
+         ORDER BY top.score DESC, top.updated_at DESC, top.id ASC"
     );
     params.insert(0, text(&match_any(terms)));
     params.push(int(filter.limit));
@@ -217,14 +236,22 @@ pub fn ranked(batch: &mut Batch, terms: &[String], filter: &Filter<'_>) -> usize
 }
 
 /// The memories passing `filter` written about most recently (`updated_at`),
-/// for a recall without a query.
+/// for a recall without a query. Two phases, as [`ranked`]: the inner query
+/// orders the candidates on their seq, `updated_at` and id alone and keeps
+/// the newest `limit`; the outer query reads the memory columns of those
+/// alone, in the same order.
 pub fn newest(batch: &mut Batch, filter: &Filter<'_>) -> usize {
     let (conditions, mut params) = conditions(filter, 1);
     params.push(int(filter.limit));
     batch.push(
         format!(
-            "SELECT {MEMORY_COLUMNS} FROM memoire_memory_memories m WHERE {conditions} \
-             ORDER BY m.updated_at DESC, m.id LIMIT ?5"
+            "SELECT {MEMORY_COLUMNS} FROM ( \
+               SELECT m.seq AS seq, m.updated_at AS updated_at, m.id AS id \
+               FROM memoire_memory_memories m WHERE {conditions} \
+               ORDER BY m.updated_at DESC, m.id ASC LIMIT ?5 \
+             ) top \
+             JOIN memoire_memory_memories m ON m.seq = top.seq \
+             ORDER BY top.updated_at DESC, top.id ASC"
         ),
         params,
     )
