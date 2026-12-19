@@ -12,6 +12,21 @@ use memoire_api::{Params, QueryMode, SqlValue, Statement, StatementResult};
 /// The store's clock, the gateway host's, to the millisecond.
 pub const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 
+/// The distinct confirmers of the memory row `m` reads, as a subquery:
+/// the (principal, session) pairs whose confirmation covers the current
+/// text and is not its author's. The ranking statement computes the same
+/// subquery inside its score, so it has a name of its own; the test below
+/// keeps the two texts in step.
+pub const CONFIRMERS_SQL: &str = "(SELECT count(DISTINCT json_array(c.principal, c.session)) \
+     FROM memoire_memory_confirmations c \
+     WHERE c.memory_id = m.id AND c.rev >= m.content_rev \
+       AND NOT (c.principal = m.content_principal AND c.session = m.content_session))";
+
+/// The open disputes of the memory row `m` reads, as a subquery. See
+/// [`CONFIRMERS_SQL`] for why it has a name of its own.
+pub const OPEN_DISPUTES_SQL: &str = "(SELECT count(*) FROM memoire_memory_disputes d \
+      WHERE d.memory_id = m.id AND d.resolved_at IS NULL)";
+
 /// The memory object's columns, from `memoire_memory_memories m`.
 /// "Distinct confirmers" counts the (principal, session) pairs whose
 /// confirmation covers the current text and is not its author's.
@@ -1053,4 +1068,34 @@ pub fn all<T>(
     decode: impl Fn(&Row<'_>) -> Result<T, Lacks>,
 ) -> Result<Vec<T>, Lacks> {
     rows(result).map(|row| decode(&row)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_columns_keep_their_exact_text() {
+        // The statement texts built from MEMORY_COLUMNS are part of the
+        // store's contract with its own history: neither it nor the named
+        // subqueries the ranking statement reuses may drift apart.
+        assert_eq!(
+            MEMORY_COLUMNS,
+            "m.seq, m.id, m.rev, m.content_rev, m.content_principal, m.content_session, \
+             m.kind, m.scope, m.title, m.body, m.tags, m.evidence, m.status, m.supersedes, \
+             m.superseded_by, m.author_principal, m.author_agent, m.author_session, \
+             m.created_at, m.updated_at, \
+             (SELECT count(DISTINCT json_array(c.principal, c.session)) \
+             FROM memoire_memory_confirmations c \
+             WHERE c.memory_id = m.id AND c.rev >= m.content_rev \
+             AND NOT (c.principal = m.content_principal AND c.session = m.content_session)) \
+             AS confirmers, \
+             (SELECT count(*) FROM memoire_memory_disputes d \
+             WHERE d.memory_id = m.id AND d.resolved_at IS NULL) AS open_disputes"
+        );
+        assert!(MEMORY_COLUMNS.contains(CONFIRMERS_SQL));
+        assert!(MEMORY_COLUMNS.contains(OPEN_DISPUTES_SQL));
+        assert!(MEMORY_COLUMNS.contains(" AS confirmers, "));
+        assert!(MEMORY_COLUMNS.ends_with(" AS open_disputes"));
+    }
 }
